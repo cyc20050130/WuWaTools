@@ -41,6 +41,7 @@ export function TopNavBar() {
   const activeProfile = useSolisStore((s) => s.activeProfile)
   const profiles = useSolisStore((s) => s.profiles)
   const appearance = useSolisStore((s) => s.appearance)
+  const kuroStatus = useSolisStore((s) => s.kuroStatus)
   const kuroWidget = useSolisStore((s) => s.kuroWidget)
   const switchProfile = useSolisStore((s) => s.switchProfile)
   const createProfile = useSolisStore((s) => s.createProfile)
@@ -277,17 +278,38 @@ export function TopNavBar() {
         })}
       </nav>
 
-      {/* 右侧：极简功能区（波片联动 + 导入 + 外观 + 分享 + 桌面窗口控制） */}
+      {/* 右侧：极简功能区（波片监控 + 库街区 + 导入 + 分享 + 外观 + 桌面窗口控制） */}
       <div className="solis-no-drag flex items-center gap-1.5">
+        {kuroWidget && (
+          <button
+            onClick={() => setGameLinkModalOpen(true)}
+            title="波片监控 / 库街区实时状态"
+            className="flex items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--solis-border-subtle)] bg-white/[0.04] px-2.5 py-1 text-xs transition hover:border-[var(--solis-border)]"
+          >
+            <WaveplateIcon className="h-3.5 w-3.5 text-[var(--solis-secondary)]" />
+            <span className="font-mono-num font-semibold text-[var(--solis-secondary)]">
+              {kuroWidget.waveplatesCurrent}
+            </span>
+          </button>
+        )}
+
         <button
           onClick={() => setGameLinkModalOpen(true)}
-          title="波片监控 / 本地游戏与库街区联动"
-          className="flex items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--solis-border-subtle)] bg-white/[0.04] px-2.5 py-1 text-xs transition hover:border-[var(--solis-border)]"
+          title={kuroStatus?.hasToken ? '库街区已联动 · 点击查看或同步' : '绑定 / 登录库街区账号'}
+          className={`flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-xs font-medium backdrop-blur-md transition ${
+            kuroStatus?.hasToken
+              ? 'border-[var(--solis-border-subtle)] bg-white/[0.05] text-[var(--solis-text)] hover:border-[var(--solis-border)]'
+              : 'border-[var(--solis-border)] bg-[var(--solis-accent-soft)] text-[var(--solis-accent)] hover:brightness-110'
+          }`}
         >
-          <WaveplateIcon className="h-3.5 w-3.5 text-[var(--solis-secondary)]" />
-          <span className="font-mono-num font-semibold text-[var(--solis-secondary)]">
-            {kuroWidget ? kuroWidget.waveplatesCurrent : '--'}
-          </span>
+          <span
+            className={`h-1.5 w-1.5 rounded-full ${
+              kuroStatus?.hasToken
+                ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]'
+                : 'bg-[var(--solis-accent)]'
+            }`}
+          />
+          <span>库街区</span>
         </button>
 
         <button

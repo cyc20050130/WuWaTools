@@ -1,3 +1,8 @@
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import { spawn } from 'child_process'
+
 export interface GitHubReleaseInfo {
   checked: boolean
   hasUpdate: boolean
@@ -6,10 +11,20 @@ export interface GitHubReleaseInfo {
   releaseName?: string
   releaseUrl?: string
   downloadUrl?: string
+  assetName?: string
+  assetSize?: number
   publishedAt?: string
   notes?: string
   repoSlug: string
   error?: string
+}
+
+export interface UpdateDownloadProgress {
+  percent: number
+  transferred: number
+  total: number
+  status: 'downloading' | 'launching' | 'error'
+  message?: string
 }
 
 function normalizeSemver(v: string): number[] {
@@ -112,7 +127,7 @@ export class GitHubUpdateConnector {
         html_url?: string
         published_at?: string
         body?: string
-        assets?: { name?: string; browser_download_url?: string }[]
+        assets?: { name?: string; size?: number; browser_download_url?: string }[]
       }
 
       const latestVersion = (data.tag_name || this.currentVersion).replace(/^v/i, '')
@@ -127,6 +142,8 @@ export class GitHubUpdateConnector {
         releaseName: data.name || data.tag_name,
         releaseUrl: data.html_url || `https://github.com/${this.repoSlug}/releases`,
         downloadUrl: exeAsset?.browser_download_url || data.html_url,
+        assetName: exeAsset?.name,
+        assetSize: exeAsset?.size,
         publishedAt: data.published_at,
         notes: data.body?.slice(0, 600),
         repoSlug: this.repoSlug
@@ -146,6 +163,134 @@ export class GitHubUpdateConnector {
           ? '连接 GitHub 超时，请检查网络或代理设置后重试。'
           : '无法连接 GitHub 服务器，请检查网络或代理设置。'
       }
+    }
+  }
+
+  /**
+   * 流式下载 GitHub Release .exe 安装包到临时目录，校验后以分离进程启动安装程序
+   */
+  async downloadAndInstallUpdate(
+    downloadUrl: string,
+    assetName: string,
+    onProgress?: (p: UpdateDownloadProgress) => void,
+    options?: { tempDir?: string; onLaunch?: () => void }
+  ): Promise<{ success: boolean; filePath?: string; message: string }> {
+    const cleanUrl = downloadUrl.trim()
+    if (!/^https:\/\//i.test(cleanUrl)) {
+      const message = '无效的更新下载地址（仅支持 HTTPS）。'
+      onProgress?.({ percent: 0, transferred: 0, total: 0, status: 'error', message })
+      return { success: false, message }
+    }
+
+    const safeName = path.basename(assetName.trim() || 'WuWaTools-Update.exe').replace(/[<>:"/\\|?*]/g, '_')
+    if (!safeName.toLowerCase().endsWith('.exe')) {
+      const message = '安装包格式不受支持，请前往 GitHub Releases 页面手动下载。'
+      onProgress?.({ percent: 0, transferred: 0, total: 0, status: 'error', message })
+      return { success: false, message }
+    }
+
+    const destDir = options?.tempDir || os.tmpdir()
+    const destPath = path.join(destDir, safeName)
+    let fileStream: fs.WriteStream | null = null
+
+    try {
+      onProgress?.({
+        percent: 0,
+        transferred: 0,
+        total: 0,
+        status: 'downloading',
+        message: '正在连接 GitHub 下载节点...'
+      })
+
+      const resp = await fetch(cleanUrl, {
+        headers: {
+          'User-Agent': 'WuWaTools-Desktop',
+          Accept: 'application/octet-stream'
+        },
+        redirect: 'follow',
+        signal: AbortSignal.timeout(10 * 60 * 1000)
+      })
+
+      if (!resp.ok || !resp.body) {
+        throw new Error(`下载服务器响应异常 (HTTP ${resp.status})`)
+      }
+
+      const total = Number(resp.headers.get('content-length') || 0)
+      let transferred = 0
+      let lastEmit = 0
+
+      fileStream = fs.createWriteStream(destPath)
+      const reader = resp.body.getReader()
+
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        if (!value) continue
+
+        transferred += value.byteLength
+        const canContinue = fileStream.write(Buffer.from(value))
+        if (!canContinue) {
+          await new Promise<void>((resolve) => fileStream?.once('drain', resolve))
+        }
+
+        const now = Date.now()
+        if (now - lastEmit >= 120 || (total > 0 && transferred >= total)) {
+          lastEmit = now
+          const percent = total > 0 ? Math.min(99, Math.round((transferred / total) * 100)) : 0
+          onProgress?.({
+            percent,
+            transferred,
+            total,
+            status: 'downloading',
+            message: total > 0 ? `正在下载更新包 (${percent}%)...` : '正在下载更新包...'
+          })
+        }
+      }
+
+      await new Promise<void>((resolve, reject) => {
+        if (!fileStream) return resolve()
+        fileStream.once('error', reject)
+        fileStream.end(() => resolve())
+      })
+      fileStream = null
+
+      onProgress?.({
+        percent: 100,
+        transferred,
+        total: total || transferred,
+        status: 'launching',
+        message: '下载完成，正在启动安装程序...'
+      })
+
+      const child = spawn(destPath, [], {
+        detached: true,
+        stdio: 'ignore'
+      })
+      child.unref()
+
+      options?.onLaunch?.()
+      return { success: true, filePath: destPath, message: '已启动新版安装程序，应用即将退出以完成更新。' }
+    } catch (err) {
+      if (fileStream) {
+        try {
+          fileStream.destroy()
+        } catch {
+          // ignore
+        }
+      }
+      try {
+        if (fs.existsSync(destPath)) fs.unlinkSync(destPath)
+      } catch {
+        // ignore cleanup error
+      }
+      const isTimeout =
+        err instanceof Error &&
+        (err.name === 'TimeoutError' || err.name === 'AbortError' || /timeout|aborted/i.test(err.message))
+      const message = isTimeout
+        ? '下载更新包超时，请检查网络或代理设置后重试。'
+        : `下载更新包失败：${err instanceof Error ? err.message : String(err)}`
+      onProgress?.({ percent: 0, transferred: 0, total: 0, status: 'error', message })
+      return { success: false, message }
     }
   }
 }

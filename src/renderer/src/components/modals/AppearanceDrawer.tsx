@@ -1,11 +1,12 @@
-import { useState } from 'react'
 import { motion, AnimatePresence } from 'motion/react'
 import {
   AlertCircle,
   Check,
   CheckCircle2,
+  Download,
   ExternalLink,
   Image,
+  Loader2,
   Palette,
   RefreshCw,
   RotateCcw,
@@ -16,9 +17,12 @@ import { SOLIS_SPRINGS } from '@renderer/motion/tokens'
 import { useSolisStore } from '@renderer/store/useSolisStore'
 import { THEME_PRESETS } from '@shared/data/wuwaCatalog'
 import type { MotionQuality } from '@shared/types/domain'
-import type { GitHubReleaseInfo } from '../../../../main/connectors/updateConnector'
 
 const ACCENT_SWATCHES = ['#e8c77b', '#38bdf8', '#34d399', '#c084fc', '#fb7185', '#60a5fa', '#fb923c']
+
+function formatMb(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
 
 export function AppearanceDrawer() {
   const open = useSolisStore((s) => s.appearanceDrawerOpen)
@@ -26,31 +30,14 @@ export function AppearanceDrawer() {
   const appearance = useSolisStore((s) => s.appearance)
   const updateAppearance = useSolisStore((s) => s.updateAppearance)
   const pickWallpaper = useSolisStore((s) => s.pickWallpaper)
-  const pushToast = useSolisStore((s) => s.pushToast)
+  const updateInfo = useSolisStore((s) => s.updateInfo)
+  const updateProgress = useSolisStore((s) => s.updateProgress)
+  const checkingUpdate = useSolisStore((s) => s.checkingUpdate)
+  const checkForUpdates = useSolisStore((s) => s.checkForUpdates)
+  const downloadAndInstallUpdate = useSolisStore((s) => s.downloadAndInstallUpdate)
 
-  const [checkingUpdate, setCheckingUpdate] = useState(false)
-  const [updateInfo, setUpdateInfo] = useState<GitHubReleaseInfo | null>(null)
-
-  const handleCheckUpdate = async () => {
-    if (!window.solisApi) {
-      pushToast('info', '检查更新仅在桌面端可用')
-      return
-    }
-    setCheckingUpdate(true)
-    try {
-      const info = await window.solisApi.checkForUpdates()
-      setUpdateInfo(info)
-      if (info.error) {
-        pushToast('warning', info.error)
-      } else if (info.hasUpdate) {
-        pushToast('success', `发现新版本 v${info.latestVersion}`)
-      } else {
-        pushToast('info', `当前 v${info.currentVersion} 已是最新版本`)
-      }
-    } finally {
-      setCheckingUpdate(false)
-    }
-  }
+  const isDownloadingUpdate =
+    updateProgress?.status === 'downloading' || updateProgress?.status === 'launching'
 
   const glassOpacityPct = Math.round((appearance.glassOpacity ?? 0.44) * 100)
 
@@ -328,18 +315,18 @@ export function AppearanceDrawer() {
                 </label>
               </div>
 
-              {/* GitHub Releases 更新检查 */}
+              {/* GitHub Releases 应用内自动更新 */}
               <div className="space-y-2.5 rounded-xl border border-[var(--solis-border-subtle)] bg-[var(--solis-bg)]/55 p-3.5">
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <div className="font-semibold">客户端更新</div>
                     <div className="font-mono-num text-[10px] text-[var(--solis-text-dim)]">
-                      当前 v{updateInfo?.currentVersion ?? '0.7.1-beta'}
+                      当前 v{updateInfo?.currentVersion ?? '0.8.0-beta'}
                     </div>
                   </div>
                   <button
-                    disabled={checkingUpdate}
-                    onClick={() => void handleCheckUpdate()}
+                    disabled={checkingUpdate || isDownloadingUpdate}
+                    onClick={() => void checkForUpdates(false)}
                     className="flex items-center gap-1.5 rounded-lg border border-[var(--solis-border)] bg-[var(--solis-accent-soft)] px-3 py-1.5 text-[11px] font-semibold text-[var(--solis-accent)] disabled:opacity-50"
                   >
                     <RefreshCw className={`h-3 w-3 ${checkingUpdate ? 'animate-spin' : ''}`} />
@@ -348,7 +335,7 @@ export function AppearanceDrawer() {
                 </div>
 
                 {updateInfo && (
-                  <div className="space-y-2 rounded-lg border border-[var(--solis-border-subtle)] bg-black/25 p-2.5 text-[11px]">
+                  <div className="space-y-2.5 rounded-lg border border-[var(--solis-border-subtle)] bg-black/25 p-3 text-[11px]">
                     {updateInfo.error ? (
                       <div className="flex items-start gap-1.5 text-amber-300">
                         <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
@@ -367,28 +354,93 @@ export function AppearanceDrawer() {
                         </div>
                       </div>
                     ) : updateInfo.hasUpdate ? (
-                      <div className="space-y-2">
+                      <div className="space-y-2.5">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-bold text-emerald-300">
-                            发现新版本 v{updateInfo.latestVersion}
-                          </span>
-                          {(updateInfo.downloadUrl || updateInfo.releaseUrl) && (
+                          <div>
+                            <div className="font-bold text-emerald-300">
+                              发现新版本 v{updateInfo.latestVersion}
+                            </div>
+                            {updateInfo.assetSize ? (
+                              <div className="font-mono-num text-[10px] text-[var(--solis-text-dim)]">
+                                安装包约 {formatMb(updateInfo.assetSize)}
+                              </div>
+                            ) : null}
+                          </div>
+                          {updateInfo.releaseUrl && (
                             <button
                               onClick={() =>
-                                void window.solisApi?.openExternalUrl(
-                                  updateInfo.downloadUrl || updateInfo.releaseUrl!
-                                )
+                                void window.solisApi?.openExternalUrl(updateInfo.releaseUrl!)
                               }
-                              className="flex items-center gap-1 rounded-lg bg-[var(--solis-accent)] px-2.5 py-1 font-bold text-black"
+                              className="inline-flex items-center gap-1 text-[10px] text-[var(--solis-text-muted)] hover:text-[var(--solis-text)]"
                             >
-                              <ExternalLink className="h-3 w-3" /> 下载新版
+                              更新日志 <ExternalLink className="h-3 w-3" />
                             </button>
                           )}
                         </div>
+
                         {updateInfo.notes && (
-                          <div className="max-h-24 overflow-y-auto whitespace-pre-wrap text-[10px] leading-relaxed text-[var(--solis-text-muted)]">
+                          <div className="max-h-20 overflow-y-auto whitespace-pre-wrap text-[10px] leading-relaxed text-[var(--solis-text-muted)]">
                             {updateInfo.notes}
                           </div>
+                        )}
+
+                        {updateProgress && (
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between font-mono-num tabular-nums text-[10px]">
+                              <span
+                                className={
+                                  updateProgress.status === 'error'
+                                    ? 'text-rose-300'
+                                    : 'text-[var(--solis-accent)]'
+                                }
+                              >
+                                {updateProgress.message}
+                              </span>
+                              {updateProgress.total > 0 && (
+                                <span className="text-[var(--solis-text-muted)]">
+                                  {formatMb(updateProgress.transferred)} / {formatMb(updateProgress.total)}
+                                </span>
+                              )}
+                            </div>
+                            {updateProgress.status !== 'error' && (
+                              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                                <div
+                                  className="h-full rounded-full bg-[var(--solis-accent)] transition-all duration-200"
+                                  style={{ width: `${Math.max(4, updateProgress.percent)}%` }}
+                                />
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {updateInfo.downloadUrl && updateInfo.assetName ? (
+                          <button
+                            disabled={isDownloadingUpdate}
+                            onClick={() => void downloadAndInstallUpdate()}
+                            className="solis-btn flex w-full items-center justify-center gap-1.5 bg-[var(--solis-accent)] py-2 text-xs font-bold text-black disabled:opacity-60"
+                          >
+                            {isDownloadingUpdate ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Download className="h-3.5 w-3.5" />
+                            )}
+                            {updateProgress?.status === 'launching'
+                              ? '正在启动安装程序...'
+                              : updateProgress?.status === 'downloading'
+                                ? `正在下载更新 (${updateProgress.percent}%)`
+                                : '一键下载并安装更新'}
+                          </button>
+                        ) : (
+                          updateInfo.releaseUrl && (
+                            <button
+                              onClick={() =>
+                                void window.solisApi?.openExternalUrl(updateInfo.releaseUrl!)
+                              }
+                              className="solis-btn flex w-full items-center justify-center gap-1.5 bg-[var(--solis-accent)] py-2 text-xs font-bold text-black"
+                            >
+                              <ExternalLink className="h-3.5 w-3.5" /> 前往 Releases 下载新版
+                            </button>
+                          )
                         )}
                       </div>
                     ) : (

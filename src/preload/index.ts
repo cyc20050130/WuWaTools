@@ -6,6 +6,7 @@ import type {
   UidProfile
 } from '../shared/types/domain'
 import type { ExportFormat } from '../main/connectors/universalIOConnector'
+import type { UpdateDownloadProgress } from '../main/connectors/updateConnector'
 
 const solisApi = {
   // Window controls
@@ -104,6 +105,14 @@ const solisApi = {
   clearResonatorArt: (resonatorId: string, slot?: 'avatar' | 'splash') =>
     ipcRenderer.invoke('art:clear', resonatorId, slot),
   checkForUpdates: () => ipcRenderer.invoke('updater:check'),
+  downloadAndInstallUpdate: (downloadUrl: string, assetName: string) =>
+    ipcRenderer.invoke('updater:downloadAndInstall', downloadUrl, assetName),
+  onUpdateProgress: (callback: (p: UpdateDownloadProgress) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, data: UpdateDownloadProgress) =>
+      callback(data)
+    ipcRenderer.on('updater:progress', listener)
+    return () => ipcRenderer.removeListener('updater:progress', listener)
+  },
   openExternalUrl: (url: string) => ipcRenderer.invoke('shell:openExternal', url)
 }
 

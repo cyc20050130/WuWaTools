@@ -1,6 +1,6 @@
 {
   "name": "wuwa-tools",
-  "version": "0.7.1-beta",
+  "version": "0.8.0-beta",
   "description": "鸣潮工坊 · 为漂泊者而造的本地频率终端 (WuWaTools // SOLIS TERMINAL)",
   "author": "cyc20050130",
   "repository": {
@@ -39,6 +39,7 @@
       }
     ],
     "asar": true,
+    "afterPack": "scripts/afterPackIcon.cjs",
     "publish": [
       {
         "provider": "github",
@@ -86,6 +87,7 @@
     "electron": "^35.0.0",
     "electron-builder": "^26.18.0",
     "electron-vite": "^3.1.0",
+    "rcedit": "^5.0.2",
     "tailwindcss": "^4.0.0",
     "typescript": "^5.7.0",
     "vite": "^6.2.0",

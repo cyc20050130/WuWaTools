@@ -2,11 +2,13 @@ import { useState } from 'react'
 import { motion, AnimatePresence } from 'motion/react'
 import {
   AlertCircle,
+  ArrowRight,
   CheckCircle2,
   ClipboardCheck,
   ClipboardPaste,
   FolderSearch,
   History,
+  KeyRound,
   Link2,
   Loader2,
   RotateCcw,
@@ -20,6 +22,8 @@ import { useSolisStore } from '@renderer/store/useSolisStore'
 export function ImportHubModal() {
   const open = useSolisStore((s) => s.importModalOpen)
   const setOpen = useSolisStore((s) => s.setImportModalOpen)
+  const setGameLinkModalOpen = useSolisStore((s) => s.setGameLinkModalOpen)
+  const kuroStatus = useSolisStore((s) => s.kuroStatus)
   const activeProfile = useSolisStore((s) => s.activeProfile)
   const gameInstalls = useSolisStore((s) => s.gameInstalls)
   const discoverGameInstalls = useSolisStore((s) => s.discoverGameInstalls)
@@ -266,6 +270,47 @@ export function ImportHubModal() {
                   ))}
                 </div>
               )}
+            </div>
+
+            {/* 库街区账号登录与声骸面板同步直达入口 */}
+            <div className="mt-3.5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--solis-border)] bg-[var(--solis-accent-soft)]/50 px-4 py-3">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--solis-border)] bg-[var(--solis-bg)]/75">
+                  <KeyRound className="h-4 w-4 text-[var(--solis-accent)]" />
+                </div>
+                <div>
+                  <div className="flex items-center gap-2 text-xs font-bold">
+                    <span>库街区账号登录 / 同步角色声骸面板</span>
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                        kuroStatus?.hasToken
+                          ? 'bg-emerald-500/20 text-emerald-300'
+                          : 'bg-white/10 text-[var(--solis-text-muted)]'
+                      }`}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          kuroStatus?.hasToken ? 'bg-emerald-400' : 'bg-[var(--solis-accent)]'
+                        }`}
+                      />
+                      {kuroStatus?.hasToken ? '已绑定' : '未绑定'}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-[var(--solis-text-muted)]">
+                    支持网页一键登录加密托管 Token，实时同步结晶波片、深塔进度与全角色声骸配置。
+                  </div>
+                </div>
+              </div>
+              <button
+                onClick={() => {
+                  setOpen(false)
+                  setGameLinkModalOpen(true)
+                }}
+                className="solis-btn flex shrink-0 items-center gap-1.5 bg-[var(--solis-accent)] px-3.5 py-1.5 text-xs font-bold text-black"
+              >
+                {kuroStatus?.hasToken ? '管理与同步' : '去登录库街区'}
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
             </div>
 
             {/* 辅助导入通道：链接粘贴 + 剪贴板监听 + 文件拖放 */}

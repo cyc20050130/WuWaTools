@@ -16,7 +16,10 @@ import type {
 import type { ConnectorDescriptor } from '../main/connectors/types'
 import type { KuroSyncResult } from '../main/connectors/kuroBbsConnector'
 import type { ExportFormat } from '../main/connectors/universalIOConnector'
-import type { GitHubReleaseInfo } from '../main/connectors/updateConnector'
+import type {
+  GitHubReleaseInfo,
+  UpdateDownloadProgress
+} from '../main/connectors/updateConnector'
 
 export interface SolisApi {
   windowMinimize: () => Promise<void>
@@ -123,6 +126,11 @@ export interface SolisApi {
     slot?: 'avatar' | 'splash'
   ) => Promise<ResonatorArtMap>
   checkForUpdates: () => Promise<GitHubReleaseInfo>
+  downloadAndInstallUpdate: (
+    downloadUrl: string,
+    assetName: string
+  ) => Promise<{ success: boolean; filePath?: string; message: string }>
+  onUpdateProgress: (callback: (p: UpdateDownloadProgress) => void) => () => void
   openExternalUrl: (url: string) => Promise<boolean>
 }
 

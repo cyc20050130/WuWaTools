@@ -25,6 +25,7 @@ function resolveWindowIconPath(): string | undefined {
   const candidates = app.isPackaged
     ? [
         path.join(process.resourcesPath, 'icon.ico'),
+        path.join(process.resourcesPath, 'icon.png'),
         path.join(process.resourcesPath, 'app-icon.png'),
         path.join(__dirname, '../renderer/app-icon.png')
       ]
@@ -653,6 +654,23 @@ app.whenReady().then(() => {
     artCache.clearArt(resonatorId, slot)
   )
   ipcMain.handle('updater:check', () => githubUpdater.checkForUpdates())
+  ipcMain.handle(
+    'updater:downloadAndInstall',
+    (_e, downloadUrl: string, assetName: string) =>
+      githubUpdater.downloadAndInstallUpdate(
+        downloadUrl,
+        assetName,
+        (progress) => {
+          mainWindow?.webContents.send('updater:progress', progress)
+        },
+        {
+          tempDir: app.getPath('temp'),
+          onLaunch: () => {
+            setTimeout(() => app.quit(), 450)
+          }
+        }
+      )
+  )
   ipcMain.handle('shell:openExternal', async (_e, url: string) => {
     if (/^https?:\/\//i.test(url)) {
       await shell.openExternal(url)

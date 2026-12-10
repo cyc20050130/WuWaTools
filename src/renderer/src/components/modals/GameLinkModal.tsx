@@ -154,6 +154,76 @@ export function GameLinkModal() {
               {/* TAB 1: 库街区 & 结晶波片 */}
               {tab === 'kuro' && (
                 <div className="space-y-5">
+                  {/* 未绑定库街区时，将账号登录/绑定卡置于最顶部，引导清晰 */}
+                  {!kuroStatus?.hasToken && (
+                    <div className="rounded-xl border border-[var(--solis-border)] bg-[var(--solis-accent-soft)]/70 p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-sm font-bold text-[var(--solis-text)]">
+                          <KeyRound className="h-4 w-4 text-[var(--solis-accent)]" />
+                          <span>库街区账号登录 / 绑定</span>
+                        </div>
+                        <span className="rounded-full border border-[var(--solis-border)] bg-[var(--solis-bg)]/70 px-2.5 py-0.5 text-[10px] text-[var(--solis-accent)]">
+                          Windows DPAPI 本地加密 · 永不上传
+                        </span>
+                      </div>
+
+                      <div className="mt-2.5 grid grid-cols-1 gap-2 text-[11px] text-[var(--solis-text-muted)] sm:grid-cols-2">
+                        <div className="rounded-lg border border-[var(--solis-border-subtle)] bg-[var(--solis-bg)]/60 px-3 py-2">
+                          <span className="font-bold text-[var(--solis-accent)]">① 网页一键登录（推荐）</span>
+                          <div className="mt-0.5">在安全窗口登录库街区，自动提取并加密保存 Token。</div>
+                        </div>
+                        <div className="rounded-lg border border-[var(--solis-border-subtle)] bg-[var(--solis-bg)]/60 px-3 py-2">
+                          <span className="font-bold text-[var(--solis-secondary)]">② 手动粘贴 Token</span>
+                          <div className="mt-0.5">已有库街区 Token 可直接在下方输入框粘贴保存。</div>
+                        </div>
+                      </div>
+
+                      <div className="mt-3 flex flex-wrap items-center gap-2">
+                        <button
+                          disabled={busyAction !== null}
+                          onClick={async () => {
+                            setBusyAction('login')
+                            await openKuroLoginWindow()
+                            setBusyAction(null)
+                          }}
+                          className="solis-btn flex items-center gap-1.5 bg-[var(--solis-accent)] px-4 py-2 text-xs font-bold text-black disabled:opacity-50"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                          网页一键登录（推荐）
+                        </button>
+                        <div className="flex min-w-[220px] flex-1 gap-1.5">
+                          <input
+                            type="password"
+                            value={tokenInput}
+                            onChange={(e) => setTokenInput(e.target.value)}
+                            onKeyDown={async (e) => {
+                              if (e.key === 'Enter' && tokenInput.trim()) {
+                                await saveKuroToken({
+                                  token: tokenInput.trim(),
+                                  uid: activeProfile?.uid
+                                })
+                                setTokenInput('')
+                              }
+                            }}
+                            placeholder="或手动粘贴库街区 Token..."
+                            className="min-w-0 flex-1 rounded-lg border border-[var(--solis-border-subtle)] bg-[var(--solis-bg-elevated)] px-2.5 py-1.5 outline-none focus:border-[var(--solis-accent)]"
+                          />
+                          <button
+                            disabled={!tokenInput.trim()}
+                            onClick={async () => {
+                              if (!tokenInput.trim()) return
+                              await saveKuroToken({ token: tokenInput.trim(), uid: activeProfile?.uid })
+                              setTokenInput('')
+                            }}
+                            className="rounded-lg border border-[var(--solis-border)] bg-[var(--solis-bg)]/70 px-3 py-1.5 font-semibold text-[var(--solis-accent)] disabled:opacity-40"
+                          >
+                            保存
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                   <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
                     <div className="rounded-xl border border-[var(--solis-border)] bg-[var(--solis-bg)]/70 p-4 md:col-span-6">
                       <div className="flex items-center justify-between">

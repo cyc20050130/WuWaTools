@@ -19,6 +19,10 @@ import type {
   UidProfile,
   ViewTab
 } from '@shared/types/domain'
+import type {
+  GitHubReleaseInfo,
+  UpdateDownloadProgress
+} from '../../../main/connectors/updateConnector'
 
 const FALLBACK_APPEARANCE: AppearanceSettings = {
   themeId: 'solis-obsidian',
@@ -92,6 +96,9 @@ interface SolisState {
   skinEnabledMap: Record<string, boolean>
   selectedResonatorId: string
   toasts: ToastNotice[]
+  updateInfo: GitHubReleaseInfo | null
+  updateProgress: UpdateDownloadProgress | null
+  checkingUpdate: boolean
 
   // Actions
   initApp: () => Promise<void>
@@ -162,6 +169,8 @@ interface SolisState {
     slot: 'avatar' | 'splash'
   }) => Promise<void>
   clearResonatorArt: (resonatorId: string, slot?: 'avatar' | 'splash') => Promise<void>
+  checkForUpdates: (silent?: boolean) => Promise<GitHubReleaseInfo | null>
+  downloadAndInstallUpdate: () => Promise<void>
 }
 
 function applyAppearanceToDom(settings: AppearanceSettings): void {
@@ -220,6 +229,9 @@ export const useSolisStore = create<SolisState>((set, get) => ({
   },
   selectedResonatorId: 'cartethyia',
   toasts: [],
+  updateInfo: null,
+  updateProgress: null,
+  checkingUpdate: false,
 
   pushToast: (type, text) => {
     const id = `t_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
@@ -257,6 +269,9 @@ export const useSolisStore = create<SolisState>((set, get) => ({
         set({ detectedClipboardUrl: data })
         get().pushToast('info', `检测到剪贴板唤取链接（UID ${data.uid}），可一键导入！`)
       })
+      api.onUpdateProgress((progress) => {
+        set({ updateProgress: progress })
+      })
 
       set({
         initialized: true,
@@ -268,6 +283,11 @@ export const useSolisStore = create<SolisState>((set, get) => ({
         kuroStatus,
         resonatorArtMap
       })
+
+      // 启动后延迟静默检查 GitHub 新版本，有更新时自动提示
+      setTimeout(() => {
+        void get().checkForUpdates(true)
+      }, 2800)
     } else {
       // 浏览器纯前端预览降级模式
       const activeProfile = fallbackDemoStore[0]
@@ -836,5 +856,49 @@ export const useSolisStore = create<SolisState>((set, get) => ({
     const updated = await window.solisApi.clearResonatorArt(resonatorId, slot)
     set({ resonatorArtMap: updated })
     get().pushToast('info', '已清除自定义立绘并恢复内置图')
+  },
+
+  checkForUpdates: async (silent = false) => {
+    if (!window.solisApi) {
+      if (!silent) get().pushToast('info', '检查更新仅在桌面端可用')
+      return null
+    }
+    if (get().checkingUpdate) return get().updateInfo
+    set({ checkingUpdate: true })
+    try {
+      const info = await window.solisApi.checkForUpdates()
+      set({ updateInfo: info })
+      if (info.hasUpdate) {
+        get().pushToast('success', `发现新版本 v${info.latestVersion}，可在右上角设置中一键更新`)
+      } else if (!silent) {
+        if (info.error) {
+          get().pushToast('warning', info.error)
+        } else {
+          get().pushToast('info', `当前 v${info.currentVersion} 已是最新版本`)
+        }
+      }
+      return info
+    } finally {
+      set({ checkingUpdate: false })
+    }
+  },
+
+  downloadAndInstallUpdate: async () => {
+    const info = get().updateInfo
+    if (!window.solisApi || !info?.downloadUrl || !info.assetName) {
+      if (info?.releaseUrl) {
+        void window.solisApi?.openExternalUrl(info.releaseUrl)
+      }
+      return
+    }
+    if (get().updateProgress?.status === 'downloading' || get().updateProgress?.status === 'launching') {
+      return
+    }
+    const res = await window.solisApi.downloadAndInstallUpdate(info.downloadUrl, info.assetName)
+    if (res.success) {
+      get().pushToast('success', res.message)
+    } else {
+      get().pushToast('error', res.message)
+    }
   }
 }))
