@@ -1,10 +1,6 @@
 import { BANNER_LABELS } from '../../shared/data/wuwaCatalog'
-import type {
-  BannerType,
-  GachaRecord,
-  ImportProgressEvent,
-  ServerRegion
-} from '../../shared/types/domain'
+import type { BannerType, GachaRecord, ImportProgressEvent, ServerRegion } from '../../shared/types/domain'
+import { fetchWithTimeout, isNetworkError, isTimeoutError, sleep } from './http'
 import { parseGachaRecordUrl } from './localGameConnector'
 import type { ConnectorDescriptor, DataConnector } from './types'
 
@@ -26,26 +22,12 @@ interface KuroGachaApiResponse {
   data?: KuroGachaApiItem[]
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
+function classifyError(err: unknown, bannerName: string): Error {
+  if (isTimeoutError(err)) return new Error(`拉取【${bannerName}】超时，请检查网络连接或代理设置后重试。`)
+  if (isNetworkError(err)) return new Error(`无法连接官方唤取服务器（${bannerName}），请检查网络后重试。`)
+  return err instanceof Error ? err : new Error(`拉取【${bannerName}】失败：${String(err)}`)
 }
 
-function classifyGachaFetchError(err: unknown, bannerName: string): Error {
-  if (err instanceof Error) {
-    if (err.name === 'TimeoutError' || err.name === 'AbortError' || /timeout|aborted/i.test(err.message)) {
-      return new Error(`拉取【${bannerName}】超时，请检查网络连接或代理设置后重试。`)
-    }
-    if (/fetch failed|ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT/i.test(err.message)) {
-      return new Error(`无法连接官方唤取服务器（${bannerName}），请检查网络或关闭异常代理后重试。`)
-    }
-    return err
-  }
-  return new Error(`拉取【${bannerName}】失败：${String(err)}`)
-}
-
-/**
- * 鸣潮官方唤取记录分页拉取连接器（国服 + 国际服双路由）
- */
 export class GachaApiConnector implements DataConnector {
   readonly descriptor: ConnectorDescriptor = {
     id: 'kuro-gacha-api',
@@ -57,57 +39,33 @@ export class GachaApiConnector implements DataConnector {
     capabilities: ['fetch-all-banners', 'cn-global-dual-routing']
   }
 
-  private async fetchBannerWithRetry(
-    apiBase: string,
-    body: Record<string, unknown>,
-    bannerName: string
-  ): Promise<KuroGachaApiResponse> {
-    let lastError: unknown
+  private async fetchBanner(apiBase: string, body: Record<string, unknown>, bannerName: string): Promise<KuroGachaApiResponse> {
+    let lastErr: unknown
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        const resp = await fetch(apiBase, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json'
+        const resp = await fetchWithTimeout(
+          apiBase,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify(body)
           },
-          body: JSON.stringify(body),
-          signal: AbortSignal.timeout(15000)
-        })
-
+          15000
+        )
         if (resp.status === 429) {
-          if (attempt === 0) {
-            await sleep(900)
-            continue
-          }
+          if (attempt === 0) { await sleep(900); continue }
           throw new Error(`唤取服务器请求过于频繁（${bannerName}），请稍候 10 秒再重试。`)
         }
-
-        if (resp.status >= 500 && attempt === 0) {
-          await sleep(600)
-          continue
-        }
-
-        if (!resp.ok) {
-          throw new Error(`唤取服务器响应异常 HTTP ${resp.status}（${bannerName}），请稍后重试。`)
-        }
-
+        if (resp.status >= 500 && attempt === 0) { await sleep(600); continue }
+        if (!resp.ok) throw new Error(`唤取服务器响应异常 HTTP ${resp.status}（${bannerName}），请稍后重试。`)
         return (await resp.json()) as KuroGachaApiResponse
       } catch (err) {
-        lastError = err
-        const isTransient =
-          err instanceof Error &&
-          (err.name === 'TimeoutError' ||
-            err.name === 'AbortError' ||
-            /fetch failed|ECONNRESET|ETIMEDOUT/i.test(err.message))
-        if (attempt === 0 && isTransient) {
-          await sleep(600)
-          continue
-        }
-        throw classifyGachaFetchError(err, bannerName)
+        lastErr = err
+        if (attempt === 0 && (isTimeoutError(err) || isNetworkError(err))) { await sleep(600); continue }
+        throw classifyError(err, bannerName)
       }
     }
-    throw classifyGachaFetchError(lastError, bannerName)
+    throw classifyError(lastErr, bannerName)
   }
 
   async fetchByUrl(
@@ -116,63 +74,52 @@ export class GachaApiConnector implements DataConnector {
   ): Promise<{ uid: string; region: ServerRegion; records: GachaRecord[] }> {
     const parsed = parseGachaRecordUrl(rawUrl)
     if (!parsed) {
-      throw new Error(
-        '唤取链接无效：未检测到完整的 player_id、svr_id 与 record_id 参数，请重新复制或扫描游戏日志。'
-      )
+      throw new Error('唤取链接无效：未检测到完整的 player_id、svr_id 与 record_id 参数，请重新复制或扫描游戏日志。')
     }
 
     const collected: GachaRecord[] = []
     let seq = 1
-    const fetchStamp = Date.now()
+    const stamp = Date.now()
 
-    for (let idx = 0; idx < ALL_BANNERS.length; idx++) {
-      const bannerType = ALL_BANNERS[idx]
+    for (let i = 0; i < ALL_BANNERS.length; i++) {
+      const bannerType = ALL_BANNERS[i]
       const bannerName = BANNER_LABELS[bannerType]
       onProgress?.({
         stage: 'fetching',
         bannerName,
         fetchedCount: collected.length,
-        message: `正在拉取【${bannerName}】(${idx + 1}/${ALL_BANNERS.length})...`
+        message: `正在拉取【${bannerName}】(${i + 1}/${ALL_BANNERS.length})...`
       })
 
-      const body = {
-        cardPoolId: parsed.cardPoolId,
-        cardPoolType: Number(bannerType),
-        languageCode: parsed.languageCode,
-        playerId: parsed.playerId,
-        recordId: parsed.recordId,
-        serverId: parsed.svrId
-      }
+      const json = await this.fetchBanner(
+        parsed.apiBase,
+        {
+          cardPoolId: parsed.cardPoolId,
+          cardPoolType: Number(bannerType),
+          languageCode: parsed.languageCode,
+          playerId: parsed.playerId,
+          recordId: parsed.recordId,
+          serverId: parsed.svrId
+        },
+        bannerName
+      )
 
-      const json = await this.fetchBannerWithRetry(parsed.apiBase, body, bannerName)
       if (json.code !== 0) {
         if (json.code === -1 || /expire|invalid|token|auth|过期|失效/i.test(json.message ?? '')) {
-          throw new Error(
-            '唤取链接已过期或失效。请先在《鸣潮》游戏内重新打开「唤取 → 唤取记录」翻页后再重新扫描。'
-          )
+          throw new Error('唤取链接已过期或失效。请先在《鸣潮》游戏内重新打开「唤取 → 唤取记录」翻页后再重新扫描。')
         }
-        throw new Error(
-          json.message
-            ? `官方接口返回错误 (${json.code})：${json.message}`
-            : `官方接口返回错误码 ${json.code}，请重新在游戏中打开唤取记录刷新链接。`
-        )
+        throw new Error(json.message ? `官方接口返回错误 (${json.code})：${json.message}` : `官方接口返回错误码 ${json.code}`)
       }
 
       const items = Array.isArray(json.data) ? json.data : []
-      // 官方接口返回为新到旧，反转为旧到新以保持单抽顺序一致
-      const chronological = [...items].reverse()
-      for (const item of chronological) {
+      for (let j = items.length - 1; j >= 0; j--) {
+        const item = items[j]
         collected.push({
-          id: `api_${parsed.playerId}_${bannerType}_${fetchStamp}_${seq++}`,
+          id: `api_${parsed.playerId}_${bannerType}_${stamp}_${seq++}`,
           cardPoolType: bannerType,
           resourceId: Number(item.resourceId) || 0,
-          qualityLevel: (item.qualityLevel === 5 ? 5 : item.qualityLevel === 4 ? 4 : 3) as
-            | 3
-            | 4
-            | 5,
-          resourceType: /角色|resonator|character|共鳴者|共鸣者/i.test(
-            String(item.resourceType ?? '')
-          )
+          qualityLevel: (item.qualityLevel === 5 ? 5 : item.qualityLevel === 4 ? 4 : 3) as 3 | 4 | 5,
+          resourceType: /角色|resonator|character|共鳴者|共鸣者/i.test(String(item.resourceType ?? ''))
             ? '角色'
             : '武器',
           name: String(item.name ?? '未知目标').trim(),
@@ -180,23 +127,10 @@ export class GachaApiConnector implements DataConnector {
           time: String(item.time ?? '').trim()
         })
       }
-
-      // 友好节流，避免频繁请求触发限流
-      if (idx < ALL_BANNERS.length - 1) {
-        await sleep(200)
-      }
+      if (i < ALL_BANNERS.length - 1) await sleep(200)
     }
 
-    onProgress?.({
-      stage: 'merging',
-      fetchedCount: collected.length,
-      message: `拉取完成，共获取 ${collected.length} 条记录，正在去重合并...`
-    })
-
-    return {
-      uid: parsed.playerId,
-      region: parsed.region,
-      records: collected
-    }
+    onProgress?.({ stage: 'merging', fetchedCount: collected.length, message: `拉取完成，共获取 ${collected.length} 条记录，正在去重合并...` })
+    return { uid: parsed.playerId, region: parsed.region, records: collected }
   }
 }

@@ -10,10 +10,7 @@ interface VaultData {
   lastSyncAt?: string
 }
 
-/**
- * 基于 Electron safeStorage (Windows DPAPI) 的本地加密凭据保管库
- * 敏感 Token 永不以明文落盘
- */
+/** Windows DPAPI (safeStorage) 加密凭据保管库，敏感 Token 永不明文落盘 */
 export class CredentialVault {
   private readonly vaultFile: string
 
@@ -25,11 +22,10 @@ export class CredentialVault {
     try {
       if (!fs.existsSync(this.vaultFile)) return {}
       const raw = fs.readFileSync(this.vaultFile)
-      if (safeStorage.isEncryptionAvailable()) {
-        const decrypted = safeStorage.decryptString(raw)
-        return JSON.parse(decrypted) as VaultData
-      }
-      return JSON.parse(raw.toString('utf-8')) as VaultData
+      const text = safeStorage.isEncryptionAvailable()
+        ? safeStorage.decryptString(raw)
+        : raw.toString('utf-8')
+      return JSON.parse(text) as VaultData
     } catch {
       return {}
     }
@@ -39,22 +35,21 @@ export class CredentialVault {
     fs.mkdirSync(path.dirname(this.vaultFile), { recursive: true })
     const json = JSON.stringify(data)
     const tmp = `${this.vaultFile}.tmp`
-    if (safeStorage.isEncryptionAvailable()) {
-      const encrypted = safeStorage.encryptString(json)
-      fs.writeFileSync(tmp, encrypted)
-    } else {
-      fs.writeFileSync(tmp, json, 'utf-8')
-    }
+    fs.writeFileSync(
+      tmp,
+      safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(json) : json
+    )
     fs.renameSync(tmp, this.vaultFile)
   }
 
   saveKuroCredentials(params: { token: string; devCode?: string; uid?: string }): void {
-    const current = this.readAll()
+    const cur = this.readAll()
     this.writeAll({
-      ...current,
+      ...cur,
       kuroBbsToken: params.token.trim(),
-      kuroBbsDevCode: params.devCode?.trim() || current.kuroBbsDevCode || this.generateDevCode(),
-      kuroBbsUid: params.uid?.trim() || current.kuroBbsUid
+      kuroBbsDevCode:
+        params.devCode?.trim() || cur.kuroBbsDevCode || crypto.randomBytes(20).toString('hex'),
+      kuroBbsUid: params.uid?.trim() || cur.kuroBbsUid
     })
   }
 
@@ -63,23 +58,15 @@ export class CredentialVault {
   }
 
   markSynced(uid?: string): void {
-    const current = this.readAll()
-    this.writeAll({
-      ...current,
-      kuroBbsUid: uid ?? current.kuroBbsUid,
-      lastSyncAt: new Date().toISOString()
-    })
+    const cur = this.readAll()
+    this.writeAll({ ...cur, kuroBbsUid: uid ?? cur.kuroBbsUid, lastSyncAt: new Date().toISOString() })
   }
 
   clearKuroCredentials(): void {
     try {
-      if (fs.existsSync(this.vaultFile)) fs.unlinkSync(this.vaultFile)
+      fs.rmSync(this.vaultFile, { force: true })
     } catch {
       // ignore
     }
-  }
-
-  private generateDevCode(): string {
-    return crypto.randomBytes(20).toString('hex')
   }
 }
