@@ -3,5 +3,6 @@ out/
 dist/
 src-tauri/target/
 src-tauri/gen/
+release-assets/
 *.log
 .DS_Store
