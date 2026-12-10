@@ -227,7 +227,7 @@ export class UniversalIOConnector implements DataConnector {
           lang: 'zh-cn',
           export_timestamp: timestamp,
           export_app: 'WuWaTools // 鸣潮工坊',
-          export_app_version: '0.8.1-beta',
+          export_app_version: '0.8.2-beta',
           wwgf_version: 'v0.1b',
           region: profile.region
         },
@@ -249,7 +249,7 @@ export class UniversalIOConnector implements DataConnector {
         info: {
           export_timestamp: timestamp,
           export_app: 'WuWaTools',
-          export_app_version: '0.8.1-beta',
+          export_app_version: '0.8.2-beta',
           version: 'v4.0'
         },
         wuwa: [

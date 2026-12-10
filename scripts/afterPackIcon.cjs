@@ -22,8 +22,13 @@ exports.default = async function afterPackIcon(context) {
     throw new Error(`[afterPackIcon] Icon file not found: ${iconPath}`)
   }
 
-  const rceditMod = require('rcedit')
-  const rceditFn = typeof rceditMod === 'function' ? rceditMod : rceditMod.rcedit
+  const rceditMod = await import('rcedit')
+  const rceditFn =
+    typeof rceditMod === 'function'
+      ? rceditMod
+      : typeof rceditMod.rcedit === 'function'
+        ? rceditMod.rcedit
+        : rceditMod.default
 
   await rceditFn(exePath, {
     icon: iconPath,

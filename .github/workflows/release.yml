@@ -31,7 +31,9 @@ jobs:
           npm run test
 
       - name: Build Windows Installer
-        run: npm run pack:win
+        run: |
+          npm run build
+          npx electron-builder --win --publish never
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
