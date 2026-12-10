@@ -1,3 +1,4 @@
+import crypto from 'crypto'
 import { RESONATOR_CATALOG, getResonatorByName } from '../../shared/data/wuwaCatalog'
 import type {
   EchoCost,
@@ -159,7 +160,20 @@ export class KuroBbsConnector implements DataConnector {
     ]
   }
 
+  private fallbackDevCode?: string
+
   constructor(private readonly vault: CredentialVault) {}
+
+  private resolveDevCode(devCode?: string): string {
+    const clean = devCode?.trim()
+    if (clean && !clean.toUpperCase().startsWith('SOLIS')) {
+      return clean
+    }
+    if (!this.fallbackDevCode) {
+      this.fallbackDevCode = crypto.randomBytes(20).toString('hex')
+    }
+    return this.fallbackDevCode
+  }
 
   getStatus(): KuroBbsStatus {
     const creds = this.vault.getKuroCredentials()
@@ -184,29 +198,49 @@ export class KuroBbsConnector implements DataConnector {
     return this.getStatus()
   }
 
-  private buildHeaders(
+  buildHeaders(
     token: string,
     devCode?: string,
     bat?: string,
-    source: 'h5' | 'android' = 'h5'
+    source: 'h5' | 'ios' | 'android' = 'h5'
   ): Record<string, string> {
-    return {
+    const resolvedDevCode = this.resolveDevCode(devCode)
+    const base: Record<string, string> = {
       source,
       token,
-      devCode: devCode || 'SOLIS-TERMINAL-WIN',
+      devCode: resolvedDevCode,
+      did: resolvedDevCode,
       ...(bat ? { 'b-at': bat } : {}),
-      Origin: 'https://web-static.kurobbs.com',
-      Referer: 'https://web-static.kurobbs.com/',
-      'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+      'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8'
+    }
+
+    if (source === 'ios') {
+      return {
+        ...base,
+        version: '2.2.0',
+        'User-Agent': 'KuroGameBox/2.2.0 (iPhone; iOS 17.5; Scale/3.00)'
+      }
+    }
+
+    if (source === 'android') {
+      return {
+        ...base,
+        version: '2.2.0',
+        'User-Agent': 'okhttp/3.11.0'
+      }
+    }
+
+    return {
+      ...base,
+      Origin: 'https://www.kurobbs.com',
+      Referer: 'https://www.kurobbs.com/',
       'User-Agent':
-        source === 'h5'
-          ? 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
-          : 'okhttp/3.11.0'
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
     }
   }
 
   /**
-   * 自动兼容 Web(h5) 与 App(android) Token 的表单 POST 请求
+   * 自动兼容 H5 / iOS / Android Token 的表单 POST 请求
    */
   private async postKuroApi<T = unknown>(
     endpointPath: string,
@@ -214,9 +248,9 @@ export class KuroBbsConnector implements DataConnector {
     token: string,
     devCode?: string,
     bat?: string,
-    timeoutMs = 15000
+    timeoutMs = 15000,
+    sources: ('h5' | 'ios' | 'android')[] = ['h5', 'ios', 'android']
   ): Promise<{ ok: boolean; httpStatus: number; code?: number; msg?: string; data?: T }> {
-    const sources: ('h5' | 'android')[] = ['h5', 'android']
     let lastResult: { ok: boolean; httpStatus: number; code?: number; msg?: string; data?: T } = {
       ok: false,
       httpStatus: 0
@@ -718,30 +752,54 @@ export class KuroBbsConnector implements DataConnector {
         serverId,
         roleId: uid
       })
+      // 1. 优先尝试小组件接口（移动端 ios/android 优先）
       const res = await this.postKuroApi<unknown>(
         '/gamer/widget/game3/getData',
         formBody,
         creds.kuroBbsToken,
         creds.kuroBbsDevCode,
         undefined,
-        15000
+        15000,
+        ['ios', 'android', 'h5']
       )
+
+      if (res.ok && res.code === 200 && res.data) {
+        const widget = this.parseWidgetPayload(res.data, uid, 'kuro-live')
+        this.vault.markSynced(widget.uid || uid)
+        return { success: true, uid: widget.uid || uid, message: '已同步库街区实时波片与账号总览', widget }
+      }
+
+      // 2. 小组件接口返回 10901（常见于网页端 Token）或其他非 200 时，自动降级到 roleBox/akiBox/baseData
+      const bat = await this.requestBoxAccessToken(
+        creds.kuroBbsToken,
+        creds.kuroBbsDevCode,
+        uid,
+        serverId
+      )
+      const baseRes = await this.postKuroApi<unknown>(
+        '/aki/roleBox/akiBox/baseData',
+        formBody,
+        creds.kuroBbsToken,
+        creds.kuroBbsDevCode,
+        bat,
+        15000,
+        ['h5', 'ios', 'android']
+      )
+
+      if (baseRes.ok && baseRes.code === 200 && baseRes.data) {
+        const widget = this.parseWidgetPayload(baseRes.data, uid, 'kuro-live')
+        this.vault.markSynced(widget.uid || uid)
+        return { success: true, uid: widget.uid || uid, message: '已通过战绩通道同步账号总览与波片', widget }
+      }
 
       if (!res.ok) {
         return { success: false, uid, message: classifyKuroApiError(undefined, undefined, res.httpStatus) }
       }
-
-      if (res.code !== 200 || !res.data) {
-        return {
-          success: false,
-          uid,
-          message: classifyKuroApiError(res.code, res.msg)
-        }
+      return {
+        success: false,
+        uid,
+        message: classifyKuroApiError(res.code, res.msg)
       }
-
-      const widget = this.parseWidgetPayload(res.data, uid, 'kuro-live')
-      this.vault.markSynced(widget.uid || uid)
-      return { success: true, uid: widget.uid || uid, message: '已同步库街区实时波片与账号总览', widget }
     } catch (err) {
       return {
         success: false,
@@ -772,12 +830,21 @@ export class KuroBbsConnector implements DataConnector {
     const liveness = (data.livenessData as { cur?: number; total?: number } | null | undefined) ?? {}
     const tower = (data.towerData as { cur?: number; total?: number } | null | undefined) ?? {}
 
-    const waveplatesCurrent = toFiniteNumber(energy.cur ?? data.waveplatesCurrent, 0)
-    const waveplatesMax = toFiniteNumber(energy.total ?? data.waveplatesMax, 240)
+    const waveplatesCurrent = toFiniteNumber(
+      energy.cur ?? data.energy ?? data.waveplatesCurrent,
+      0
+    )
+    const waveplatesMax = toFiniteNumber(
+      energy.total ?? data.maxEnergy ?? data.waveplatesMax,
+      240
+    )
     const missing = Math.max(0, waveplatesMax - waveplatesCurrent)
 
     let refreshAt: string
-    const rawTs = toFiniteNumber(energy.refreshTimeStamp, 0)
+    const rawTs = toFiniteNumber(
+      energy.refreshTimeStamp ?? data.energyRefreshTimeStamp ?? data.refreshTimeStamp,
+      0
+    )
     if (rawTs > 0) {
       const tsMs = rawTs > 1e12 ? rawTs : rawTs * 1000
       refreshAt = new Date(tsMs).toISOString()
@@ -787,17 +854,29 @@ export class KuroBbsConnector implements DataConnector {
 
     return {
       uid: String(data.roleId ?? data.uid ?? fallbackUid),
-      roleName: String(data.roleName ?? '漂泊者'),
+      roleName: String(data.roleName ?? data.name ?? '漂泊者'),
       serverName: String(data.serverName ?? '鸣潮国服'),
       unionLevel: toFiniteNumber(data.level ?? data.unionLevel, 0),
-      dataBankLevel: toFiniteNumber(data.dataBankLevel, 0),
+      dataBankLevel: toFiniteNumber(data.dataBankLevel ?? data.worldLevel, 0),
       waveplatesCurrent,
       waveplatesMax,
       waveplatesRefreshAt: refreshAt,
-      crystalSolventCurrent: toFiniteNumber(storeEnergy.cur ?? data.crystalSolventCurrent, 0),
-      crystalSolventMax: toFiniteNumber(storeEnergy.total ?? data.crystalSolventMax, 480),
-      dailyActivity: toFiniteNumber(liveness.cur ?? data.dailyActivity, 0),
-      dailyActivityMax: toFiniteNumber(liveness.total ?? data.dailyActivityMax, 100),
+      crystalSolventCurrent: toFiniteNumber(
+        storeEnergy.cur ?? data.storeEnergy ?? data.crystalSolventCurrent,
+        0
+      ),
+      crystalSolventMax: toFiniteNumber(
+        storeEnergy.total ?? data.storeEnergyLimit ?? data.crystalSolventMax,
+        480
+      ),
+      dailyActivity: toFiniteNumber(
+        liveness.cur ?? data.liveness ?? data.dailyActivity,
+        0
+      ),
+      dailyActivityMax: toFiniteNumber(
+        liveness.total ?? data.livenessMaxCount ?? data.dailyActivityMax,
+        100
+      ),
       towerStars: toFiniteNumber(tower.cur ?? data.towerStars, 0),
       towerStarsMax: toFiniteNumber(tower.total ?? data.towerStarsMax, 30),
       source,

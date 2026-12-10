@@ -1,3 +1,4 @@
+import crypto from 'crypto'
 import fs from 'fs'
 import path from 'path'
 import { safeStorage } from 'electron'
@@ -79,6 +80,6 @@ export class CredentialVault {
   }
 
   private generateDevCode(): string {
-    return 'SOLIS-' + Math.random().toString(36).slice(2, 14).toUpperCase()
+    return crypto.randomBytes(20).toString('hex')
   }
 }

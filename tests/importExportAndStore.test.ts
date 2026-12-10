@@ -302,4 +302,82 @@ sg.ShadowQuality=3
       fetchSpy.mockRestore()
     }
   })
+
+  it('falls back to akiBox/baseData on 10901 and builds clean headers without SOLIS devCode or mobile Origin', async () => {
+    const kuro = new KuroBbsConnector({
+      getKuroCredentials: () => ({
+        kuroBbsToken: 'mock-web-token-1234567890abcdef',
+        kuroBbsDevCode: 'SOLIS-LEGACY-DEVCODE'
+      }),
+      saveKuroCredentials: () => undefined,
+      markSynced: () => undefined,
+      clearKuroCredentials: () => undefined
+    } as never)
+
+    const iosHeaders = kuro.buildHeaders('tok1234567890123456', 'SOLIS-TERMINAL-WIN', undefined, 'ios')
+    expect(iosHeaders.devCode).not.toContain('SOLIS')
+    expect(iosHeaders.devCode).toMatch(/^[0-9a-f]{40}$/)
+    expect(iosHeaders.did).toBe(iosHeaders.devCode)
+    expect(iosHeaders.Origin).toBeUndefined()
+    expect(iosHeaders.Referer).toBeUndefined()
+
+    const androidHeaders = kuro.buildHeaders('tok1234567890123456', undefined, undefined, 'android')
+    expect(androidHeaders.Origin).toBeUndefined()
+    expect(androidHeaders.devCode).not.toContain('SOLIS')
+
+    const h5Headers = kuro.buildHeaders('tok1234567890123456', undefined, 'bat-xyz', 'h5')
+    expect(h5Headers.Origin).toBe('https://www.kurobbs.com')
+    expect(h5Headers['b-at']).toBe('bat-xyz')
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.includes('/user/role/findRoleList')) {
+        return new Response(
+          JSON.stringify({
+            code: 200,
+            data: [{ gameId: 3, roleId: '108877665', serverId: '76402e5b20be2c39f095a152090afddc', roleName: '今州漂泊者' }]
+          }),
+          { status: 200 }
+        )
+      }
+      if (url.includes('/gamer/widget/game3/getData')) {
+        return new Response(JSON.stringify({ code: 10901, msg: '禁止访问' }), { status: 200 })
+      }
+      if (url.includes('/aki/roleBox/requestToken')) {
+        return new Response(JSON.stringify({ code: 200, data: { accessToken: 'bat-fresh-token' } }), { status: 200 })
+      }
+      if (url.includes('/aki/roleBox/akiBox/baseData')) {
+        return new Response(
+          JSON.stringify({
+            code: 200,
+            data: JSON.stringify({
+              name: '今州漂泊者',
+              level: 78,
+              worldLevel: 8,
+              energy: 145,
+              maxEnergy: 240,
+              storeEnergy: 210,
+              storeEnergyLimit: 480,
+              liveness: 100,
+              livenessMaxCount: 100
+            })
+          }),
+          { status: 200 }
+        )
+      }
+      return new Response(JSON.stringify({ code: 404 }), { status: 404 })
+    })
+
+    try {
+      const res = await kuro.fetchWidgetSummary(undefined)
+      expect(res.success).toBe(true)
+      expect(res.uid).toBe('108877665')
+      expect(res.widget?.roleName).toBe('今州漂泊者')
+      expect(res.widget?.unionLevel).toBe(78)
+      expect(res.widget?.waveplatesCurrent).toBe(145)
+      expect(res.widget?.crystalSolventCurrent).toBe(210)
+    } finally {
+      fetchSpy.mockRestore()
+    }
+  })
 })

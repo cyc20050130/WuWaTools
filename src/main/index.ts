@@ -575,7 +575,9 @@ app.whenReady().then(() => {
             details.requestHeaders.devCode ||
             details.requestHeaders.devcode ||
             details.requestHeaders.DevCode ||
-            details.requestHeaders.did
+            details.requestHeaders.did ||
+            details.requestHeaders.Did ||
+            details.requestHeaders.DID
           if (isValidCapturedToken(hdrToken)) {
             commitCapturedToken(hdrToken, typeof hdrDevCode === 'string' ? hdrDevCode : undefined)
           }
