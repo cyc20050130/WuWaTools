@@ -174,6 +174,44 @@ export class AtomicProfileStore {
     return readJsonSafe<UidProfile>(this.getProfileFile(uid))
   }
 
+  /**
+   * 获取或自动创建指定 UID 的真实档案（若不存在则清除演示档案并初始化空档案）
+   */
+  ensureProfile(
+    uid: string,
+    meta?: { label?: string; region?: 'cn' | 'global' }
+  ): { profile: UidProfile; created: boolean } {
+    const cleanUid = uid.replace(/[^a-zA-Z0-9_-]/g, '').trim()
+    if (!cleanUid) {
+      throw new Error('无效的 UID（为空或包含非法字符）')
+    }
+    const existing = this.getProfile(cleanUid)
+    if (existing) {
+      if (meta?.label && existing.label === `漂泊者 ${cleanUid}` && meta.label.trim()) {
+        const renamed: UidProfile = { ...existing, label: meta.label.trim() }
+        this.saveProfile(renamed, { createSnapshot: false })
+        return { profile: renamed, created: false }
+      }
+      return { profile: existing, created: false }
+    }
+    this.clearDemoProfiles()
+    const now = new Date().toISOString()
+    const fresh: UidProfile = {
+      uid: cleanUid,
+      label: meta?.label?.trim() || `漂泊者 ${cleanUid}`,
+      region: meta?.region ?? 'cn',
+      isDemo: false,
+      createdAt: now,
+      updatedAt: now,
+      records: [],
+      echoInventory: [],
+      builds: {}
+    }
+    this.saveProfile(fresh, { createSnapshot: false })
+    this.setActiveUid(cleanUid)
+    return { profile: fresh, created: true }
+  }
+
   saveProfile(
     profile: UidProfile,
     options?: { createSnapshot?: boolean; snapshotReason?: string }

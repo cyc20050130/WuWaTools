@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { motion, AnimatePresence } from 'motion/react'
 import {
@@ -154,11 +154,80 @@ export function EchoView() {
   }, [editingEcho])
 
   const inventory = activeProfile?.echoInventory ?? []
+  const buildsMap = activeProfile?.builds ?? {}
   const meta = getResonatorById(selectedResonatorId) ?? RESONATOR_CATALOG[0]
 
+  // 统计已配置/库街区同步的角色与声骸
+  const populatedResonatorIds = useMemo(() => {
+    const ids = new Set<string>()
+    for (const [resId, b] of Object.entries(buildsMap)) {
+      if (b?.equippedEchoIds?.some(Boolean)) {
+        ids.add(resId)
+      }
+    }
+    for (const echo of inventory) {
+      if (echo.equippedBy) ids.add(echo.equippedBy)
+    }
+    return ids
+  }, [buildsMap, inventory])
+
+  const kuroSyncedStats = useMemo(() => {
+    const kuroEchoes = inventory.filter(
+      (e) => e.id.startsWith('kuro_') || Boolean(e.note?.includes('库街区'))
+    )
+    const kuroResIds = new Set<string>()
+    for (const e of kuroEchoes) {
+      if (e.equippedBy) kuroResIds.add(e.equippedBy)
+    }
+    for (const [resId, b] of Object.entries(buildsMap)) {
+      if (b?.equippedEchoIds?.some((id) => Boolean(id && id.startsWith('kuro_')))) {
+        kuroResIds.add(resId)
+      }
+    }
+    return { echoCount: kuroEchoes.length, resonatorCount: kuroResIds.size }
+  }, [inventory, buildsMap])
+
+  // 仅在切换 UID 或首次同步出有声骸的角色时自动选中，不干扰用户手动切换空角色
+  const autoSelectKeyRef = useRef<string>('')
+  useEffect(() => {
+    const key = `${activeProfile?.uid ?? ''}:${populatedResonatorIds.size}`
+    if (populatedResonatorIds.size === 0 || autoSelectKeyRef.current === key) return
+    autoSelectKeyRef.current = key
+    const activeBuild = buildsMap[meta.id]
+    const activeHasEchoes = Boolean(activeBuild?.equippedEchoIds?.some(Boolean))
+    if (!activeHasEchoes) {
+      const firstMatch = RESONATOR_CATALOG.find((r) => populatedResonatorIds.has(r.id))
+      if (firstMatch && firstMatch.id !== selectedResonatorId) {
+        setSelectedResonatorId(firstMatch.id)
+      }
+    }
+  }, [activeProfile?.uid, populatedResonatorIds, buildsMap, meta.id, selectedResonatorId, setSelectedResonatorId])
+
+  const quickBarResonators = useMemo(() => {
+    const populated = RESONATOR_CATALOG.filter((r) => populatedResonatorIds.has(r.id))
+    const fallback = RESONATOR_CATALOG.filter(
+      (r) => r.rarity === 5 && !populatedResonatorIds.has(r.id)
+    )
+    return [...populated, ...fallback].slice(0, 8)
+  }, [populatedResonatorIds])
+
   const currentBuild: ResonatorBuild = useMemo(() => {
-    const existing = activeProfile?.builds[meta.id]
-    if (existing) return existing
+    const existing = buildsMap[meta.id]
+    if (existing) {
+      return {
+        ...existing,
+        equippedEchoIds:
+          Array.isArray(existing.equippedEchoIds) && existing.equippedEchoIds.length === 5
+            ? existing.equippedEchoIds
+            : [
+                existing.equippedEchoIds?.[0] ?? null,
+                existing.equippedEchoIds?.[1] ?? null,
+                existing.equippedEchoIds?.[2] ?? null,
+                existing.equippedEchoIds?.[3] ?? null,
+                existing.equippedEchoIds?.[4] ?? null
+              ]
+      }
+    }
     return {
       resonatorId: meta.id,
       level: 90,
@@ -168,7 +237,7 @@ export function EchoView() {
       weaponRank: 1,
       equippedEchoIds: [null, null, null, null, null]
     }
-  }, [activeProfile?.builds, meta])
+  }, [buildsMap, meta])
 
   const effectiveWeights: EchoWeightConfig = useMemo(() => {
     const hotOverride = hotRules.customWeightsOverride[meta.id]
@@ -290,32 +359,34 @@ export function EchoView() {
       {/* 极简角色切换条 */}
       <div className="solis-card flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
         <div className="flex flex-wrap items-center gap-1.5">
-          {RESONATOR_CATALOG.filter((r) => r.rarity === 5)
-            .slice(0, 6)
-            .map((r) => {
-              const active = r.id === meta.id
-              const rv = resolveResonatorVisual(r.id, resonatorArtMap, skinEnabledMap)
-              return (
-                <button
-                  key={r.id}
-                  onClick={() => setSelectedResonatorId(r.id)}
-                  className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition ${
-                    active
-                      ? 'bg-[var(--solis-accent)] text-black font-semibold'
-                      : 'bg-white/[0.04] text-[var(--solis-text-muted)] hover:bg-white/[0.08] hover:text-[var(--solis-text)]'
-                  }`}
-                >
-                  {rv.avatarSrc && (
-                    <img
-                      src={rv.avatarSrc}
-                      alt={r.name}
-                      className="h-5 w-5 rounded-full object-cover object-top"
-                    />
-                  )}
-                  <span>{r.name}</span>
-                </button>
-              )
-            })}
+          {quickBarResonators.map((r) => {
+            const active = r.id === meta.id
+            const hasEchoes = populatedResonatorIds.has(r.id)
+            const rv = resolveResonatorVisual(r.id, resonatorArtMap, skinEnabledMap)
+            return (
+              <button
+                key={r.id}
+                onClick={() => setSelectedResonatorId(r.id)}
+                className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition ${
+                  active
+                    ? 'bg-[var(--solis-accent)] text-black font-semibold'
+                    : 'bg-white/[0.04] text-[var(--solis-text-muted)] hover:bg-white/[0.08] hover:text-[var(--solis-text)]'
+                }`}
+              >
+                {rv.avatarSrc && (
+                  <img
+                    src={rv.avatarSrc}
+                    alt={r.name}
+                    className="h-5 w-5 rounded-full object-cover object-top"
+                  />
+                )}
+                <span>{r.name}</span>
+                {hasEchoes && !active && (
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                )}
+              </button>
+            )
+          })}
 
           <select
             value={meta.id}
@@ -324,13 +395,19 @@ export function EchoView() {
           >
             {RESONATOR_CATALOG.map((r) => (
               <option key={r.id} value={r.id}>
-                {r.name}
+                {populatedResonatorIds.has(r.id) ? `● ${r.name}` : r.name}
               </option>
             ))}
           </select>
         </div>
 
         <div className="flex items-center gap-2">
+          {kuroSyncedStats.echoCount > 0 && (
+            <span className="hidden items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 font-mono-num text-[11px] tabular-nums text-emerald-300 lg:flex">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+              库街区 {kuroSyncedStats.resonatorCount} 角色 · {kuroSyncedStats.echoCount} 声骸
+            </span>
+          )}
           <button
             onClick={() => setEnhanceSimOpen(true)}
             className="flex items-center gap-1.5 rounded-full border border-[var(--solis-border)] bg-[var(--solis-accent-soft)] px-3.5 py-1.5 text-xs font-semibold text-[var(--solis-accent)] transition hover:brightness-110"
@@ -435,6 +512,16 @@ export function EchoView() {
                       }
                       className="rounded bg-white/5 px-1.5 py-0.5 text-xs text-[var(--solis-text)] outline-none"
                     >
+                      {currentBuild.weaponName &&
+                        !WEAPON_CATALOG.some(
+                          (w) =>
+                            w.weaponType === meta.weaponType &&
+                            w.name === currentBuild.weaponName
+                        ) && (
+                          <option value={currentBuild.weaponName}>
+                            {currentBuild.weaponName}
+                          </option>
+                        )}
                       {WEAPON_CATALOG.filter((w) => w.weaponType === meta.weaponType).map((w) => (
                         <option key={w.id} value={w.name}>
                           {w.name}
@@ -607,9 +694,11 @@ export function EchoView() {
                   {/* 主词条 */}
                   <div className="mt-3 flex items-center justify-between rounded-lg bg-black/20 px-2.5 py-1.5 text-xs">
                     <span className="text-[var(--solis-text-muted)]">
-                      {MAIN_STAT_LABELS[echo.mainStatKey]}
+                      {MAIN_STAT_LABELS[echo.mainStatKey] ?? echo.mainStatKey}
                     </span>
-                    <span className="font-mono-num font-semibold">{echo.mainStatValue}%</span>
+                    <span className="font-mono-num font-semibold tabular-nums">
+                      {echo.mainStatValue}%
+                    </span>
                   </div>
 
                   {/* 极简 5 副词条 + T1-T8 档位色彩胶囊 */}
@@ -647,12 +736,12 @@ export function EchoView() {
                               </span>
                             </div>
                           </div>
-                          <div className="mt-1 h-[3px] w-full overflow-hidden rounded-full bg-white/10">
+                            <div className="mt-1 h-[3px] w-full overflow-hidden rounded-full bg-white/10">
                             <div
                               className="h-full rounded-full transition-all duration-300"
                               style={{
                                 width: `${Math.max(14, sub.tierPercent)}%`,
-                                backgroundColor: TIER_COLORS[sub.tierLabel]
+                                backgroundColor: TIER_COLORS[sub.tierLabel] ?? '#64748b'
                               }}
                             />
                           </div>

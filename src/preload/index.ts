@@ -89,7 +89,7 @@ const solisApi = {
   importKuroWidgetJson: (uid: string, jsonText: string) =>
     ipcRenderer.invoke('kuro:importWidgetJson', uid, jsonText),
   openKuroLoginWindow: (uid?: string) => ipcRenderer.invoke('kuro:openLoginWindow', uid),
-  syncKuroResonators: (uid: string) => ipcRenderer.invoke('kuro:syncResonators', uid),
+  syncKuroResonators: (uid?: string) => ipcRenderer.invoke('kuro:syncResonators', uid),
   importKuroJsonPayload: (uid: string, jsonText: string) =>
     ipcRenderer.invoke('kuro:importJsonPayload', uid, jsonText),
 

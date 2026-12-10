@@ -283,13 +283,23 @@ export function TopNavBar() {
         {kuroWidget && (
           <button
             onClick={() => setGameLinkModalOpen(true)}
-            title="波片监控 / 库街区实时状态"
-            className="flex items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--solis-border-subtle)] bg-white/[0.04] px-2.5 py-1 text-xs transition hover:border-[var(--solis-border)]"
+            title={`${kuroWidget.roleName || '漂泊者'} · 结晶波片 ${kuroWidget.waveplatesCurrent ?? 0}/${kuroWidget.waveplatesMax ?? 240} · 联觉 Lv.${kuroWidget.unionLevel ?? 0} · 深塔 ${kuroWidget.towerStars ?? 0}★`}
+            className="flex items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--solis-border-subtle)] bg-white/[0.04] px-2.5 py-1 text-xs backdrop-blur-md transition hover:border-[var(--solis-border)] hover:bg-white/[0.08]"
           >
             <WaveplateIcon className="h-3.5 w-3.5 text-[var(--solis-secondary)]" />
-            <span className="font-mono-num font-semibold text-[var(--solis-secondary)]">
-              {kuroWidget.waveplatesCurrent}
+            <span className="font-mono-num font-semibold tabular-nums text-[var(--solis-secondary)]">
+              {kuroWidget.waveplatesCurrent ?? 0}/{kuroWidget.waveplatesMax ?? 240}
             </span>
+            {kuroWidget.unionLevel > 0 && (
+              <span className="hidden font-mono-num text-[11px] tabular-nums text-[var(--solis-text-muted)] xl:inline">
+                · Lv.{kuroWidget.unionLevel}
+              </span>
+            )}
+            {(kuroWidget.towerStarsMax ?? 0) > 0 && (
+              <span className="hidden font-mono-num text-[11px] tabular-nums text-[var(--solis-accent)] 2xl:inline">
+                · 深塔 {kuroWidget.towerStars ?? 0}★
+              </span>
+            )}
           </button>
         )}
 

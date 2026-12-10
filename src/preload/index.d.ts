@@ -100,15 +100,21 @@ export interface SolisApi {
   clearKuroToken: () => Promise<KuroBbsStatus>
   fetchKuroWidget: (
     uid?: string
-  ) => Promise<{ success: boolean; message: string; widget?: KuroWidgetSummary }>
+  ) => Promise<{
+    success: boolean
+    message: string
+    uid?: string
+    profileCreated?: boolean
+    widget?: KuroWidgetSummary
+  }>
   importKuroWidgetJson: (
     uid: string,
     jsonText: string
-  ) => Promise<{ success: boolean; message: string; widget?: KuroWidgetSummary }>
+  ) => Promise<{ success: boolean; uid?: string; message: string; widget?: KuroWidgetSummary }>
   openKuroLoginWindow: (
     uid?: string
   ) => Promise<{ success: boolean; message: string; hasToken?: boolean }>
-  syncKuroResonators: (uid: string) => Promise<KuroSyncResult>
+  syncKuroResonators: (uid?: string) => Promise<KuroSyncResult>
   importKuroJsonPayload: (uid: string, jsonText: string) => Promise<KuroSyncResult>
 
   getAllResonatorArt: () => Promise<ResonatorArtMap>

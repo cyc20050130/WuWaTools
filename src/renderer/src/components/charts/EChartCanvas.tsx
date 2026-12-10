@@ -85,7 +85,7 @@ export function EChartCanvas({ option, className = '', height = 280 }: EChartCan
       if (rafId !== null) cancelAnimationFrame(rafId)
       rafId = requestAnimationFrame(() => {
         rafId = null
-        if (!instance.isDisposed()) {
+        if (!instance.isDisposed() && el.clientWidth > 0 && el.clientHeight > 0) {
           instance.resize()
         }
       })

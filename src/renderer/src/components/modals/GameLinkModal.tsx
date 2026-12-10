@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { motion, AnimatePresence } from 'motion/react'
 import {
+  AlertCircle,
   Camera,
   CloudDownload,
   ExternalLink,
@@ -41,6 +42,8 @@ export function GameLinkModal() {
   const activeProfile = useSolisStore((s) => s.activeProfile)
   const kuroStatus = useSolisStore((s) => s.kuroStatus)
   const kuroWidget = useSolisStore((s) => s.kuroWidget)
+  const kuroSyncing = useSolisStore((s) => s.kuroSyncing)
+  const kuroLastError = useSolisStore((s) => s.kuroLastError)
   const gameInstalls = useSolisStore((s) => s.gameInstalls)
   const gameEnvironment = useSolisStore((s) => s.gameEnvironment)
   const discoverGameInstalls = useSolisStore((s) => s.discoverGameInstalls)
@@ -154,6 +157,20 @@ export function GameLinkModal() {
               {/* TAB 1: 库街区 & 结晶波片 */}
               {tab === 'kuro' && (
                 <div className="space-y-5">
+                  {/* 同步状态 / 诊断错误横幅（绝不静默吞掉接口报错） */}
+                  {kuroSyncing && (
+                    <div className="flex items-center gap-2 rounded-xl border border-[var(--solis-border)] bg-[var(--solis-accent-soft)] px-4 py-2.5 text-xs font-semibold text-[var(--solis-accent)]">
+                      <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+                      <span>正在与库街区同步角色、波片与声骸数据，请稍候...</span>
+                    </div>
+                  )}
+                  {!kuroSyncing && kuroLastError && (
+                    <div className="flex items-start gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200">
+                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+                      <span>{kuroLastError}</span>
+                    </div>
+                  )}
+
                   {/* 未绑定库街区时，将账号登录/绑定卡置于最顶部，引导清晰 */}
                   {!kuroStatus?.hasToken && (
                     <div className="rounded-xl border border-[var(--solis-border)] bg-[var(--solis-accent-soft)]/70 p-4">

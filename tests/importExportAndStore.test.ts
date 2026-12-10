@@ -1,7 +1,7 @@
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   LocalGameConnector,
   extractLatestGachaUrlFromLog,
@@ -153,14 +153,153 @@ sg.ShadowQuality=3
     const reloadedStore = new AtomicProfileStore(storeTmp)
     expect(reloadedStore.listProfiles()).toHaveLength(0)
 
-    // 回归验证 2：库街区同步遇到图鉴外角色不得污染卡提希娅
+    // 回归验证 2：库街区同步遇到图鉴外角色不得污染卡提希娅，但保留在 syncedResonators 中
     const kuroParsed = kuro.parseKuroPayload({
       roleList: [
         { roleName: '未知新角色XYZ', level: 90, echoes: [] },
-        { roleName: '长离', level: 90, echoes: [] }
+        { roleName: '长 离', level: 90, echoes: [] }
       ]
     })
     expect(kuroParsed.importedBuilds.cartethyia).toBeUndefined()
     expect(kuroParsed.importedBuilds.changli).toBeDefined()
+    expect(kuroParsed.syncedResonators?.some((r) => r.name === '未知新角色XYZ')).toBe(true)
+  })
+
+  it('handles real KuroBBS stringified widget/roleDetail payloads, null echo slots, and auto-UID persistence', async () => {
+    const kuro = new KuroBbsConnector({
+      getKuroCredentials: () => ({ kuroBbsToken: 'mock-valid-token-1234567890' }),
+      saveKuroCredentials: () => undefined,
+      markSynced: () => undefined,
+      clearKuroCredentials: () => undefined
+    } as never)
+
+    // 1. Stringified widget payload + 0 waveplates + 10-digit vs 13-digit refreshTimeStamp
+    const widgetSec = kuro.parseWidgetPayload(
+      JSON.stringify({
+        roleId: '101234567',
+        roleName: '鸣潮测试漂泊者',
+        serverName: '鸣潮官服',
+        level: 80,
+        dataBankLevel: 24,
+        energyData: { cur: 0, total: 240, refreshTimeStamp: 1800000000 },
+        storeEnergyData: { cur: 120, total: 480 },
+        livenessData: { cur: 80, total: 100 },
+        towerData: { cur: 30, total: 30 }
+      }),
+      ''
+    )
+    expect(widgetSec.uid).toBe('101234567')
+    expect(widgetSec.waveplatesCurrent).toBe(0)
+    expect(widgetSec.waveplatesRefreshAt).toBe(new Date(1800000000 * 1000).toISOString())
+
+    const widgetMs = kuro.parseWidgetPayload(
+      {
+        data: JSON.stringify({
+          roleId: '101234567',
+          energyData: { cur: 200, total: 240, refreshTimeStamp: 1800000000000 }
+        })
+      },
+      ''
+    )
+    expect(widgetMs.waveplatesRefreshAt).toBe(new Date(1800000000000).toISOString())
+
+    // 2. Real getRoleDetail payload with null slots in equipPhantomList & string/number subProps
+    const detailParsed = kuro.parseKuroPayload({
+      roleList: [
+        {
+          role: { roleName: '今汐', level: 90, chainUnlockNum: 2 },
+          weaponData: { weapon: { weaponName: '时和岁稔' }, level: 90, resonLevel: 1 },
+          phantomData: {
+            equipPhantomList: [
+              {
+                phantomProp: { name: '角', cost: 4 },
+                level: 25,
+                fetterDetail: { name: '浮星祛暗' },
+                mainProps: [{ attributeName: '暴击', attributeValue: '22%' }],
+                subProps: [
+                  { attributeName: '暴击', attributeValue: '8.7%' },
+                  { attributeName: '暴击伤害', attributeValue: '17.4%' },
+                  { attributeName: '攻击', attributeValue: '9.4%' },
+                  { attributeName: '攻击', attributeValue: '50' }
+                ]
+              },
+              null,
+              null,
+              null,
+              null
+            ]
+          }
+        }
+      ]
+    })
+    expect(detailParsed.success).toBe(true)
+    expect(detailParsed.importedEchoes).toHaveLength(1)
+    expect(detailParsed.importedEchoes[0].substats).toEqual([
+      { key: 'crit_rate', value: 8.7 },
+      { key: 'crit_dmg', value: 17.4 },
+      { key: 'atk_pct', value: 9.4 },
+      { key: 'atk_flat', value: 50 }
+    ])
+    expect(detailParsed.importedBuilds.jinhsi?.resonanceChain).toBe(2)
+    expect(detailParsed.syncedResonators?.[0]?.id).toBe('jinhsi')
+
+    // 3. Auto-discover UID via /user/role/findRoleList + fetchWidgetSummary with mocked fetch
+    // Also verify non-JSON HTML 200 response on h5 falls back cleanly to android without crashing
+    let widgetAttempt = 0
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.includes('/user/role/findRoleList')) {
+        return new Response(
+          JSON.stringify({
+            code: 200,
+            data: [{ gameId: 3, roleId: '109988776', serverId: '76402e5b20be2c39f095a152090afddc', roleName: '星声漂泊者' }]
+          }),
+          { status: 200 }
+        )
+      }
+      if (url.includes('/gamer/widget/game3/getData')) {
+        widgetAttempt += 1
+        if (widgetAttempt === 1) {
+          return new Response('<html><body>WAF Challenge</body></html>', { status: 200 })
+        }
+        return new Response(
+          JSON.stringify({
+            code: 200,
+            data: JSON.stringify({
+              roleId: '109988776',
+              roleName: '星声漂泊者',
+              level: 75,
+              energyData: { cur: 160, total: 240 }
+            })
+          }),
+          { status: 200 }
+        )
+      }
+      return new Response(JSON.stringify({ code: 404 }), { status: 404 })
+    })
+
+    try {
+      const liveWidget = await kuro.fetchWidgetSummary(undefined)
+      expect(widgetAttempt).toBe(2)
+      expect(liveWidget.success).toBe(true)
+      expect(liveWidget.uid).toBe('109988776')
+      expect(liveWidget.widget?.waveplatesCurrent).toBe(160)
+
+      // 4. AtomicProfileStore.ensureProfile persists kuroWidget & syncedResonators across reloads
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wuwa-kuro-persist-'))
+      tempDirs.push(tmp)
+      const store = new AtomicProfileStore(tmp)
+      const { profile, created } = store.ensureProfile('109988776', { label: '星声漂泊者', region: 'cn' })
+      expect(created).toBe(true)
+      store.saveProfile(
+        { ...profile, kuroWidget: liveWidget.widget, syncedResonators: detailParsed.syncedResonators },
+        { createSnapshot: false }
+      )
+      const reloaded = new AtomicProfileStore(tmp).getProfile('109988776')
+      expect(reloaded?.kuroWidget?.waveplatesCurrent).toBe(160)
+      expect(reloaded?.syncedResonators?.[0]?.id).toBe('jinhsi')
+    } finally {
+      fetchSpy.mockRestore()
+    }
   })
 })

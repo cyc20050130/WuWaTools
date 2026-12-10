@@ -21,8 +21,8 @@ export function VersionView() {
   const setImportModalOpen = useSolisStore((s) => s.setImportModalOpen)
 
   const summaries = useMemo(
-    () => buildVersionSummaries(activeProfile?.records ?? [], hotRules.versions),
-    [activeProfile?.records, hotRules.versions]
+    () => buildVersionSummaries(activeProfile?.records ?? [], hotRules?.versions ?? []),
+    [activeProfile?.records, hotRules?.versions]
   )
 
   const stagger = getStaggerContainer(appearance.motionQuality)
@@ -61,7 +61,7 @@ export function VersionView() {
                   <span className="font-semibold text-[var(--solis-accent)]">
                     {v.fiveStars.length} 金
                   </span>
-                  {v.avgPity > 0 && (
+                  {Number.isFinite(v.avgPity) && v.avgPity > 0 && (
                     <span style={{ color: getPityColor(v.avgPity) }}>均 {v.avgPity}</span>
                   )}
                 </div>

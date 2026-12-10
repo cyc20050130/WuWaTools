@@ -1,4 +1,4 @@
-import { getResonatorByName } from '../../shared/data/wuwaCatalog'
+import { RESONATOR_CATALOG, getResonatorByName } from '../../shared/data/wuwaCatalog'
 import type {
   EchoCost,
   EchoItem,
@@ -7,12 +7,50 @@ import type {
   KuroWidgetSummary,
   MainStatKey,
   ResonatorBuild,
-  SubstatKey
+  SubstatKey,
+  SyncedResonatorSummary
 } from '../../shared/types/domain'
 import type { CredentialVault } from '../storage/credentialVault'
 import type { ConnectorDescriptor, DataConnector } from './types'
 
 const KURO_API_BASE = 'https://api.kurobbs.com'
+const DEFAULT_CN_SERVER_ID = '76402e5b20be2c39f095a152090afddc'
+
+function parseJsonField<T = unknown>(raw: unknown): T | null {
+  if (raw === null || raw === undefined) return null
+  if (typeof raw === 'string') {
+    const clean = raw.replace(/^\uFEFF/, '').trim()
+    if (!clean) return null
+    try {
+      return JSON.parse(clean) as T
+    } catch {
+      return null
+    }
+  }
+  return raw as T
+}
+
+function normalizeRoleNameForMatch(name: string): string {
+  return name.replace(/[\s·・•()（）\-_]/g, '').toLowerCase()
+}
+
+function matchResonatorByName(roleName: string) {
+  const direct = getResonatorByName(roleName)
+  if (direct) return direct
+  const norm = normalizeRoleNameForMatch(roleName)
+  if (!norm) return undefined
+  return RESONATOR_CATALOG.find(
+    (r) =>
+      normalizeRoleNameForMatch(r.name) === norm ||
+      normalizeRoleNameForMatch(r.id) === norm
+  )
+}
+
+function toFiniteNumber(raw: unknown, fallback: number): number {
+  if (raw === null || raw === undefined || raw === '') return fallback
+  const n = typeof raw === 'number' ? raw : parseFloat(String(raw).replace(/[%,+]/g, ''))
+  return Number.isFinite(n) ? n : fallback
+}
 
 function classifyKuroApiError(code?: number, msg?: string, httpStatus?: number): string {
   if (httpStatus === 401 || httpStatus === 403 || code === 220 || code === 221 || code === 401) {
@@ -90,8 +128,11 @@ const STAT_LABEL_TO_MAINSTAT: Record<string, MainStatKey> = {
 export interface KuroSyncResult {
   success: boolean
   message: string
+  uid?: string
+  roleName?: string
   importedEchoes: EchoItem[]
   importedBuilds: Record<string, ResonatorBuild>
+  syncedResonators?: SyncedResonatorSummary[]
   rawRoleCount?: number
 }
 
@@ -143,58 +184,136 @@ export class KuroBbsConnector implements DataConnector {
     return this.getStatus()
   }
 
-  private buildHeaders(token: string, devCode?: string, bat?: string): Record<string, string> {
+  private buildHeaders(
+    token: string,
+    devCode?: string,
+    bat?: string,
+    source: 'h5' | 'android' = 'h5'
+  ): Record<string, string> {
     return {
-      source: 'android',
+      source,
       token,
       devCode: devCode || 'SOLIS-TERMINAL-WIN',
       ...(bat ? { 'b-at': bat } : {}),
+      Origin: 'https://web-static.kurobbs.com',
+      Referer: 'https://web-static.kurobbs.com/',
       'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
-      'User-Agent': 'okhttp/3.11.0'
+      'User-Agent':
+        source === 'h5'
+          ? 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+          : 'okhttp/3.11.0'
     }
   }
 
   /**
-   * 通过 /user/role/findRoleList 自动解析账号绑定的鸣潮角色 roleId 与真实 serverId（兼容官服与 B 服）
+   * 自动兼容 Web(h5) 与 App(android) Token 的表单 POST 请求
+   */
+  private async postKuroApi<T = unknown>(
+    endpointPath: string,
+    form: URLSearchParams,
+    token: string,
+    devCode?: string,
+    bat?: string,
+    timeoutMs = 15000
+  ): Promise<{ ok: boolean; httpStatus: number; code?: number; msg?: string; data?: T }> {
+    const sources: ('h5' | 'android')[] = ['h5', 'android']
+    let lastResult: { ok: boolean; httpStatus: number; code?: number; msg?: string; data?: T } = {
+      ok: false,
+      httpStatus: 0
+    }
+
+    for (const src of sources) {
+      const resp = await fetch(`${KURO_API_BASE}${endpointPath}`, {
+        method: 'POST',
+        headers: this.buildHeaders(token, devCode, bat, src),
+        body: form.toString(),
+        signal: AbortSignal.timeout(timeoutMs)
+      })
+      if (!resp.ok) {
+        lastResult = { ok: false, httpStatus: resp.status }
+        if (resp.status >= 500) continue
+        return lastResult
+      }
+      const rawText = await resp.text()
+      const cleanText = rawText.replace(/^\uFEFF/, '').trim()
+      let json: { code?: number; msg?: string; data?: T } | null = null
+      try {
+        json = JSON.parse(cleanText) as { code?: number; msg?: string; data?: T }
+      } catch {
+        lastResult = {
+          ok: false,
+          httpStatus: resp.status,
+          msg: '库街区返回非 JSON 响应（可能触发网关拦截或网络劫持）'
+        }
+        continue
+      }
+      lastResult = { ok: true, httpStatus: resp.status, code: json.code, msg: json.msg, data: json.data }
+      if (json.code === 200) {
+        return lastResult
+      }
+    }
+    return lastResult
+  }
+
+  /**
+   * 通过 /user/role/findRoleList 自动解析账号绑定的鸣潮角色 roleId、roleName 与真实 serverId（兼容官服与 B 服）
    */
   private async resolveBoundRole(
     token: string,
     devCode: string | undefined,
     preferredUid?: string
-  ): Promise<{ roleId: string; serverId: string } | null> {
-    const defaultServerId = '76402e5b20be2c39f095a152090afddc'
+  ): Promise<{
+    role?: { roleId: string; serverId: string; roleName?: string; serverName?: string }
+    error?: string
+  }> {
     try {
       const form = new URLSearchParams({ gameId: '3' })
-      const resp = await fetch(`${KURO_API_BASE}/user/role/findRoleList`, {
-        method: 'POST',
-        headers: this.buildHeaders(token, devCode),
-        body: form.toString(),
-        signal: AbortSignal.timeout(12000)
-      })
-      if (resp.ok) {
-        const json = (await resp.json()) as {
-          code?: number
-          data?: { roleId?: string; serverId?: string }[]
+      const res = await this.postKuroApi<unknown>('/user/role/findRoleList', form, token, devCode, undefined, 12000)
+      if (!res.ok) {
+        if (preferredUid) {
+          return { role: { roleId: preferredUid, serverId: DEFAULT_CN_SERVER_ID } }
         }
-        if (json.code === 200 && Array.isArray(json.data) && json.data.length > 0) {
+        return { error: classifyKuroApiError(undefined, undefined, res.httpStatus) }
+      }
+      if (res.code === 200 && res.data !== undefined) {
+        const list = parseJsonField<
+          { gameId?: number | string; roleId?: string; serverId?: string; roleName?: string; serverName?: string }[]
+        >(res.data)
+        if (Array.isArray(list) && list.length > 0) {
+          const wuwaRoles = list.filter((r) => r && (r.gameId === undefined || String(r.gameId) === '3'))
+          const pool = wuwaRoles.length > 0 ? wuwaRoles : list
           const matched = preferredUid
-            ? json.data.find((r) => String(r.roleId) === preferredUid) ?? json.data[0]
-            : json.data[0]
+            ? pool.find((r) => String(r.roleId) === preferredUid) ?? pool[0]
+            : pool[0]
           if (matched?.roleId) {
             return {
-              roleId: String(matched.roleId),
-              serverId: String(matched.serverId || defaultServerId)
+              role: {
+                roleId: String(matched.roleId),
+                serverId: String(matched.serverId || DEFAULT_CN_SERVER_ID),
+                roleName: matched.roleName ? String(matched.roleName) : undefined,
+                serverName: matched.serverName ? String(matched.serverName) : undefined
+              }
             }
           }
         }
+      } else if (res.code !== undefined && res.code !== 200) {
+        // 明确鉴权失效时不要静默吞掉错误
+        if (!preferredUid || res.code === 220 || res.code === 221 || res.code === 401) {
+          return { error: classifyKuroApiError(res.code, res.msg) }
+        }
       }
-    } catch {
-      // fallback below
+    } catch (err) {
+      if (!preferredUid) {
+        return { error: classifyKuroFetchError(err, '获取库街区绑定角色') }
+      }
     }
+
     if (preferredUid) {
-      return { roleId: preferredUid, serverId: defaultServerId }
+      return { role: { roleId: preferredUid, serverId: DEFAULT_CN_SERVER_ID } }
     }
-    return null
+    return {
+      error: '未在库街区账号下检测到绑定的《鸣潮》角色，请先在库街区 App / 网页绑定游戏角色后重试。'
+    }
   }
 
   /**
@@ -211,48 +330,51 @@ export class KuroBbsConnector implements DataConnector {
         serverId,
         roleId: uid
       })
-      const resp = await fetch(`${KURO_API_BASE}/aki/roleBox/requestToken`, {
-        method: 'POST',
-        headers: this.buildHeaders(token, devCode),
-        body: formBody.toString(),
-        signal: AbortSignal.timeout(12000)
-      })
-      if (!resp.ok) return undefined
-      const json = (await resp.json()) as { code?: number; data?: { accessToken?: string } }
-      return json.code === 200 ? json.data?.accessToken : undefined
+      const res = await this.postKuroApi<unknown>(
+        '/aki/roleBox/requestToken',
+        formBody,
+        token,
+        devCode,
+        undefined,
+        12000
+      )
+      if (!res.ok || res.code !== 200) return undefined
+      const parsed = parseJsonField<{ accessToken?: string }>(res.data)
+      return parsed?.accessToken
     } catch {
       return undefined
     }
   }
 
   /**
-   * 完整调用库街区真实接口链：requestToken -> refreshData -> roleData -> getRoleDetail（获取角色及全部 5 槽位声骸）
+   * 完整调用库街区真实接口链：findRoleList -> requestToken -> refreshData -> roleData -> getRoleDetail（获取角色及全部 5 槽位声骸）
    */
   async syncResonators(targetUid?: string): Promise<KuroSyncResult> {
     const creds = this.vault.getKuroCredentials()
     if (!creds.kuroBbsToken) {
       return {
         success: false,
-        message: '未配置库街区 Token。请点击「盘古联动 → 内嵌网页一键登录提取 Token」。',
+        message: '未配置库街区 Token。请点击「网页一键登录」自动提取并加密保存。',
         importedEchoes: [],
         importedBuilds: {}
       }
     }
 
-    const resolved = await this.resolveBoundRole(
+    const resolvedRes = await this.resolveBoundRole(
       creds.kuroBbsToken,
       creds.kuroBbsDevCode,
       targetUid || creds.kuroBbsUid
     )
-    if (!resolved) {
+    if (!resolvedRes.role) {
       return {
         success: false,
-        message: '请先在左上角添加你的真实 UID，或确保库街区账号已绑定鸣潮角色。',
+        message:
+          resolvedRes.error || '未能获取库街区绑定的鸣潮角色，请重新登录库街区或先添加 UID。',
         importedEchoes: [],
         importedBuilds: {}
       }
     }
-    const { roleId: uid, serverId } = resolved
+    const { roleId: uid, serverId, roleName } = resolvedRes.role
 
     try {
       // 1. 尝试换取 b-at (accessToken)
@@ -262,7 +384,6 @@ export class KuroBbsConnector implements DataConnector {
         uid,
         serverId
       )
-      const headers = this.buildHeaders(creds.kuroBbsToken, creds.kuroBbsDevCode, bat)
       const baseForm = new URLSearchParams({
         gameId: '3',
         serverId,
@@ -270,50 +391,51 @@ export class KuroBbsConnector implements DataConnector {
       })
 
       // 2. 触发服务端最新数据刷新（忽略偶发冷却提示）
-      await fetch(`${KURO_API_BASE}/aki/roleBox/akiBox/refreshData`, {
-        method: 'POST',
-        headers,
-        body: baseForm.toString(),
-        signal: AbortSignal.timeout(12000)
-      }).catch(() => undefined)
+      await this.postKuroApi(
+        '/aki/roleBox/akiBox/refreshData',
+        baseForm,
+        creds.kuroBbsToken,
+        creds.kuroBbsDevCode,
+        bat,
+        10000
+      ).catch(() => undefined)
 
       // 3. 拉取共鸣者列表
-      const listResp = await fetch(`${KURO_API_BASE}/aki/roleBox/akiBox/roleData`, {
-        method: 'POST',
-        headers,
-        body: baseForm.toString(),
-        signal: AbortSignal.timeout(15000)
-      })
+      const listRes = await this.postKuroApi<unknown>(
+        '/aki/roleBox/akiBox/roleData',
+        baseForm,
+        creds.kuroBbsToken,
+        creds.kuroBbsDevCode,
+        bat,
+        15000
+      )
 
-      if (!listResp.ok) {
+      if (!listRes.ok) {
         return {
           success: false,
-          message: classifyKuroApiError(undefined, undefined, listResp.status),
+          uid,
+          roleName,
+          message: classifyKuroApiError(undefined, undefined, listRes.httpStatus),
           importedEchoes: [],
           importedBuilds: {}
         }
       }
 
-      const listJson = (await listResp.json()) as {
-        code?: number
-        msg?: string
-        data?: string | { roleList?: Record<string, unknown>[] }
-      }
-      if (listJson.code !== 200 || !listJson.data) {
+      if (listRes.code !== 200 || !listRes.data) {
         return {
           success: false,
-          message: classifyKuroApiError(listJson.code, listJson.msg),
+          uid,
+          roleName,
+          message: classifyKuroApiError(listRes.code, listRes.msg),
           importedEchoes: [],
           importedBuilds: {}
         }
       }
 
-      const dataObj = (
-        typeof listJson.data === 'string' ? JSON.parse(listJson.data) : listJson.data
-      ) as { roleList?: Record<string, unknown>[] }
+      const dataObj = parseJsonField<{ roleList?: Record<string, unknown>[] }>(listRes.data)
       const rawRoles = Array.isArray(dataObj?.roleList) ? dataObj.roleList : []
 
-      // 4. 对已拥有且练度较高的前 12 位共鸣者并发/节流拉取 getRoleDetail 获取完整 5 枚声骸副词条
+      // 4. 对已拥有且练度较高的前 12 位共鸣者拉取 getRoleDetail 获取完整 5 枚声骸副词条
       const sortedRoles = [...rawRoles]
         .sort((a, b) => Number(b.level ?? 0) - Number(a.level ?? 0))
         .slice(0, 12)
@@ -332,29 +454,28 @@ export class KuroBbsConnector implements DataConnector {
             roleId: uid,
             id: charId
           })
-          const detailResp = await fetch(`${KURO_API_BASE}/aki/roleBox/akiBox/getRoleDetail`, {
-            method: 'POST',
-            headers,
-            body: detailForm.toString(),
-            signal: AbortSignal.timeout(12000)
-          })
-          if (detailResp.ok) {
-            const detailJson = (await detailResp.json()) as { code?: number; data?: string | Record<string, unknown> }
-            if (detailJson.code === 200 && detailJson.data) {
-              const detailObj = (
-                typeof detailJson.data === 'string' ? JSON.parse(detailJson.data) : detailJson.data
-              ) as Record<string, unknown>
+          const detailRes = await this.postKuroApi<unknown>(
+            '/aki/roleBox/akiBox/getRoleDetail',
+            detailForm,
+            creds.kuroBbsToken,
+            creds.kuroBbsDevCode,
+            bat,
+            12000
+          )
+          if (detailRes.ok && detailRes.code === 200 && detailRes.data) {
+            const detailObj = parseJsonField<Record<string, unknown>>(detailRes.data)
+            if (detailObj) {
+              const nestedRole = detailObj.role as {
+                roleName?: string
+                level?: number
+                chainUnlockNum?: number
+              } | undefined
               enrichedRoles.push({
                 ...role,
                 ...detailObj,
-                roleName:
-                  (detailObj.role as { roleName?: string } | undefined)?.roleName ??
-                  role.roleName,
-                level:
-                  (detailObj.role as { level?: number } | undefined)?.level ?? role.level,
-                chainUnlockNum:
-                  (detailObj.role as { chainUnlockNum?: number } | undefined)?.chainUnlockNum ??
-                  role.chainUnlockNum
+                roleName: nestedRole?.roleName ?? role.roleName,
+                level: nestedRole?.level ?? role.level,
+                chainUnlockNum: nestedRole?.chainUnlockNum ?? role.chainUnlockNum
               })
               continue
             }
@@ -365,12 +486,22 @@ export class KuroBbsConnector implements DataConnector {
         enrichedRoles.push(role)
       }
 
-      const parsed = this.parseKuroPayload({ roleList: enrichedRoles })
+      // 保留超出前 12 位的已拥有角色基础信息（用于图鉴点亮）
+      const remainingRoles = [...rawRoles]
+        .sort((a, b) => Number(b.level ?? 0) - Number(a.level ?? 0))
+        .slice(12)
+      const parsed = this.parseKuroPayload({ roleList: [...enrichedRoles, ...remainingRoles] })
       this.vault.markSynced(uid)
-      return parsed
+      return {
+        ...parsed,
+        uid,
+        roleName
+      }
     } catch (err) {
       return {
         success: false,
+        uid,
+        roleName,
         message: classifyKuroFetchError(err, '库街区面板同步'),
         importedEchoes: [],
         importedBuilds: {}
@@ -384,16 +515,27 @@ export class KuroBbsConnector implements DataConnector {
   parseKuroPayload(payload: unknown): KuroSyncResult {
     const importedEchoes: EchoItem[] = []
     const importedBuilds: Record<string, ResonatorBuild> = {}
+    const syncedResonators: SyncedResonatorSummary[] = []
 
-    const root = payload as Record<string, unknown>
-    const roleList = Array.isArray(root?.roleList)
-      ? (root.roleList as Record<string, unknown>[])
-      : Array.isArray(root?.roles)
-        ? (root.roles as Record<string, unknown>[])
-        : Array.isArray(payload)
-          ? (payload as Record<string, unknown>[])
-          : root?.roleName
-            ? [root]
+    const parsedPayload = parseJsonField<unknown>(payload) ?? payload
+    const root = (parsedPayload && typeof parsedPayload === 'object' ? parsedPayload : {}) as Record<
+      string,
+      unknown
+    >
+    const unwrappedData = parseJsonField<Record<string, unknown>>(root.data)
+    const effectiveRoot =
+      unwrappedData && (Array.isArray(unwrappedData.roleList) || Array.isArray(unwrappedData.roles))
+        ? unwrappedData
+        : root
+
+    const roleList = Array.isArray(effectiveRoot?.roleList)
+      ? (effectiveRoot.roleList as Record<string, unknown>[])
+      : Array.isArray(effectiveRoot?.roles)
+        ? (effectiveRoot.roles as Record<string, unknown>[])
+        : Array.isArray(parsedPayload)
+          ? (parsedPayload as Record<string, unknown>[])
+          : effectiveRoot?.roleName || (effectiveRoot?.role as { roleName?: string } | undefined)?.roleName
+            ? [effectiveRoot]
             : []
 
     if (roleList.length === 0) {
@@ -401,55 +543,84 @@ export class KuroBbsConnector implements DataConnector {
         success: false,
         message: '未在 JSON 中检测到有效的角色面板列表（需要 roleList / roles 或单角色结构）。',
         importedEchoes: [],
-        importedBuilds: {}
+        importedBuilds: {},
+        syncedResonators: []
       }
     }
 
     let seq = 1
     for (const role of roleList) {
-      const roleName = String(role.roleName ?? role.name ?? '').trim()
+      if (!role || typeof role !== 'object') continue
+      const nestedRole = (role.role && typeof role.role === 'object'
+        ? role.role
+        : undefined) as Record<string, unknown> | undefined
+      const roleName = String(nestedRole?.roleName ?? role.roleName ?? role.name ?? '').trim()
       if (!roleName) continue
-      const meta = getResonatorByName(roleName)
-      // 避免未收录角色覆盖并污染图鉴首位角色（卡提希娅）
-      if (!meta) continue
-      const rawPhantom =
-        (role.phantomData as Record<string, unknown> | undefined)?.equipPhantomList ??
-        role.echoes ??
-        []
-      const echoArr = Array.isArray(rawPhantom) ? (rawPhantom as Record<string, unknown>[]) : []
+      const level = toFiniteNumber(nestedRole?.level ?? role.level, 90)
+      const chain = toFiniteNumber(nestedRole?.chainUnlockNum ?? role.chainUnlockNum ?? role.resonanceChain, 0)
+      const meta = matchResonatorByName(roleName)
+      // 未收录角色不污染图鉴首位角色（卡提希娅），但保留在 syncedResonators 中避免静默丢失
+      if (!meta) {
+        syncedResonators.push({
+          id: `kuro_unknown_${normalizeRoleNameForMatch(roleName) || seq++}`,
+          name: roleName,
+          level,
+          chain,
+          element: 'spectro'
+        })
+        continue
+      }
+
+      const phantomData = parseJsonField<Record<string, unknown>>(role.phantomData)
+      const rawPhantom = phantomData?.equipPhantomList ?? role.echoes ?? []
+      const echoArr = Array.isArray(rawPhantom) ? rawPhantom : []
 
       const slotIds: (string | null)[] = [null, null, null, null, null]
 
-      echoArr.slice(0, 5).forEach((rawEcho, idx) => {
-        if (!rawEcho) return
-        const phantomProp = (rawEcho.phantomProp as Record<string, unknown> | undefined) ?? rawEcho
-        const costRaw = Number(phantomProp.cost ?? rawEcho.cost ?? (idx === 0 ? 4 : idx <= 2 ? 3 : 1))
+      echoArr.slice(0, 5).forEach((rawEchoUnknown, idx) => {
+        if (!rawEchoUnknown || typeof rawEchoUnknown !== 'object') return
+        const rawEcho = rawEchoUnknown as Record<string, unknown>
+        const phantomProp =
+          (rawEcho.phantomProp && typeof rawEcho.phantomProp === 'object'
+            ? (rawEcho.phantomProp as Record<string, unknown>)
+            : rawEcho)
+        const costRaw = toFiniteNumber(phantomProp.cost ?? rawEcho.cost, idx === 0 ? 4 : idx <= 2 ? 3 : 1)
         const cost: EchoCost = costRaw === 4 ? 4 : costRaw === 3 ? 3 : 1
 
         const mainProps = Array.isArray(rawEcho.mainProps)
-          ? (rawEcho.mainProps as { attributeName?: string; attributeValue?: string }[])
+          ? (rawEcho.mainProps as { attributeName?: string; attributeValue?: string | number }[])
           : []
         const firstMain = mainProps[0]
-        const mainName = String(firstMain?.attributeName ?? rawEcho.mainStatName ?? '暴击')
-        const mainValNum = parseFloat(String(firstMain?.attributeValue ?? rawEcho.mainStatValue ?? '22'))
+        const mainName = String(firstMain?.attributeName ?? rawEcho.mainStatName ?? '暴击').trim()
+        const mainValNum = toFiniteNumber(firstMain?.attributeValue ?? rawEcho.mainStatValue, 22)
         const mainStatKey: MainStatKey = STAT_LABEL_TO_MAINSTAT[mainName] ?? 'crit_rate'
 
         const rawSubs = Array.isArray(rawEcho.subProps)
-          ? (rawEcho.subProps as { attributeName?: string; attributeValue?: string }[])
+          ? (rawEcho.subProps as { attributeName?: string; attributeValue?: string | number }[])
           : Array.isArray(rawEcho.substats)
-            ? (rawEcho.substats as { key?: string; attributeName?: string; value?: number; attributeValue?: string }[])
+            ? (rawEcho.substats as {
+                key?: string
+                attributeName?: string
+                value?: number | string
+                attributeValue?: string | number
+              }[])
             : []
 
         const substats: EchoSubstat[] = []
         for (const s of rawSubs) {
-          const valRaw = String((s as { attributeValue?: string }).attributeValue ?? (s as { value?: number }).value ?? '0')
+          if (!s || typeof s !== 'object') continue
+          const valRaw = String(
+            (s as { attributeValue?: string | number }).attributeValue ??
+              (s as { value?: number | string }).value ??
+              '0'
+          ).trim()
           const isPercent = valRaw.includes('%')
-          const num = parseFloat(valRaw.replace('%', ''))
+          const num = toFiniteNumber(valRaw, 0)
           if (!Number.isFinite(num) || num <= 0) continue
 
           let key = (s as { key?: SubstatKey }).key
           if (!key) {
-            const label = String((s as { attributeName?: string }).attributeName ?? '')
+            const label = String((s as { attributeName?: string }).attributeName ?? '').trim()
             if (label === '攻击' && isPercent) key = 'atk_pct'
             else if (label === '生命' && isPercent) key = 'hp_pct'
             else if (label === '防御' && isPercent) key = 'def_pct'
@@ -464,12 +635,14 @@ export class KuroBbsConnector implements DataConnector {
         const echoId = `kuro_${meta.id}_${Date.now()}_${seq++}`
         importedEchoes.push({
           id: echoId,
-          name: String(phantomProp.name ?? rawEcho.name ?? `声骸 #${idx + 1}`),
+          name: String(phantomProp.name ?? rawEcho.name ?? `声骸 #${idx + 1}`).trim(),
           cost,
-          level: Number(rawEcho.level ?? 25),
-          sonataSet: String(fetterDetail?.name ?? rawEcho.sonataSet ?? meta.recommendedSets[0] ?? '愿戴荣光之旅'),
+          level: toFiniteNumber(rawEcho.level, 25),
+          sonataSet: String(
+            fetterDetail?.name ?? rawEcho.sonataSet ?? meta.recommendedSets[0] ?? '愿戴荣光之旅'
+          ).trim(),
           mainStatKey,
-          mainStatValue: Number.isFinite(mainValNum) ? mainValNum : 22,
+          mainStatValue: mainValNum,
           substats: substats.slice(0, 5),
           equippedBy: meta.id,
           slotIndex: idx
@@ -477,26 +650,34 @@ export class KuroBbsConnector implements DataConnector {
         slotIds[idx] = echoId
       })
 
-      const weaponObj = (role.weaponData as Record<string, unknown> | undefined)?.weapon as
-        | { weaponName?: string }
-        | undefined
+      const weaponData = parseJsonField<Record<string, unknown>>(role.weaponData)
+      const weaponObj = weaponData?.weapon as { weaponName?: string } | undefined
 
       importedBuilds[meta.id] = {
         resonatorId: meta.id,
-        level: Number(role.level ?? 90),
-        resonanceChain: Number(role.chainUnlockNum ?? role.resonanceChain ?? 0),
+        level,
+        resonanceChain: chain,
         weaponName: String(weaponObj?.weaponName ?? role.weaponName ?? meta.signatureWeapon ?? '千古洑流'),
-        weaponLevel: Number((role.weaponData as { level?: number } | undefined)?.level ?? 90),
-        weaponRank: Number((role.weaponData as { resonLevel?: number } | undefined)?.resonLevel ?? 1),
+        weaponLevel: toFiniteNumber(weaponData?.level, 90),
+        weaponRank: toFiniteNumber(weaponData?.resonLevel, 1),
         equippedEchoIds: slotIds
       }
+
+      syncedResonators.push({
+        id: meta.id,
+        name: meta.name,
+        level,
+        chain,
+        element: meta.element
+      })
     }
 
     return {
       success: true,
-      message: `成功解析 ${Object.keys(importedBuilds).length} 位共鸣者与 ${importedEchoes.length} 枚声骸数据。`,
+      message: `成功同步 ${Object.keys(importedBuilds).length} 位共鸣者与 ${importedEchoes.length} 枚声骸数据。`,
       importedEchoes,
       importedBuilds,
+      syncedResonators,
       rawRoleCount: roleList.length
     }
   }
@@ -507,28 +688,29 @@ export class KuroBbsConnector implements DataConnector {
   async fetchWidgetSummary(targetUid?: string): Promise<{
     success: boolean
     message: string
+    uid?: string
     widget?: KuroWidgetSummary
   }> {
     const creds = this.vault.getKuroCredentials()
     if (!creds.kuroBbsToken) {
       return {
         success: false,
-        message: '尚未绑定库街区 Token。请点击「内嵌网页一键登录提取 Token」。'
+        message: '尚未绑定库街区 Token。请点击「网页一键登录」自动提取并加密保存。'
       }
     }
 
-    const resolved = await this.resolveBoundRole(
+    const resolvedRes = await this.resolveBoundRole(
       creds.kuroBbsToken,
       creds.kuroBbsDevCode,
       targetUid || creds.kuroBbsUid
     )
-    if (!resolved) {
+    if (!resolvedRes.role) {
       return {
         success: false,
-        message: '未获取到目标 UID，请先在左上角添加你的 UID 后重试。'
+        message: resolvedRes.error || '未获取到库街区绑定的鸣潮角色，请重新登录后重试。'
       }
     }
-    const { roleId: uid, serverId } = resolved
+    const { roleId: uid, serverId } = resolvedRes.role
 
     try {
       const formBody = new URLSearchParams({
@@ -536,31 +718,34 @@ export class KuroBbsConnector implements DataConnector {
         serverId,
         roleId: uid
       })
-      const resp = await fetch(`${KURO_API_BASE}/gamer/widget/game3/getData`, {
-        method: 'POST',
-        headers: this.buildHeaders(creds.kuroBbsToken, creds.kuroBbsDevCode),
-        body: formBody.toString(),
-        signal: AbortSignal.timeout(15000)
-      })
+      const res = await this.postKuroApi<unknown>(
+        '/gamer/widget/game3/getData',
+        formBody,
+        creds.kuroBbsToken,
+        creds.kuroBbsDevCode,
+        undefined,
+        15000
+      )
 
-      if (!resp.ok) {
-        return { success: false, message: classifyKuroApiError(undefined, undefined, resp.status) }
+      if (!res.ok) {
+        return { success: false, uid, message: classifyKuroApiError(undefined, undefined, res.httpStatus) }
       }
 
-      const json = (await resp.json()) as { code?: number; msg?: string; data?: unknown }
-      if (json.code !== 200 || !json.data) {
+      if (res.code !== 200 || !res.data) {
         return {
           success: false,
-          message: classifyKuroApiError(json.code, json.msg)
+          uid,
+          message: classifyKuroApiError(res.code, res.msg)
         }
       }
 
-      const widget = this.parseWidgetPayload(json.data, uid, 'kuro-live')
-      this.vault.markSynced(uid)
-      return { success: true, message: '已同步库街区实时波片与账号总览', widget }
+      const widget = this.parseWidgetPayload(res.data, uid, 'kuro-live')
+      this.vault.markSynced(widget.uid || uid)
+      return { success: true, uid: widget.uid || uid, message: '已同步库街区实时波片与账号总览', widget }
     } catch (err) {
       return {
         success: false,
+        uid,
         message: classifyKuroFetchError(err, '库街区总览同步')
       }
     }
@@ -571,36 +756,50 @@ export class KuroBbsConnector implements DataConnector {
     fallbackUid: string,
     source: KuroWidgetSummary['source'] = 'kuro-json'
   ): KuroWidgetSummary {
-    const data = (
-      typeof payload === 'string' ? JSON.parse(payload.replace(/^\uFEFF/, '').trim()) : payload
-    ) as Record<string, unknown>
-    const energy = (data.energyData as { cur?: number; total?: number; refreshTimeStamp?: number } | undefined) ?? {}
-    const storeEnergy = (data.storeEnergyData as { cur?: number; total?: number } | undefined) ?? {}
-    const liveness = (data.livenessData as { cur?: number; total?: number } | undefined) ?? {}
-    const tower = (data.towerData as { cur?: number; total?: number } | undefined) ?? {}
+    const parsedTop = parseJsonField<Record<string, unknown>>(payload)
+    if (!parsedTop || typeof parsedTop !== 'object') {
+      throw new Error('无效的库街区总览 JSON 结构')
+    }
+    const unwrapped =
+      parsedTop.data !== undefined ? parseJsonField<Record<string, unknown>>(parsedTop.data) : null
+    const data = (unwrapped && typeof unwrapped === 'object' ? unwrapped : parsedTop) as Record<
+      string,
+      unknown
+    >
 
-    const waveplatesCurrent = Number(energy.cur ?? data.waveplatesCurrent ?? 168)
-    const waveplatesMax = Number(energy.total ?? data.waveplatesMax ?? 240)
+    const energy = (data.energyData as { cur?: number; total?: number; refreshTimeStamp?: number } | null | undefined) ?? {}
+    const storeEnergy = (data.storeEnergyData as { cur?: number; total?: number } | null | undefined) ?? {}
+    const liveness = (data.livenessData as { cur?: number; total?: number } | null | undefined) ?? {}
+    const tower = (data.towerData as { cur?: number; total?: number } | null | undefined) ?? {}
+
+    const waveplatesCurrent = toFiniteNumber(energy.cur ?? data.waveplatesCurrent, 0)
+    const waveplatesMax = toFiniteNumber(energy.total ?? data.waveplatesMax, 240)
     const missing = Math.max(0, waveplatesMax - waveplatesCurrent)
-    const refreshAt = energy.refreshTimeStamp
-      ? new Date(Number(energy.refreshTimeStamp) * 1000).toISOString()
-      : new Date(Date.now() + missing * 6 * 60 * 1000).toISOString()
+
+    let refreshAt: string
+    const rawTs = toFiniteNumber(energy.refreshTimeStamp, 0)
+    if (rawTs > 0) {
+      const tsMs = rawTs > 1e12 ? rawTs : rawTs * 1000
+      refreshAt = new Date(tsMs).toISOString()
+    } else {
+      refreshAt = new Date(Date.now() + missing * 6 * 60 * 1000).toISOString()
+    }
 
     return {
       uid: String(data.roleId ?? data.uid ?? fallbackUid),
       roleName: String(data.roleName ?? '漂泊者'),
       serverName: String(data.serverName ?? '鸣潮国服'),
-      unionLevel: Number(data.level ?? data.unionLevel ?? 80),
-      dataBankLevel: Number(data.dataBankLevel ?? 24),
+      unionLevel: toFiniteNumber(data.level ?? data.unionLevel, 0),
+      dataBankLevel: toFiniteNumber(data.dataBankLevel, 0),
       waveplatesCurrent,
       waveplatesMax,
       waveplatesRefreshAt: refreshAt,
-      crystalSolventCurrent: Number(storeEnergy.cur ?? data.crystalSolventCurrent ?? 260),
-      crystalSolventMax: Number(storeEnergy.total ?? data.crystalSolventMax ?? 480),
-      dailyActivity: Number(liveness.cur ?? data.dailyActivity ?? 100),
-      dailyActivityMax: Number(liveness.total ?? data.dailyActivityMax ?? 100),
-      towerStars: Number(tower.cur ?? data.towerStars ?? 30),
-      towerStarsMax: Number(tower.total ?? data.towerStarsMax ?? 30),
+      crystalSolventCurrent: toFiniteNumber(storeEnergy.cur ?? data.crystalSolventCurrent, 0),
+      crystalSolventMax: toFiniteNumber(storeEnergy.total ?? data.crystalSolventMax, 480),
+      dailyActivity: toFiniteNumber(liveness.cur ?? data.dailyActivity, 0),
+      dailyActivityMax: toFiniteNumber(liveness.total ?? data.dailyActivityMax, 100),
+      towerStars: toFiniteNumber(tower.cur ?? data.towerStars, 0),
+      towerStarsMax: toFiniteNumber(tower.total ?? data.towerStarsMax, 30),
       source,
       syncedAt: new Date().toISOString()
     }

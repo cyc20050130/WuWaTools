@@ -464,11 +464,35 @@ app.whenReady().then(() => {
     (_e, params: { token: string; devCode?: string; uid?: string }) => kuroBbs.saveToken(params)
   )
   ipcMain.handle('kuro:clearToken', () => kuroBbs.clearToken())
-  ipcMain.handle('kuro:fetchWidget', (_e, uid?: string) => kuroBbs.fetchWidgetSummary(uid))
+  ipcMain.handle('kuro:fetchWidget', async (_e, uid?: string) => {
+    const res = await kuroBbs.fetchWidgetSummary(uid)
+    if (res.success && res.widget) {
+      const resolvedUid = (res.widget.uid || res.uid || uid || '').replace(/[^a-zA-Z0-9_-]/g, '')
+      if (resolvedUid) {
+        const { profile, created } = store.ensureProfile(resolvedUid, {
+          label: res.widget.roleName ? `${res.widget.roleName}` : undefined,
+          region: 'cn'
+        })
+        store.saveProfile({ ...profile, kuroWidget: res.widget }, { createSnapshot: false })
+        store.setActiveUid(resolvedUid)
+        return { ...res, uid: resolvedUid, profileCreated: created }
+      }
+    }
+    return res
+  })
   ipcMain.handle('kuro:importWidgetJson', (_e, uid: string, jsonText: string) => {
     try {
       const widget = kuroBbs.parseWidgetPayload(jsonText, uid, 'kuro-json')
-      return { success: true, message: '已解析库街区总览 JSON', widget }
+      const resolvedUid = (widget.uid || uid || store.getActiveUid()).replace(/[^a-zA-Z0-9_-]/g, '')
+      if (resolvedUid) {
+        const { profile } = store.ensureProfile(resolvedUid, {
+          label: widget.roleName || undefined,
+          region: 'cn'
+        })
+        store.saveProfile({ ...profile, kuroWidget: widget }, { createSnapshot: false })
+        store.setActiveUid(resolvedUid)
+      }
+      return { success: true, uid: resolvedUid || undefined, message: '已解析并保存库街区总览 JSON', widget }
     } catch (err) {
       return {
         success: false,
@@ -509,17 +533,26 @@ app.whenReady().then(() => {
           // ignore
         }
       }
-      const commitCapturedToken = (token: string) => {
+      const isValidCapturedToken = (val: unknown): val is string => {
+        if (typeof val !== 'string') return false
+        const clean = val.trim()
+        if (clean.length < 16) return false
+        const lower = clean.toLowerCase()
+        if (lower === 'null' || lower === 'undefined' || lower.startsWith('bearer null')) return false
+        return true
+      }
+
+      const commitCapturedToken = (token: string, devCode?: string) => {
+        if (!isValidCapturedToken(token) || settled) return
         const clean = token.trim()
-        if (!clean || clean.length < 16 || settled) return
         settled = true
         cleanup()
-        kuroBbs.saveToken({ token: clean, uid })
+        kuroBbs.saveToken({ token: clean, devCode: devCode?.trim() || undefined, uid })
         if (!authWin.isDestroyed()) authWin.close()
         resolve({
           success: true,
           hasToken: true,
-          message: '已自动从库街区登录会话中捕获 Token 并经 Windows DPAPI 加密保存！'
+          message: '已自动捕获库街区登录 Token 并通过 Windows DPAPI 加密保存，正在自动同步数据...'
         })
       }
 
@@ -530,7 +563,7 @@ app.whenReady().then(() => {
         return { action: 'deny' }
       })
 
-      // 方式 A：监听发往 *.kurobbs.com 的请求头，精准捕获真实登录 JWT token
+      // 方式 A：监听发往 *.kurobbs.com 的请求头，精准捕获真实登录 JWT token 与 devCode
       authSession.webRequest.onBeforeSendHeaders(
         { urls: ['https://*.kurobbs.com/*'] },
         (details, callback) => {
@@ -538,8 +571,13 @@ app.whenReady().then(() => {
             details.requestHeaders.token ||
             details.requestHeaders.Token ||
             details.requestHeaders.TOKEN
-          if (typeof hdrToken === 'string' && hdrToken.length >= 16) {
-            commitCapturedToken(hdrToken)
+          const hdrDevCode =
+            details.requestHeaders.devCode ||
+            details.requestHeaders.devcode ||
+            details.requestHeaders.DevCode ||
+            details.requestHeaders.did
+          if (isValidCapturedToken(hdrToken)) {
+            commitCapturedToken(hdrToken, typeof hdrDevCode === 'string' ? hdrDevCode : undefined)
           }
           callback({ requestHeaders: details.requestHeaders })
         }
@@ -550,19 +588,22 @@ app.whenReady().then(() => {
         try {
           const cookies = await authSession.cookies.get({ domain: 'kurobbs.com' })
           const cookieToken = cookies.find((c) => c.name === 'token' || c.name === 'user_token')?.value
-          const lsToken = await authWin.webContents
+          const lsData = (await authWin.webContents
             .executeJavaScript(
               `(() => {
                 try {
-                  return localStorage.getItem('token') || localStorage.getItem('kuro_token') || '';
-                } catch { return ''; }
+                  return {
+                    token: localStorage.getItem('token') || localStorage.getItem('kuro_token') || localStorage.getItem('user_token') || '',
+                    devCode: localStorage.getItem('devCode') || localStorage.getItem('did') || localStorage.getItem('kuro_devCode') || ''
+                  };
+                } catch { return { token: '', devCode: '' }; }
               })()`
             )
-            .catch(() => '')
+            .catch(() => ({ token: '', devCode: '' }))) as { token?: string; devCode?: string }
 
-          const token = (lsToken || cookieToken || '').trim()
+          const token = (lsData?.token || cookieToken || '').trim()
           if (token && token.length >= 16) {
-            commitCapturedToken(token)
+            commitCapturedToken(token, lsData?.devCode)
           }
         } catch {
           // wait for login completion
@@ -614,10 +655,11 @@ app.whenReady().then(() => {
         }
       })
 
-      // 国内库街区默认直连，绕过可能导致白屏的 VPN / 代理分流规则
+      // 清除旧的过期 Cookie/LocalStorage，确保重新登录必定捕获全新 Token；默认直连绕过 VPN 分流导致的白屏
       void authSession
-        .setProxy({ mode: 'direct' })
+        .clearStorageData({ storages: ['cookies', 'localstorage'] })
         .catch(() => undefined)
+        .then(() => authSession.setProxy({ mode: 'direct' }).catch(() => undefined))
         .finally(() => {
           if (!authWin.isDestroyed()) {
             void authWin.loadURL(kuroTargetUrl)
@@ -625,12 +667,23 @@ app.whenReady().then(() => {
         })
     })
   })
-  ipcMain.handle('kuro:syncResonators', async (_e, uid: string) => {
+  ipcMain.handle('kuro:syncResonators', async (_e, uid?: string) => {
     const res = await kuroBbs.syncResonators(uid)
-    if (res.success && res.importedEchoes.length > 0) {
-      const profile = store.getProfile(uid)
-      if (profile) {
-        store.createSnapshot(uid, '库街区声骸同步前快照')
+    const resolvedUid = (res.uid || uid || store.getActiveUid() || '').replace(/[^a-zA-Z0-9_-]/g, '')
+    const hasSyncedData =
+      res.importedEchoes.length > 0 ||
+      Object.keys(res.importedBuilds).length > 0 ||
+      (res.syncedResonators?.length ?? 0) > 0
+
+    if (res.success && resolvedUid) {
+      const { profile, created } = store.ensureProfile(resolvedUid, {
+        label: res.roleName || undefined,
+        region: 'cn'
+      })
+      if (hasSyncedData) {
+        if (!created && (profile.echoInventory.length > 0 || Object.keys(profile.builds).length > 0)) {
+          store.createSnapshot(resolvedUid, '库街区声骸同步前快照')
+        }
         const syncedResIds = new Set(Object.keys(res.importedBuilds))
         // 幂等替换旧的库街区同步声骸，保留用户手动录入/强化模拟声骸
         const preservedEchoes = profile.echoInventory.filter(
@@ -639,29 +692,58 @@ app.whenReady().then(() => {
         const mergedProfile: UidProfile = {
           ...profile,
           echoInventory: [...res.importedEchoes, ...preservedEchoes],
-          builds: { ...profile.builds, ...res.importedBuilds }
+          builds: { ...profile.builds, ...res.importedBuilds },
+          syncedResonators: res.syncedResonators ?? profile.syncedResonators
         }
         store.saveProfile(mergedProfile, { createSnapshot: false })
       }
+      store.setActiveUid(resolvedUid)
+      return { ...res, uid: resolvedUid }
     }
     return res
   })
 
   ipcMain.handle('kuro:importJsonPayload', (_e, uid: string, jsonText: string) => {
     try {
-      const payload = JSON.parse(jsonText)
+      const payload = JSON.parse(jsonText.replace(/^\uFEFF/, '')) as Record<string, unknown>
       const res = kuroBbs.parseKuroPayload(payload)
-      if (res.success && res.importedEchoes.length > 0) {
-        const profile = store.getProfile(uid)
-        if (profile) {
-          store.createSnapshot(uid, '导入库街区/声骸 JSON 前快照')
+      const dataObj =
+        payload?.data && typeof payload.data === 'object'
+          ? (payload.data as Record<string, unknown>)
+          : undefined
+      const payloadUid = String(
+        payload?.roleId ?? payload?.uid ?? dataObj?.roleId ?? dataObj?.uid ?? ''
+      )
+      const resolvedUid = (uid || payloadUid || store.getActiveUid() || '').replace(
+        /[^a-zA-Z0-9_-]/g,
+        ''
+      )
+      if (res.success && !resolvedUid) {
+        return {
+          success: false,
+          message: '该 JSON 不含 UID 信息，请先在左上角新建 UID 档案后再导入。',
+          importedEchoes: [],
+          importedBuilds: {}
+        }
+      }
+      const hasSyncedData =
+        res.importedEchoes.length > 0 ||
+        Object.keys(res.importedBuilds).length > 0 ||
+        (res.syncedResonators?.length ?? 0) > 0
+      if (res.success && resolvedUid) {
+        const { profile } = store.ensureProfile(resolvedUid, { region: 'cn' })
+        if (hasSyncedData) {
+          store.createSnapshot(resolvedUid, '导入库街区/声骸 JSON 前快照')
           const mergedProfile: UidProfile = {
             ...profile,
             echoInventory: [...res.importedEchoes, ...profile.echoInventory],
-            builds: { ...profile.builds, ...res.importedBuilds }
+            builds: { ...profile.builds, ...res.importedBuilds },
+            syncedResonators: res.syncedResonators ?? profile.syncedResonators
           }
           store.saveProfile(mergedProfile, { createSnapshot: false })
         }
+        store.setActiveUid(resolvedUid)
+        return { ...res, uid: resolvedUid }
       }
       return res
     } catch (err) {

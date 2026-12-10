@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
 import { motion } from 'motion/react'
 import type { EChartsOption } from 'echarts'
-import { Download } from 'lucide-react'
+import { Download, RefreshCw, Sparkles } from 'lucide-react'
 import {
   EChartCanvas,
   buildAreaGradient,
   buildGlassTooltip
 } from '@renderer/components/charts/EChartCanvas'
 import { GoldPullShowcase } from '@renderer/components/effects/GoldPullShowcase'
-import { TacetMarkIcon } from '@renderer/components/wuwa/WuWaEmblems'
+import { TacetMarkIcon, WaveplateIcon } from '@renderer/components/wuwa/WuWaEmblems'
 import { resolveResonatorVisual } from '@renderer/components/wuwa/resonatorArt'
 import { getCardRevealVariant, getStaggerContainer } from '@renderer/motion/tokens'
 import { useSolisStore } from '@renderer/store/useSolisStore'
@@ -76,8 +76,11 @@ function getPityBarVisual(pity: number): {
 export function ConveneView() {
   const activeProfile = useSolisStore((s) => s.activeProfile)
   const appearance = useSolisStore((s) => s.appearance)
+  const kuroWidget = useSolisStore((s) => s.kuroWidget)
   const updatePlannerDraft = useSolisStore((s) => s.updatePlannerDraft)
   const setImportModalOpen = useSolisStore((s) => s.setImportModalOpen)
+  const setGameLinkModalOpen = useSolisStore((s) => s.setGameLinkModalOpen)
+  const setActiveTab = useSolisStore((s) => s.setActiveTab)
   const resonatorArtMap = useSolisStore((s) => s.resonatorArtMap)
   const skinEnabledMap = useSolisStore((s) => s.skinEnabledMap)
 
@@ -89,7 +92,7 @@ export function ConveneView() {
     [activeProfile?.records]
   )
 
-  const currentBanner = analytics.banners[selectedBanner]
+  const currentBanner = analytics.banners[selectedBanner] ?? analytics.banners['1']
   const draft = activeProfile?.plannerDraft
 
   const [plannerState, setPlannerState] = useState<PlannerInput>(() => ({
@@ -173,7 +176,7 @@ export function ConveneView() {
           if (!m) return ''
           const color = getPityColor(m.pity)
           const tag = m.isOffBanner ? ' · <span style="color:#fb7185">歪</span>' : ''
-          return `<div style="font-weight:600">${m.record.name}${tag}</div><div style="margin-top:3px;font-variant-numeric:tabular-nums"><span style="color:${color};font-weight:700">${m.pity}</span> 抽 <span style="opacity:.6">· ${m.record.time.slice(0, 10)}</span></div>`
+          return `<div style="font-weight:600">${m.record.name}${tag}</div><div style="margin-top:3px;font-variant-numeric:tabular-nums"><span style="color:${color};font-weight:700">${m.pity}</span> 抽 <span style="opacity:.6">· ${(m.record.time ?? '').slice(0, 10)}</span></div>`
         }
       },
       grid: { left: 34, right: 14, top: 34, bottom: 40 },
@@ -381,12 +384,85 @@ export function ConveneView() {
   const stagger = getStaggerContainer(appearance.motionQuality)
   const cardReveal = getCardRevealVariant(appearance.motionQuality)
   const pityVisual = getPityBarVisual(currentBanner.currentPity)
-  const successPct = Math.round(dpResult.targetSuccessProbability * 100)
+  const rawSuccess = Number.isFinite(dpResult.targetSuccessProbability)
+    ? dpResult.targetSuccessProbability
+    : 0
+  const successPct = Math.max(0, Math.min(100, Math.round(rawSuccess * 100)))
   const successColor =
     successPct >= 80 ? '#34d399' : successPct >= 50 ? '#e8c77b' : '#fb7185'
+  const echoCount = activeProfile?.echoInventory?.length ?? 0
 
   return (
     <div className="space-y-5 pb-10">
+      {/* 库街区实时便笺状态条（已同步时立即在主页可见） */}
+      {kuroWidget && (
+        <div className="solis-card flex flex-wrap items-center justify-between gap-3 px-5 py-3">
+          <div className="flex flex-wrap items-center gap-4 text-xs">
+            <div className="flex items-center gap-2">
+              <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)]" />
+              <span className="font-semibold text-[var(--solis-text)]">
+                {kuroWidget.roleName || '漂泊者'}
+              </span>
+              {kuroWidget.serverName && (
+                <span className="text-[11px] text-[var(--solis-text-dim)]">
+                  {kuroWidget.serverName}
+                </span>
+              )}
+            </div>
+
+            <div className="h-3.5 w-px bg-[var(--solis-border-subtle)]" />
+
+            <div className="flex flex-wrap items-center gap-4 font-mono-num tabular-nums">
+              <span className="flex items-center gap-1.5 text-[var(--solis-secondary)]">
+                <WaveplateIcon className="h-3.5 w-3.5" />
+                <span className="font-semibold">
+                  {kuroWidget.waveplatesCurrent ?? 0}/{kuroWidget.waveplatesMax ?? 240}
+                </span>
+              </span>
+              {kuroWidget.unionLevel > 0 && (
+                <span className="text-[var(--solis-text-muted)]">
+                  联觉 <b className="text-[var(--solis-text)]">Lv.{kuroWidget.unionLevel}</b>
+                </span>
+              )}
+              {(kuroWidget.towerStarsMax ?? 0) > 0 && (
+                <span className="text-[var(--solis-text-muted)]">
+                  深塔{' '}
+                  <b className="text-[var(--solis-accent)]">
+                    {kuroWidget.towerStars ?? 0}/{kuroWidget.towerStarsMax}★
+                  </b>
+                </span>
+              )}
+              {(kuroWidget.dailyActivityMax ?? 0) > 0 && (
+                <span className="hidden text-[var(--solis-text-muted)] sm:inline">
+                  活跃{' '}
+                  <b className="text-[var(--solis-text)]">
+                    {kuroWidget.dailyActivity ?? 0}/{kuroWidget.dailyActivityMax}
+                  </b>
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {echoCount > 0 && (
+              <button
+                onClick={() => setActiveTab('echo')}
+                className="flex items-center gap-1 rounded-full border border-[var(--solis-border-subtle)] bg-white/[0.04] px-3 py-1 text-[11px] font-medium text-[var(--solis-text-muted)] transition hover:border-[var(--solis-border)] hover:text-[var(--solis-accent)]"
+              >
+                <Sparkles className="h-3 w-3" />
+                <span className="font-mono-num tabular-nums">{echoCount} 声骸</span>
+              </button>
+            )}
+            <button
+              onClick={() => setGameLinkModalOpen(true)}
+              className="flex items-center gap-1 rounded-full border border-[var(--solis-border)] bg-[var(--solis-accent-soft)] px-3 py-1 text-[11px] font-medium text-[var(--solis-accent)] transition hover:brightness-110"
+            >
+              <RefreshCw className="h-3 w-3" /> 刷新
+            </button>
+          </div>
+        </div>
+      )}
+
       {analytics.totalPulls === 0 ? (
         /* 0 抽时的极简画廊空态引导 */
         <motion.div

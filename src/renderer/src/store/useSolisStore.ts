@@ -81,6 +81,8 @@ interface SolisState {
   hotRules: HotRulesBundle
   kuroStatus: KuroBbsStatus | null
   kuroWidget: KuroWidgetSummary | null
+  kuroSyncing: boolean
+  kuroLastError: string | null
   gameInstalls: GameInstallInfo[]
   gameEnvironment: GameEnvironmentSnapshot | null
   clipboardWatching: boolean
@@ -208,6 +210,8 @@ export const useSolisStore = create<SolisState>((set, get) => ({
   hotRules: FALLBACK_RULES,
   kuroStatus: null,
   kuroWidget: null,
+  kuroSyncing: false,
+  kuroLastError: null,
   gameInstalls: [],
   gameEnvironment: null,
   clipboardWatching: false,
@@ -281,6 +285,7 @@ export const useSolisStore = create<SolisState>((set, get) => ({
         appearance,
         hotRules,
         kuroStatus,
+        kuroWidget: activeProfile?.kuroWidget ?? null,
         resonatorArtMap
       })
 
@@ -345,7 +350,12 @@ export const useSolisStore = create<SolisState>((set, get) => ({
         api.listProfiles(),
         profile ? api.listSnapshots(profile.uid) : Promise.resolve([])
       ])
-      set({ activeProfile: profile, profiles, snapshots })
+      set({
+        activeProfile: profile,
+        profiles,
+        snapshots,
+        kuroWidget: profile?.kuroWidget ?? null
+      })
     } else {
       const found = fallbackDemoStore.find((p) => p.uid === uid) ?? fallbackDemoStore[0]
       set({ activeProfile: found })
@@ -462,7 +472,12 @@ export const useSolisStore = create<SolisState>((set, get) => ({
     const { activeUid, profiles } = await api.listProfiles()
     const activeProfile = await api.getProfile(activeUid)
     const snapshots = activeProfile ? await api.listSnapshots(activeProfile.uid) : []
-    set({ activeProfile, profiles, snapshots })
+    set({
+      activeProfile,
+      profiles,
+      snapshots,
+      kuroWidget: activeProfile?.kuroWidget ?? get().kuroWidget
+    })
   },
 
   saveActiveProfile: async (next, options) => {
@@ -738,14 +753,16 @@ export const useSolisStore = create<SolisState>((set, get) => ({
   saveKuroToken: async (params) => {
     if (!window.solisApi) return
     const kuroStatus = await window.solisApi.saveKuroToken(params)
-    set({ kuroStatus })
-    get().pushToast('success', '库街区 Token 已通过 DPAPI 加密保存')
+    set({ kuroStatus, kuroLastError: null })
+    get().pushToast('success', '库街区 Token 已加密保存，正在自动同步账号与声骸面板...')
+    await get().fetchKuroWidget()
+    await get().syncKuroResonators()
   },
 
   clearKuroToken: async () => {
     if (!window.solisApi) return
     const kuroStatus = await window.solisApi.clearKuroToken()
-    set({ kuroStatus })
+    set({ kuroStatus, kuroLastError: null })
     get().pushToast('info', '已清除本地加密凭据')
   },
 
@@ -755,9 +772,14 @@ export const useSolisStore = create<SolisState>((set, get) => ({
       return
     }
     const uid = get().activeProfile?.uid
+    set({ kuroLastError: null })
     const res = await window.solisApi.openKuroLoginWindow(uid)
     await get().refreshKuroStatus()
     get().pushToast(res.success ? 'success' : 'info', res.message)
+    if (res.success) {
+      await get().fetchKuroWidget()
+      await get().syncKuroResonators()
+    }
   },
 
   fetchKuroWidget: async () => {
@@ -771,13 +793,25 @@ export const useSolisStore = create<SolisState>((set, get) => ({
       get().pushToast('info', '预览模式：已刷新波片总览')
       return
     }
-    const res = await window.solisApi.fetchKuroWidget(uid)
-    await get().refreshKuroStatus()
-    if (res.success && res.widget) {
-      set({ kuroWidget: res.widget })
-      get().pushToast('success', res.message)
-    } else {
-      get().pushToast('warning', res.message)
+    set({ kuroSyncing: true, kuroLastError: null })
+    try {
+      const res = await window.solisApi.fetchKuroWidget(uid)
+      await get().refreshKuroStatus()
+      if (res.success && res.widget) {
+        set({ kuroWidget: res.widget, kuroLastError: null })
+        await get().refreshActiveProfile()
+        get().pushToast(
+          'success',
+          res.profileCreated && res.uid
+            ? `已自动创建档案 UID ${res.uid} 并同步波片总览`
+            : res.message
+        )
+      } else {
+        set({ kuroLastError: res.message })
+        get().pushToast('warning', res.message)
+      }
+    } finally {
+      set({ kuroSyncing: false })
     }
   },
 
@@ -786,34 +820,57 @@ export const useSolisStore = create<SolisState>((set, get) => ({
     if (!window.solisApi) return
     const res = await window.solisApi.importKuroWidgetJson(uid, jsonText)
     if (res.success && res.widget) {
-      set({ kuroWidget: res.widget })
+      set({ kuroWidget: res.widget, kuroLastError: null })
+      await get().refreshActiveProfile()
       get().pushToast('success', res.message)
     } else {
+      set({ kuroLastError: res.message })
       get().pushToast('error', res.message)
     }
   },
 
   syncKuroResonators: async () => {
+    if (!window.solisApi) return
     const curUid = get().activeProfile?.uid
-    if (!curUid || !window.solisApi) return
-    const res = await window.solisApi.syncKuroResonators(curUid)
-    await get().refreshKuroStatus()
-    if (res.success) {
-      await get().refreshActiveProfile()
-      get().pushToast('success', res.message)
-    } else {
-      get().pushToast('warning', res.message)
+    set({ kuroSyncing: true })
+    try {
+      const res = await window.solisApi.syncKuroResonators(curUid)
+      await get().refreshKuroStatus()
+      if (res.success) {
+        await get().refreshActiveProfile()
+        set({ kuroLastError: null })
+        // 若当前选中的共鸣者无已同步声骸，自动切换到第一个有同步声骸/练度的共鸣者
+        const nextProfile = get().activeProfile
+        if (nextProfile) {
+          const curSel = get().selectedResonatorId
+          const curHasEchoes = nextProfile.echoInventory.some((e) => e.equippedBy === curSel)
+          if (!curHasEchoes) {
+            const firstWithEcho = nextProfile.echoInventory.find((e) => e.equippedBy)?.equippedBy
+            const firstBuilt = Object.keys(nextProfile.builds)[0]
+            const targetId = firstWithEcho || firstBuilt
+            if (targetId) set({ selectedResonatorId: targetId })
+          }
+        }
+        get().pushToast('success', res.message)
+      } else {
+        set({ kuroLastError: res.message })
+        get().pushToast('warning', res.message)
+      }
+    } finally {
+      set({ kuroSyncing: false })
     }
   },
 
   importKuroJsonPayload: async (jsonText) => {
-    const curUid = get().activeProfile?.uid
-    if (!curUid || !window.solisApi) return
+    if (!window.solisApi) return
+    const curUid = get().activeProfile?.uid ?? ''
     const res = await window.solisApi.importKuroJsonPayload(curUid, jsonText)
     if (res.success) {
+      set({ kuroLastError: null })
       await get().refreshActiveProfile()
       get().pushToast('success', res.message)
     } else {
+      set({ kuroLastError: res.message })
       get().pushToast('error', res.message)
     }
   },

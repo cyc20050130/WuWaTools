@@ -216,7 +216,7 @@ export function LogView() {
                       {rec.qualityLevel}★
                     </div>
                     <div className="col-span-2 truncate text-[var(--solis-text-muted)]">
-                      {BANNER_LABELS[rec.cardPoolType].replace('唤取', '')}
+                      {(BANNER_LABELS[rec.cardPoolType] ?? rec.cardPoolType).replace('唤取', '')}
                     </div>
                     <div className="col-span-1 text-right font-mono-num tabular-nums">
                       {isFive ? (

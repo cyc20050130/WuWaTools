@@ -295,6 +295,14 @@ export interface TopEchoRankingItem {
 // ==========================================
 // Storage, Snapshot & Connector Types
 // ==========================================
+export interface SyncedResonatorSummary {
+  id: string
+  name: string
+  level: number
+  chain: number
+  element: WuWaElement
+}
+
 export interface UidProfile {
   uid: string
   label: string
@@ -306,6 +314,8 @@ export interface UidProfile {
   echoInventory: EchoItem[]
   builds: Record<string, ResonatorBuild>
   plannerDraft?: Partial<PlannerInput>
+  kuroWidget?: KuroWidgetSummary
+  syncedResonators?: SyncedResonatorSummary[]
 }
 
 export interface ProfileSummary {

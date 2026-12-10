@@ -30,6 +30,35 @@ export function ArchiveView() {
     [activeProfile?.records]
   )
 
+  // 合并库街区同步的角色/声骸归属，即使尚未导入抽卡记录也能点亮已拥有角色
+  const kuroOwnedResonators = useMemo(() => {
+    const map = new Map<string, { chain: number }>()
+    const builds = activeProfile?.builds ?? {}
+    for (const [resId, build] of Object.entries(builds)) {
+      if (build && (build.equippedEchoIds?.some(Boolean) || build.level > 0 || build.resonanceChain > 0)) {
+        map.set(resId, { chain: Math.max(0, Math.min(6, build.resonanceChain ?? 0)) })
+      }
+    }
+    for (const echo of activeProfile?.echoInventory ?? []) {
+      if (echo.equippedBy && !map.has(echo.equippedBy)) {
+        map.set(echo.equippedBy, { chain: 0 })
+      }
+    }
+    const maybeSynced = (
+      activeProfile as {
+        syncedResonators?: Array<{ id?: string; name?: string; chain?: number }>
+      } | null
+    )?.syncedResonators
+    if (Array.isArray(maybeSynced)) {
+      for (const sr of maybeSynced) {
+        const chain = Math.max(0, Math.min(6, sr.chain ?? 0))
+        if (sr.id) map.set(sr.id, { chain })
+        if (sr.name) map.set(sr.name, { chain })
+      }
+    }
+    return map
+  }, [activeProfile])
+
   const charList = useMemo(
     () =>
       RESONATOR_CATALOG.filter((r) => {
@@ -45,7 +74,12 @@ export function ArchiveView() {
     [rarityFilter]
   )
 
-  const ownedCharCount = RESONATOR_CATALOG.filter((r) => collection.characters.has(r.name)).length
+  const ownedCharCount = RESONATOR_CATALOG.filter(
+    (r) =>
+      collection.characters.has(r.name) ||
+      kuroOwnedResonators.has(r.id) ||
+      kuroOwnedResonators.has(r.name)
+  ).length
   const ownedWeaponCount = WEAPON_CATALOG.filter((w) => collection.weapons.has(w.name)).length
 
   const stagger = getStaggerContainer(appearance.motionQuality)
@@ -147,9 +181,15 @@ export function ArchiveView() {
           className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5"
         >
           {charList.map((r) => {
-            const owned = collection.characters.get(r.name)
+            const gachaOwned = collection.characters.get(r.name)
+            const kuroOwned = kuroOwnedResonators.get(r.id) ?? kuroOwnedResonators.get(r.name)
+            const owned = Boolean(gachaOwned || kuroOwned)
             const elem = ELEMENT_LABELS[r.element]
-            const chain = owned ? Math.min(6, owned.count - 1) : -1
+            const chain = gachaOwned
+              ? Math.min(6, gachaOwned.count - 1)
+              : kuroOwned
+                ? kuroOwned.chain
+                : -1
             const visual = resolveResonatorVisual(r.id, resonatorArtMap, skinEnabledMap)
             return (
               <motion.div

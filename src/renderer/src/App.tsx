@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { motion, AnimatePresence } from 'motion/react'
-import { ClipboardCheck, Download, Link2, Upload, UserPlus, X } from 'lucide-react'
+import { ClipboardCheck, Download, Link2, RefreshCw, Upload, UserPlus, X } from 'lucide-react'
 import { ResonanceShaderCanvas } from '@renderer/components/effects/ResonanceShaderCanvas'
 import { TopNavBar } from '@renderer/components/layout/TopNavBar'
 import { AppearanceDrawer } from '@renderer/components/modals/AppearanceDrawer'
@@ -8,7 +8,7 @@ import { ArtGalleryModal } from '@renderer/components/modals/ArtGalleryModal'
 import { GameLinkModal } from '@renderer/components/modals/GameLinkModal'
 import { ImportHubModal } from '@renderer/components/modals/ImportHubModal'
 import { SharePosterModal } from '@renderer/components/modals/SharePosterModal'
-import { TacetMarkIcon } from '@renderer/components/wuwa/WuWaEmblems'
+import { TacetMarkIcon, WaveplateIcon } from '@renderer/components/wuwa/WuWaEmblems'
 import { SOLIS_EASINGS, SOLIS_SPRINGS, getViewTransition, getViewVariants } from '@renderer/motion/tokens'
 import { useSolisStore } from '@renderer/store/useSolisStore'
 import { ArchiveView } from '@renderer/views/ArchiveView'
@@ -16,7 +16,7 @@ import { ConveneView } from '@renderer/views/ConveneView'
 import { EchoView } from '@renderer/views/EchoView'
 import { LogView } from '@renderer/views/LogView'
 import { VersionView } from '@renderer/views/VersionView'
-import type { ViewTab } from '@shared/types/domain'
+import type { KuroBbsStatus, KuroWidgetSummary, ViewTab } from '@shared/types/domain'
 
 const SHORTCUT_TABS: ViewTab[] = ['convene', 'echo', 'archive', 'version', 'log']
 
@@ -34,17 +34,24 @@ function isEditableElement(target: EventTarget | null): boolean {
 function EmptyProfileCanvas({
   onOpenImport,
   onOpenKuroLink,
-  onCreateProfile
+  onCreateProfile,
+  kuroStatus,
+  kuroWidget,
+  onSyncKuroNow
 }: {
   onOpenImport: () => void
   onOpenKuroLink: () => void
   onCreateProfile: (params: { uid: string; label: string; region: 'cn' | 'global' }) => Promise<void>
+  kuroStatus: KuroBbsStatus | null
+  kuroWidget: KuroWidgetSummary | null
+  onSyncKuroNow: () => Promise<void>
 }) {
   const [creating, setCreating] = useState(false)
   const [uid, setUid] = useState('')
   const [label, setLabel] = useState('')
   const [region, setRegion] = useState<'cn' | 'global'>('cn')
   const [submitting, setSubmitting] = useState(false)
+  const [syncingKuro, setSyncingKuro] = useState(false)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -57,6 +64,18 @@ function EmptyProfileCanvas({
       setSubmitting(false)
     }
   }
+
+  const handleSyncKuro = async () => {
+    if (syncingKuro) return
+    setSyncingKuro(true)
+    try {
+      await onSyncKuroNow()
+    } finally {
+      setSyncingKuro(false)
+    }
+  }
+
+  const hasKuroLinked = Boolean(kuroStatus?.hasToken || kuroWidget)
 
   return (
     <div className="flex h-full min-h-[520px] items-center justify-center pb-12">
@@ -78,6 +97,47 @@ function EmptyProfileCanvas({
         </p>
 
         <div className="mx-auto my-6 h-px w-24 bg-gradient-to-r from-transparent via-[var(--solis-border)] to-transparent" />
+
+        {hasKuroLinked && (
+          <div className="mb-5 rounded-xl border border-[var(--solis-border)] bg-[var(--solis-accent-soft)]/60 p-4 text-left backdrop-blur-md">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0 space-y-1">
+                <div className="flex items-center gap-2 text-xs font-semibold text-[var(--solis-text)]">
+                  <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)]" />
+                  <span>
+                    {kuroWidget?.roleName
+                      ? `库街区已联动 · ${kuroWidget.roleName}`
+                      : '库街区账号已授权'}
+                  </span>
+                </div>
+                {kuroWidget && (
+                  <div className="flex flex-wrap items-center gap-3 font-mono-num text-[11px] tabular-nums text-[var(--solis-text-muted)]">
+                    <span className="flex items-center gap-1 text-[var(--solis-secondary)]">
+                      <WaveplateIcon className="h-3 w-3" />
+                      {kuroWidget.waveplatesCurrent ?? 0}/{kuroWidget.waveplatesMax ?? 240}
+                    </span>
+                    {kuroWidget.unionLevel > 0 && <span>Lv.{kuroWidget.unionLevel}</span>}
+                    {(kuroWidget.towerStarsMax ?? 0) > 0 && (
+                      <span className="text-[var(--solis-accent)]">
+                        深塔 {kuroWidget.towerStars ?? 0}★
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                disabled={syncingKuro}
+                onClick={() => void handleSyncKuro()}
+                className="solis-btn flex items-center gap-1.5 bg-[var(--solis-accent)] px-3.5 py-1.5 text-xs font-semibold text-black disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${syncingKuro ? 'animate-spin' : ''}`} />
+                {syncingKuro ? '同步中...' : '立即同步库街区角色与波片'}
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <button
@@ -191,6 +251,10 @@ export function App() {
   const setActiveTab = useSolisStore((s) => s.setActiveTab)
   const activeProfile = useSolisStore((s) => s.activeProfile)
   const createProfile = useSolisStore((s) => s.createProfile)
+  const kuroStatus = useSolisStore((s) => s.kuroStatus)
+  const kuroWidget = useSolisStore((s) => s.kuroWidget)
+  const fetchKuroWidget = useSolisStore((s) => s.fetchKuroWidget)
+  const syncKuroResonators = useSolisStore((s) => s.syncKuroResonators)
   const appearance = useSolisStore((s) => s.appearance)
   const toasts = useSolisStore((s) => s.toasts)
   const dismissToast = useSolisStore((s) => s.dismissToast)
@@ -261,8 +325,12 @@ export function App() {
     const file = e.dataTransfer.files?.[0]
     if (!file) return
     if (file.name.toLowerCase().endsWith('.json') || file.name.toLowerCase().endsWith('.csv')) {
-      const text = await file.text()
-      await importGachaFromText(text, file.name)
+      try {
+        const text = await file.text()
+        await importGachaFromText(text, file.name)
+      } catch {
+        // Store handles error toast; prevent unhandled rejection on unreadable file
+      }
     }
   }
 
@@ -359,6 +427,12 @@ export function App() {
                   onOpenImport={() => setImportModalOpen(true)}
                   onOpenKuroLink={() => setGameLinkModalOpen(true)}
                   onCreateProfile={createProfile}
+                  kuroStatus={kuroStatus}
+                  kuroWidget={kuroWidget}
+                  onSyncKuroNow={async () => {
+                    await fetchKuroWidget()
+                    await syncKuroResonators()
+                  }}
                 />
               ) : (
                 <>
