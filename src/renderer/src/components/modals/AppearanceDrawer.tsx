@@ -321,7 +321,7 @@ export function AppearanceDrawer() {
                   <div>
                     <div className="font-semibold">客户端更新</div>
                     <div className="font-mono-num text-[10px] text-[var(--solis-text-dim)]">
-                      当前 v{updateInfo?.currentVersion ?? '0.8.4-beta'}
+                      当前 v{updateInfo?.currentVersion ?? '0.8.5-beta'}
                     </div>
                   </div>
                   <button
