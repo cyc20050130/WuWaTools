@@ -44,7 +44,7 @@ Measured via `cargo test --release --manifest-path src-tauri/Cargo.toml --lib be
 
 | Metric / Subsystem | Electron Baseline (`560fa0c`) | Tauri v2 Pass 1 | Tauri v2 Final (`v1.0.0-beta.1`) | Delta vs Baseline / Pass 1 |
 |---|---:|---:|---:|---|
-| **Windows NSIS Installer (`.exe`)** | `105.69 MiB` | `8.44 MiB` | **`8.44 MiB`** *(standalone bin `12.27 MiB`)* | **-92.0% (12.5× smaller)** |
+| **Windows NSIS Installer (`.exe`)** | `105.69 MiB` | `8.44 MiB` | **`8.43 MiB`** *(standalone bin `12.27 MiB`)* | **-92.0% (12.5× smaller)** |
 | **`src/shared/` (TS Engines & Catalog, total lines)** | `2,997 LOC` | `1,328 LOC` | **`1,328 LOC`** | **-55.7% (-1,669 LOC)** |
 | **`src/` Total (`.ts`/`.tsx`/`.css`/`.html`, non-blank / total)** | `15,543` / `16,653` | `5,607` / `6,142` | **`5,607` / `6,142`** | **-63.9% non-blank (-63.1% total)** |
 | **`src-tauri/src/` Core Rust (`main..commands`, total lines)** | — | `3,716 LOC` | **`1,889 LOC`** | **-49.2% (-1,827 LOC vs Pass 1)** |
@@ -171,6 +171,16 @@ Let `ProfileStore` protect disk+RAM mutations with `write_lock: Mutex<()>` and R
 
 ---
 
+### Theorem 2.8 — Win32 UAC Elevation-Safe Installer Launch (`src-tauri/src/connectors/updater.rs`)
+
+For any `perMachine` NSIS Windows installer whose embedded PE manifest declares `<requestedExecutionLevel level="requireAdministrator" />`:
+
+1. **Impossibility via `CreateProcessW`**: Calling `CreateProcessW` (underlying both `std::process::Command::spawn` and Node `child_process.spawn`) from a medium-integrity (non-elevated) user token deterministically fails with `ERROR_ELEVATION_REQUIRED (740)` (surfaced as `EACCES` in libuv/Rust), because `CreateProcessW` cannot invoke the Application Information (`Appinfo`) UAC elevation broker (**RCE-15**).
+2. **Elevation & Handle-Release Safety via `ShellExecuteW`**: Calling `file.flush().await` followed by `drop(file)` guarantees the installer's write handle is closed prior to launch (preventing `ERROR_SHARING_VIOLATION`). Invoking Win32 `ShellExecuteW(NULL, L"open", exe_path, NULL, parent_dir, SW_SHOWNORMAL)` delegates to the Windows Shell, which honors the PE manifest and triggers the UAC prompt seamlessly.
+3. **FFI Lifetime & Error Totality**: Encoding `verb`, `file`, and optional `dir_wide` via `OsStrExt::encode_wide().chain(Some(0))` produces NUL-terminated UTF-16LE slices supporting arbitrary non-ASCII paths whose lifetimes strictly enclose the `unsafe` call. Per Microsoft's `ShellExecuteW` specification, `map_shell_execute_code(hinst as isize)` partitions the codomain cleanly into success (`code > 32`), explicit UAC/policy denial (`code == 5` / `SE_ERR_ACCESSDENIED` $\mapsto$ `PermissionDenied`), and structured error reporting (`code <= 32`). *(Verified in `proptests.rs::prop_5_semver_ordering_and_updater_security` and statically locked against `Command::new(...)` regression in `tests/properties.test.ts` Suite 5.)* $\blacksquare$
+
+---
+
 ## 3. Implicit Invariants Inventory & Proofs by Subsystem
 
 ### 3.1 DP Planner (`src/shared/engines/dpPlanner.ts`)
@@ -222,12 +232,12 @@ Let `ProfileStore` protect disk+RAM mutations with `write_lock: Mutex<()>` and R
 | **IO-1** | `UniversalIOConnector` & `GachaApiConnector` | **Lossless Round-Trip & Multilingual Parity**: WWGF/UIGF v4/JSON/CSV preserve record counts, RFC-4180 quoted names/IDs, numeric or string JSON `uid` (**RCE-12**), and CN/EN/TC/JP `resourceType` (`角色`/`Resonator`/`Character`/`共鳴者`/`共鸣者` $\mapsto$ `'角色'`). *(Fixed CE-14, RCE-12.)* |
 | **IO-2** | `LocalGameConnector` | **Even-Aligned Tail-Chunk Equivalence**: Theorem 2.5 guarantees 2 MB tail scan of `Client.log` matches full-file decode across UTF-8 and UTF-16LE (with BOM) logs. *(Fixed RCE-10.)* |
 | **KB-1** | `KuroBbsConnector` & `commands.rs` | **Header Hygiene, Fallback, Token & Sync Safety**: Never mints legacy `SOLIS-*` `devCode`; `did == devCode`; `ios`/`android` omit `Origin`/`Referer`; `10901` degrades to `akiBox/baseData`; non-JSON HTML/WAF falls back across sources; uncataloged roles never overwrite `cartethyia`; online & offline JSON syncs idempotently replace `kuro_*` echoes (**CE-15**) and unwrap stringified `payload.data` (**RCE-7**); `is_valid_captured_token` rejects `null`/`undefined` and `< 16` Unicode scalar chars (**RCE-11**); `mark_synced` runs only when `parsed.success` (**RCE-11b**); cookie capture guards per-cookie `decodeURIComponent` (**RCE-7**). |
-| **UP-1** | `GitHubUpdateConnector` | **SemVer 2.0.0 Strict Weak Ordering & Installer Safety**: Theorem 2.6 guarantees irreflexive, asymmetric, transitive ordering including leading-zero pre-release identifiers (**CE-17**, **RCE-8**). `download_and_install_update` enforces `https://` URLs and rejects empty/`.`/Windows-reserved `.exe` stems (**RCE-9**). |
+| **UP-1** | `GitHubUpdateConnector` | **SemVer 2.0.0 Strict Weak Ordering & UAC-Safe Installer Launch**: Theorem 2.6 guarantees irreflexive, asymmetric, transitive ordering including leading-zero pre-release identifiers (**CE-17**, **RCE-8**). `download_and_install_update` enforces `https://` URLs, rejects empty/`.`/Windows-reserved `.exe` stems (**RCE-9**), and launches the installer via Win32 `ShellExecuteW("open")` (Theorem 2.8) so UAC `perMachine` setups never fail with `ERROR_ELEVATION_REQUIRED = 740` (**RCE-15**). |
 | **AR-1** | `themes.css`, Shader & Tauri v2 Commands | **Architectural & Shell Security Invariants**: `.solis-card`/`.solis-btn` live strictly inside `@layer components` (brace-depth verified); `ResonanceShaderCanvas` has zero concentric cursor rings, caps DPR $\le 1.5$, pauses on `document.hidden`; `open_external_url` enforces `https?://`; `open_folder` enforces `Path::is_dir()` preventing arbitrary `.exe`/`.bat` execution (**RCE-6**); KuroBBS WebView2 uses `--no-proxy-server`; all 43 `invoke(...)` calls in `tauriSolisApi.ts` match `src-tauri/src/lib.rs` `generate_handler![]` 1-to-1. |
 
 ---
 
-## 4. Complete Counterexample Ledger (31 Uncovered & Resolved)
+## 4. Complete Counterexample Ledger (32 Uncovered & Resolved)
 
 Every counterexample below was discovered by probing the codebase against our formal invariants, then fixed and locked behind deterministic property tests in `tests/properties.test.ts` and `src-tauri/src/proptests.rs`.
 
@@ -253,7 +263,7 @@ Every counterexample below was discovered by probing the codebase against our fo
 | **CE-16** | `kuroBbsConnector.ts` | Timestamp safety (`KB-1`) | `refreshTimeStamp > 8.64e15` threw `RangeError: Invalid time value` | Clamped `|tsMs| <= 8.64e15` with safe fallback (`reliability-craft`) |
 | **CE-17** | `updateConnector.ts` | Pre-release ordering (`UP-1`) | `isNewerVersion('0.8.6-beta.2', '0.8.6-beta.1')` returned `false`; `+build-1` misread as pre-release | Stripped `+build` before `-` & full SemVer 2.0.0 pre-release ordering (`reliability-craft`) |
 
-### 4.2 Part B — Tauri v2 Native Rust Backend Audit (`v1.0.0-beta.1`, 14 Counterexamples)
+### 4.2 Part B — Tauri v2 Native Rust Backend Audit (`v1.0.0-beta.1` → `v1.0.0-beta.2`, 15 Counterexamples)
 
 | # | Rust File | Broken Invariant | Minimal Counterexample | Resolution & Owner |
 |---|---|---|---|---|
@@ -271,6 +281,7 @@ Every counterexample below was discovered by probing the codebase against our fo
 | **RCE-12** | `src-tauri/src/connectors/game_gacha.rs` | Numeric JSON `uid` import (`IO-1`) | Native Solis JSON import used `obj.get("uid").and_then(Value::as_str)`, silently dropping integer `"uid": 108429301` | Switched to `value_as_string(obj.get("uid"))` supporting both string and numeric JSON UIDs (`rust-connectors`) |
 | **RCE-13** | `src-tauri/src/storage.rs` | Snapshot retention order (`ST-1`, Thm 2.7) | Multiple snapshots in the same millisecond produced `snap_{ms}_9` and `snap_{ms}_10`; lexicographic `b.id.cmp(&a.id)` ordered `_9 > _10`, causing `MAX_SNAPSHOTS` pruning to evict the newer `_10` before `_9` | Zero-padded `snap_{}_{:06}` (`rust-core`); locked via `prop_1d_snapshot_same_ms_pruning_order` (`rust-connectors`) & Suite 5 (`perf-prover`) |
 | **RCE-14** | `src-tauri/src/storage.rs` | Zero-copy read scaling (`ST-2`, Thm 2.7) | `ProfileStore::get_profile` deep-cloned all 1,280 `GachaRecord` strings on every read (~640k `malloc`s / `22.9–25.7 ms` per 100 reads), capping RAM-cache speedup at only 3.2× vs disk | Upgraded RAM cache to `HashMap<String, Arc<UidProfile>>` + `get_profile_arc()` (with `serde` `rc` feature), slashing 100× reads to **`0.0098 ms`** (**8,235×** vs disk, **2,335×** vs clone) (`rust-core` & `rust-connectors`) |
+| **RCE-15** | `src-tauri/src/connectors/updater.rs` | UAC elevation-safe launch (`UP-1`, Thm 2.8) | Launching a `perMachine` (`requireAdministrator`) NSIS installer via `Command::new(exe_path).spawn()` (`CreateProcessW`) from a standard user process failed with `ERROR_ELEVATION_REQUIRED (740)` / `EACCES` | Replaced with Win32 `ShellExecuteW("open", exe_path, parent_dir, SW_SHOWNORMAL)` + `map_shell_execute_code` (`rust-connectors`); regression-locked in `proptests.rs` & `tests/properties.test.ts` Suite 5 (`perf-prover`) |
 
 ---
 

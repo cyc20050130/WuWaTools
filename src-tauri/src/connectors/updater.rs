@@ -2,7 +2,6 @@ use crate::http::{is_timeout_error, HttpClients};
 use crate::models::{FileResult, GitHubReleaseInfo, UpdateDownloadProgress};
 use serde::Deserialize;
 use std::path::Path;
-use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
 
@@ -295,13 +294,53 @@ impl GitHubUpdateConnector {
     }
 }
 
-fn spawn_detached_installer(exe_path: &Path) -> std::io::Result<()> {
-    let mut cmd = Command::new(exe_path);
-    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0000_0008 | 0x0000_0200);
+pub(crate) fn map_shell_execute_code(code: isize) -> std::io::Result<()> {
+    if code > 32 {
+        Ok(())
+    } else if code == 5 {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "用户取消了管理员授权或系统拒绝启动安装程序",
+        ))
+    } else {
+        Err(std::io::Error::other(format!(
+            "Win32 ShellExecuteW 启动安装程序失败 (code {code})"
+        )))
     }
-    cmd.spawn().map(|_| ())
+}
+
+/// Launches the downloaded `.exe` via Win32 `ShellExecuteW("open", ...)` so Windows honors
+/// `perMachine` / `requireAdministrator` UAC manifests instead of failing with `ERROR_ELEVATION_REQUIRED` (740 / `EACCES`).
+#[cfg(windows)]
+fn spawn_detached_installer(exe_path: &Path) -> std::io::Result<()> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let to_wide = |s: &OsStr| -> Vec<u16> { s.encode_wide().chain(Some(0)).collect() };
+    let verb = to_wide(OsStr::new("open"));
+    let file = to_wide(exe_path.as_os_str());
+    let dir_wide = exe_path.parent().map(|p| to_wide(p.as_os_str()));
+    let dir_ptr = dir_wide.as_ref().map_or(std::ptr::null(), |v| v.as_ptr());
+
+    let code = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            file.as_ptr(),
+            std::ptr::null(),
+            dir_ptr,
+            SW_SHOWNORMAL,
+        ) as isize
+    };
+    map_shell_execute_code(code)
+}
+
+#[cfg(not(windows))]
+fn spawn_detached_installer(_exe_path: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "当前仅支持在 Windows 平台自动启动 .exe 安装程序",
+    ))
 }

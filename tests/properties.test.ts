@@ -651,9 +651,13 @@ describe('Property Suite 5: Static Architectural & Tauri v2 Security Invariants'
     expect(storageSrc).toContain('get_profile_arc')
     expect(storageSrc).toContain('Arc<UidProfile>')
 
-    // connectors/updater.rs: SemVer strict weak ordering on leading-zero numeric identifiers (RCE-8) & reserved stem guard (RCE-9)
+    // connectors/updater.rs: SemVer strict weak ordering on leading-zero numeric identifiers (RCE-8), reserved stem guard (RCE-9), & Win32 ShellExecuteW UAC-safe launcher (RCE-15)
     expect(updaterSrc).toContain('an != bn')
     expect(updaterSrc).toContain('is_windows_reserved_stem')
+    expect(updaterSrc).toContain('ShellExecuteW')
+    expect(updaterSrc).toContain('map_shell_execute_code')
+    expect(updaterSrc).toContain('SW_SHOWNORMAL')
+    expect(updaterSrc).not.toMatch(/Command::new\s*\(/)
 
     // connectors/game_gacha.rs: even-aligned UTF-16LE tail scan (RCE-10)
     expect(gachaSrc).toContain('& !1')

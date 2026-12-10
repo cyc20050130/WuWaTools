@@ -10,7 +10,9 @@ use crate::connectors::kuro_bbs::{
     apply_kuro_sync_to_profile, is_valid_captured_token, KuroBbsConnector, KuroSource,
 };
 use crate::connectors::list_connector_descriptors;
-use crate::connectors::updater::{is_newer_version, sanitize_exe_filename, GitHubUpdateConnector};
+use crate::connectors::updater::{
+    is_newer_version, map_shell_execute_code, sanitize_exe_filename, GitHubUpdateConnector,
+};
 use crate::http::HttpClients;
 use crate::models::{
     EchoItem, EchoSubstat, ExportFormat, GachaRecord, ResonatorBuild, ServerRegion, UidProfile,
@@ -1565,6 +1567,16 @@ fn prop_5_semver_ordering_and_updater_security() {
         .parse_import_text(r#"{"uid":108429301,"region":"cn","records":[{"id":"r1","cardPoolType":"1","resourceId":1,"qualityLevel":5,"resourceType":"角色","name":"今汐","count":1,"time":"2026-01-01 12:00:00"}]}"#, Some("native.json"))
         .expect("numeric native json uid");
     assert_eq!(native_num_uid.uid.as_deref(), Some("108429301"));
+
+    // RCE-15: Win32 ShellExecuteW return code classification (>32 Ok, 5 UAC denied, <=32 Err)
+    assert!(map_shell_execute_code(33).is_ok());
+    assert!(map_shell_execute_code(42).is_ok());
+    let denied = map_shell_execute_code(5).unwrap_err();
+    assert_eq!(denied.kind(), std::io::ErrorKind::PermissionDenied);
+    assert!(denied.to_string().contains("用户取消了管理员授权"));
+    for err_code in [0, 2, 3, 8, 31, 32] {
+        assert!(map_shell_execute_code(err_code).is_err());
+    }
 
     // External URL whitelist check
     assert!(is_allowed_external_url("https://github.com/cyc20050130/WuWaTools"));
