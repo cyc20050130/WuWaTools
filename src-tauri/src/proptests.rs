@@ -298,6 +298,7 @@ where
                 });
                 let reason = match resp.status {
                     200 => "OK",
+                    302 => "Found",
                     403 => "Forbidden",
                     404 => "Not Found",
                     429 => "Too Many Requests",
@@ -1843,6 +1844,89 @@ async fn prop_5b_updater_rejects_bad_urls_and_falls_back_releases() {
     assert_eq!(info.latest_version, "1.1.0");
     assert_eq!(info.asset_name.as_deref(), Some("WuWaTools_1.1.0_x64-setup.exe"));
     assert_eq!(list_connector_descriptors().len(), 4);
+
+    // RCE-16 Tier 1: GitHub CDN `latest.json` succeeds even when `api.github.com` returns 403 rate limit
+    let (tier1_base, tier1_handle) = spawn_mock_server(|req| {
+        if req.path.ends_with("/releases/latest/download/latest.json") {
+            return MockHttpResponse::json(
+                200,
+                &json!({
+                    "tagName": "v1.0.0-beta.4",
+                    "version": "1.0.0-beta.4",
+                    "assetName": "WuWa.Tools_1.0.0-beta.4_x64-setup.exe",
+                    "assetSize": 8_843_244u64,
+                    "downloadUrl": "https://github.com/cyc20050130/WuWaTools/releases/download/v1.0.0-beta.4/WuWa.Tools_1.0.0-beta.4_x64-setup.exe",
+                    "releaseUrl": "https://github.com/cyc20050130/WuWaTools/releases/tag/v1.0.0-beta.4",
+                    "releaseNotes": "Zero-rate-limit CDN update",
+                    "publishedAt": "2026-12-10T12:50:00Z"
+                }),
+            );
+        }
+        // Simulate exhausted shared-VPN GitHub API limit (403)
+        let mut r = MockHttpResponse::json(403, &json!({ "message": "API rate limit exceeded" }));
+        r.extra_headers.push(("x-ratelimit-remaining".into(), "0".into()));
+        r
+    })
+    .await;
+    let tier1_updater = GitHubUpdateConnector::with_bases(
+        "1.0.0-beta.2",
+        "cyc20050130/WuWaTools",
+        tier1_base.clone(),
+        tier1_base,
+    );
+    let tier1_info = tier1_updater.check_for_updates(&http).await;
+    tier1_handle.abort();
+    assert!(tier1_info.checked && tier1_info.has_update && tier1_info.error.is_none());
+    assert_eq!(tier1_info.latest_version, "1.0.0-beta.4");
+    assert_eq!(
+        tier1_info.asset_name.as_deref(),
+        Some("WuWa.Tools_1.0.0-beta.4_x64-setup.exe")
+    );
+    assert_eq!(tier1_info.asset_size, Some(8_843_244));
+
+    // RCE-16 Tier 2: Web `releases/latest` 302 redirect -> `expanded_assets/<tag>` succeeds when latest.json=404 & API=403
+    let (tier2_base, tier2_handle) = spawn_mock_server(|req| {
+        if req.path.ends_with("/releases/latest/download/latest.json") {
+            return MockHttpResponse::json(404, &json!({ "message": "Not Found" }));
+        }
+        if req.path == "/cyc20050130/WuWaTools/releases/latest" {
+            let mut r = MockHttpResponse::html(302, "");
+            r.extra_headers
+                .push(("Location".into(), "/cyc20050130/WuWaTools/releases/tag/v1.0.0-beta.3".into()));
+            return r;
+        }
+        if req.path == "/cyc20050130/WuWaTools/releases/tag/v1.0.0-beta.3" {
+            return MockHttpResponse::html(200, "<html><body>Release v1.0.0-beta.3</body></html>");
+        }
+        if req.path == "/cyc20050130/WuWaTools/releases/expanded_assets/v1.0.0-beta.3" {
+            return MockHttpResponse::html(
+                200,
+                r#"<ul><li><a href="/cyc20050130/WuWaTools/releases/download/v1.0.0-beta.3/WuWa.Tools_1.0.0-beta.3_x64-setup.exe">setup</a></li></ul>"#,
+            );
+        }
+        let mut r = MockHttpResponse::json(403, &json!({ "message": "API rate limit exceeded" }));
+        r.extra_headers.push(("x-ratelimit-remaining".into(), "0".into()));
+        r
+    })
+    .await;
+    let tier2_updater = GitHubUpdateConnector::with_bases(
+        "1.0.0-beta.2",
+        "cyc20050130/WuWaTools",
+        tier2_base.clone(),
+        tier2_base,
+    );
+    let tier2_info = tier2_updater.check_for_updates(&http).await;
+    tier2_handle.abort();
+    assert!(tier2_info.checked && tier2_info.has_update && tier2_info.error.is_none());
+    assert_eq!(tier2_info.latest_version, "1.0.0-beta.3");
+    assert_eq!(
+        tier2_info.asset_name.as_deref(),
+        Some("WuWa.Tools_1.0.0-beta.3_x64-setup.exe")
+    );
+    assert_eq!(
+        tier2_info.download_url.as_deref(),
+        Some("https://github.com/cyc20050130/WuWaTools/releases/download/v1.0.0-beta.3/WuWa.Tools_1.0.0-beta.3_x64-setup.exe")
+    );
 }
 
 // ============================================================================

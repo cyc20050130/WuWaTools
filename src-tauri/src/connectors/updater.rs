@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
 
 const DEFAULT_GH_API_BASE: &str = "https://api.github.com";
+const DEFAULT_GH_WEB_BASE: &str = "https://github.com";
 
 fn parse_semver(v: &str) -> (Vec<u64>, Vec<String>) {
     let trimmed = v.trim();
@@ -76,6 +77,88 @@ pub fn sanitize_exe_filename(asset_name: &str) -> Option<String> {
     .then_some(clean)
 }
 
+/// Validates an HTTPS `.exe` download URL (allows query strings on CDN signed links).
+pub fn validate_https_exe_url(raw: &str) -> Option<String> {
+    let clean = raw.trim();
+    let parsed = url::Url::parse(clean).ok()?;
+    if parsed.scheme().eq_ignore_ascii_case("https")
+        && parsed.host_str().is_some()
+        && parsed.path().to_ascii_lowercase().ends_with(".exe")
+    {
+        Some(clean.to_string())
+    } else {
+        None
+    }
+}
+
+fn percent_decode_utf8(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(hi), Some(lo)) = (
+                (bytes[i + 1] as char).to_digit(16),
+                (bytes[i + 2] as char).to_digit(16),
+            ) {
+                out.push(((hi << 4) | lo) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Extracts `(relative_href, sanitized_exe_name)` from GitHub's `expanded_assets/<tag>` HTML fragment.
+pub(crate) fn extract_exe_from_expanded_assets(
+    html: &str,
+    repo_slug: &str,
+    tag: &str,
+) -> Option<(String, String)> {
+    let needle = format!(
+        "/{}/releases/download/{}/",
+        repo_slug.to_ascii_lowercase(),
+        tag.to_ascii_lowercase()
+    );
+    let html_lower = html.to_ascii_lowercase();
+    let mut offset = 0usize;
+    while let Some(rel_pos) = html_lower[offset..].find(&needle) {
+        let start = offset + rel_pos;
+        let rest = &html[start..];
+        let end = rest
+            .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | '#'))
+            .unwrap_or(rest.len());
+        let href = &rest[..end];
+        let path_only = href.split('?').next().unwrap_or(href);
+        if path_only.to_ascii_lowercase().ends_with(".exe") {
+            let raw_name = path_only.rsplit('/').next().unwrap_or("");
+            let decoded = percent_decode_utf8(raw_name);
+            if let Some(safe_name) = sanitize_exe_filename(&decoded) {
+                return Some((href.to_string(), safe_name));
+            }
+        }
+        offset = start + needle.len();
+    }
+    None
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LatestManifest {
+    #[serde(default)] version: Option<String>,
+    #[serde(default, alias = "tag_name")] tag_name: Option<String>,
+    #[serde(default, alias = "release_name")] release_name: Option<String>,
+    #[serde(default, alias = "release_url")] release_url: Option<String>,
+    #[serde(default, alias = "release_notes", alias = "notes")] release_notes: Option<String>,
+    #[serde(default, alias = "published_at")] published_at: Option<String>,
+    #[serde(default, alias = "asset_name")] asset_name: Option<String>,
+    #[serde(default, alias = "download_url")] download_url: Option<String>,
+    #[serde(default, alias = "asset_size")] asset_size: Option<u64>,
+}
+
 #[derive(Debug, Deserialize)]
 struct RawAsset {
     #[serde(default)] name: Option<String>,
@@ -106,16 +189,32 @@ fn emit_err<F: FnMut(UpdateDownloadProgress)>(on_progress: &mut F, transferred: 
 pub struct GitHubUpdateConnector {
     current_version: String,
     repo_slug: String,
+    web_base: String,
     api_base: String,
 }
 
 impl GitHubUpdateConnector {
     pub fn new(current_version: impl Into<String>, repo_slug: impl Into<String>) -> Self {
-        Self::with_api_base(current_version, repo_slug, DEFAULT_GH_API_BASE)
+        Self::with_bases(current_version, repo_slug, DEFAULT_GH_WEB_BASE, DEFAULT_GH_API_BASE)
     }
 
     pub fn with_api_base(current_version: impl Into<String>, repo_slug: impl Into<String>, api_base: impl Into<String>) -> Self {
-        Self { current_version: current_version.into(), repo_slug: repo_slug.into(), api_base: api_base.into() }
+        let base = api_base.into();
+        Self::with_bases(current_version, repo_slug, base.clone(), base)
+    }
+
+    pub fn with_bases(
+        current_version: impl Into<String>,
+        repo_slug: impl Into<String>,
+        web_base: impl Into<String>,
+        api_base: impl Into<String>,
+    ) -> Self {
+        Self {
+            current_version: current_version.into(),
+            repo_slug: repo_slug.into(),
+            web_base: web_base.into(),
+            api_base: api_base.into(),
+        }
     }
 
     fn base_fail(&self, error: impl Into<String>) -> GitHubReleaseInfo {
@@ -161,10 +260,144 @@ impl GitHubUpdateConnector {
         pub_list.into_iter().nth(idx)
     }
 
+    /// Tier 1 (zero API rate limit): GitHub Releases CDN `latest.json`.
+    async fn fetch_cdn_latest_json(&self, client: &reqwest::Client) -> Option<GitHubReleaseInfo> {
+        let url = format!(
+            "{}/{}/releases/latest/download/latest.json",
+            self.web_base.trim_end_matches('/'),
+            self.repo_slug
+        );
+        let resp = client
+            .get(&url)
+            .timeout(Duration::from_secs(12))
+            .header("Accept", "application/json")
+            .header("User-Agent", "WuWaTools-Desktop")
+            .send()
+            .await
+            .ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        let m: LatestManifest = resp.json().await.ok()?;
+        let raw_ver = m
+            .version
+            .as_deref()
+            .or(m.tag_name.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())?;
+        let latest = raw_ver.strip_prefix(['v', 'V']).unwrap_or(raw_ver).to_string();
+        let download_url = validate_https_exe_url(m.download_url.as_deref()?)?;
+        let raw_asset = m
+            .asset_name
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                url::Url::parse(&download_url)
+                    .ok()
+                    .and_then(|u| u.path().rsplit('/').next().map(percent_decode_utf8))
+            })?;
+        let asset_name = sanitize_exe_filename(&raw_asset)?;
+        let tag = m
+            .tag_name
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| format!("v{latest}"));
+        let release_url = m
+            .release_url
+            .filter(|u| u.trim().to_ascii_lowercase().starts_with("https://"))
+            .unwrap_or_else(|| format!("https://github.com/{}/releases/tag/{tag}", self.repo_slug));
+        Some(GitHubReleaseInfo {
+            checked: true,
+            has_update: is_newer_version(&latest, &self.current_version),
+            current_version: self.current_version.clone(),
+            latest_version: latest,
+            release_name: m.release_name.or(Some(tag)),
+            release_url: Some(release_url),
+            download_url: Some(download_url),
+            asset_name: Some(asset_name),
+            asset_size: m.asset_size,
+            published_at: m.published_at,
+            notes: m.release_notes.as_deref().map(|b| b.chars().take(600).collect()),
+            repo_slug: self.repo_slug.clone(),
+            error: None,
+        })
+    }
+
+    /// Tier 2 (zero API rate limit): `releases/latest` redirect -> `expanded_assets/<tag>` HTML scrape.
+    async fn fetch_web_release_fallback(&self, client: &reqwest::Client) -> Option<GitHubReleaseInfo> {
+        let base = self.web_base.trim_end_matches('/');
+        let latest_url = format!("{base}/{}/releases/latest", self.repo_slug);
+        let resp = client
+            .get(&latest_url)
+            .timeout(Duration::from_secs(12))
+            .header("Accept", "text/html")
+            .header("User-Agent", "WuWaTools-Desktop")
+            .send()
+            .await
+            .ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        let raw_tag = resp
+            .url()
+            .path()
+            .split_once("/releases/tag/")
+            .map(|(_, t)| t.trim_matches('/').split('/').next().unwrap_or(""))
+            .filter(|t| !t.is_empty())?
+            .to_string();
+        let tag = percent_decode_utf8(&raw_tag);
+        let latest = tag.strip_prefix(['v', 'V']).unwrap_or(&tag).to_string();
+        let release_url = format!("https://github.com/{}/releases/tag/{tag}", self.repo_slug);
+
+        let assets_url = format!("{base}/{}/releases/expanded_assets/{raw_tag}", self.repo_slug);
+        let html = client
+            .get(&assets_url)
+            .timeout(Duration::from_secs(12))
+            .header("Accept", "text/html")
+            .header("User-Agent", "WuWaTools-Desktop")
+            .send()
+            .await
+            .ok()
+            .filter(|r| r.status().is_success())?
+            .text()
+            .await
+            .ok()?;
+
+        let (href, asset_name) = extract_exe_from_expanded_assets(&html, &self.repo_slug, &tag)
+            .or_else(|| extract_exe_from_expanded_assets(&html, &self.repo_slug, &raw_tag))?;
+        let download_url = validate_https_exe_url(&format!("https://github.com{href}"))?;
+
+        Some(GitHubReleaseInfo {
+            checked: true,
+            has_update: is_newer_version(&latest, &self.current_version),
+            current_version: self.current_version.clone(),
+            latest_version: latest,
+            release_name: Some(tag),
+            release_url: Some(release_url),
+            download_url: Some(download_url),
+            asset_name: Some(asset_name),
+            asset_size: None,
+            published_at: None,
+            notes: None,
+            repo_slug: self.repo_slug.clone(),
+            error: None,
+        })
+    }
+
     pub async fn check_for_updates(&self, http: &HttpClients) -> GitHubReleaseInfo {
         if !self.repo_slug.contains('/') {
             return self.base_fail("尚未配置 GitHub 仓库地址。");
         }
+        let web_client = if self.web_base.starts_with("http://127.0.0.1") { http.direct_client() } else { http.proxy_client() };
+        // Tier 1: GitHub Releases CDN `latest.json` (zero 60/hr API rate limit)
+        if let Some(info) = self.fetch_cdn_latest_json(&web_client).await {
+            return info;
+        }
+        // Tier 2: Web `releases/latest` redirect -> `expanded_assets/<tag>` (zero 60/hr API rate limit)
+        if let Some(info) = self.fetch_web_release_fallback(&web_client).await {
+            return info;
+        }
+        // Tier 3: GitHub REST API fallback
         let client = if self.api_base.starts_with("http://127.0.0.1") { http.direct_client() } else { http.proxy_client() };
         let url = format!("{}/repos/{}/releases/latest", self.api_base.trim_end_matches('/'), self.repo_slug);
         let resp = match client.get(&url).timeout(Duration::from_secs(15))
