@@ -17,7 +17,7 @@ const CN_SERVER_IDS: &[&str] = &["76402e5b20be2c39f095a152090afddc", "919752ae5e
 const TAIL_PRIMARY_BYTES: u64 = 2 * 1024 * 1024;
 const TAIL_FALLBACK_BYTES: u64 = 12 * 1024 * 1024;
 const MAX_THUMBNAIL_BYTES: u64 = 4 * 1024 * 1024;
-const APP_EXPORT_VERSION: &str = "1.0.0-beta.1";
+const APP_EXPORT_VERSION: &str = "1.0.0-beta.6";
 
 const ALL_BANNERS: &[(&str, &str)] = &[
     ("1", "角色活动唤取"), ("2", "武器活动唤取"), ("3", "角色常驻唤取"),

@@ -358,8 +358,9 @@ if(window.__solisAuthHooked)return;window.__solisAuthHooked=true;
 let sent=false,timer=null;
 const state={token:'',devCode:'',did:'',bat:'',userId:''};
 const xhrMap=new WeakMap();
-const valid=v=>{if(typeof v!=='string')return false;const c=v.trim();if(c.length<16)return false;const l=c.toLowerCase();return l!=='null'&&l!=='undefined'&&!l.startsWith('bearer null')&&!l.startsWith('bearer undefined');};
-const nonEmpty=v=>typeof v==='string'&&v.trim()&&v.trim().toLowerCase()!=='null'&&v.trim().toLowerCase()!=='undefined'?v.trim():'';
+const stripQ=v=>typeof v==='string'?v.trim().replace(/^"+|"+$/g,'').trim():'';
+const valid=v=>{const c=stripQ(v);if(c.length<16)return false;const l=c.toLowerCase();return l!=='null'&&l!=='undefined'&&!l.startsWith('bearer null')&&!l.startsWith('bearer undefined');};
+const nonEmpty=v=>{const c=stripQ(v);return c&&c.toLowerCase()!=='null'&&c.toLowerCase()!=='undefined'?c:'';};
 const flush=()=>{
   if(sent||!valid(state.token))return;
   sent=true;if(timer){clearTimeout(timer);timer=null;}
@@ -367,7 +368,7 @@ const flush=()=>{
 };
 const merge=p=>{
   if(sent||!p)return;
-  if(valid(p.token))state.token=p.token.trim();
+  if(valid(p.token))state.token=stripQ(p.token);
   const dc=nonEmpty(p.devCode),di=nonEmpty(p.did),bt=nonEmpty(p.bat),ui=nonEmpty(p.userId);
   if(dc)state.devCode=dc;if(di)state.did=di;if(bt)state.bat=bt;if(ui)state.userId=ui;
   if(!valid(state.token))return;

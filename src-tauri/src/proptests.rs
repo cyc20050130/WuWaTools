@@ -1517,7 +1517,7 @@ async fn prop_4c_kuro_rolebox_userid_origin_and_diagnostics() {
         KuroSource::Ios,
         "/aki/roleBox/akiBox/baseData",
     );
-    assert_eq!(ios_hdrs.get("version").and_then(|v| v.to_str().ok()), Some("2.5.0"));
+    assert_eq!(ios_hdrs.get("version").and_then(|v| v.to_str().ok()), Some("3.5.0"));
     assert!(!ios_hdrs.contains_key("origin") && !ios_hdrs.contains_key("referer"));
 
     let http = HttpClients::new();
@@ -1649,6 +1649,109 @@ async fn prop_4c_kuro_rolebox_userid_origin_and_diagnostics() {
     assert!(fail_res.message.contains("requestToken:10901"), "missing requestToken diag: {}", fail_res.message);
     assert!(fail_res.message.contains("baseData:220"), "missing baseData diag: {}", fail_res.message);
     assert!(fail_res.message.contains("网页一键登录"), "missing actionable 10901 hint: {}", fail_res.message);
+
+    // 4. Verify H5 Calculator fallback when RoleBox returns 10901 (real-world www.kurobbs.com H5 web login flow!)
+    //    AND verify findRoleList.gameLevel backfills union_level when widget/getData omits `level`.
+    let (calc_url, calc_handle) = spawn_mock_server(|req| {
+        if req.path.contains("/user/role/findRoleList") {
+            return MockHttpResponse::json(
+                200,
+                &json!({ "code": 200, "data": [{ "gameId": 3, "roleId": "108880001", "userId": "55667788", "gameLevel": 80, "serverId": "76402e5b20be2c39f095a152090afddc", "roleName": "漂泊者" }] }),
+            );
+        }
+        if req.path.contains("/gamer/widget/game3/getData") {
+            assert_eq!(req.headers.get("source").map(String::as_str), Some("h5"));
+            return MockHttpResponse::json(
+                200,
+                &json!({ "code": 200, "data": { "roleId": "108880001", "energyData": { "cur": 200, "total": 240 } } }),
+            );
+        }
+        if req.path.contains("/aki/roleBox/") {
+            return MockHttpResponse::json(200, &json!({ "code": 10901, "msg": "禁止访问" }));
+        }
+        if req.path.contains("/aki/calculator/refreshData") {
+            return MockHttpResponse::json(200, &json!({ "code": 200, "data": true }));
+        }
+        if req.path.contains("/aki/calculator/ownedRole/roleInfo") {
+            return MockHttpResponse::json(
+                200,
+                &json!({ "code": 200, "data": { "roleInfoList": [{ "roleId": 1304, "level": 90 }, { "roleId": 1409, "level": 80 }] } }),
+            );
+        }
+        if req.path.contains("/aki/calculator/roleCultivateStatus") {
+            return MockHttpResponse::json(
+                200,
+                &json!({
+                    "code": 200,
+                    "data": [
+                        { "roleId": 1304, "roleName": "今汐", "roleLevel": 90, "equipWeapon": { "weaponName": "时和岁稔", "weaponLevel": 90, "resonLevel": 1 } },
+                        { "roleId": 1409, "roleName": "卡提希娅", "roleLevel": 80, "equipWeapon": { "weaponName": "不屈命定之冠", "weaponLevel": 80, "resonLevel": 1 } }
+                    ]
+                }),
+            );
+        }
+        MockHttpResponse::json(404, &json!({}))
+    })
+    .await;
+    let h5_widget = KuroBbsConnector
+        .fetch_widget_summary_with_base(&http, &vault, None, &calc_url)
+        .await;
+    assert!(h5_widget.success, "H5 widget failed: {}", h5_widget.message);
+    assert_eq!(h5_widget.widget.as_ref().map(|w| w.union_level), Some(80));
+    let calc_res = KuroBbsConnector
+        .sync_resonators_with_base(&http, &vault, None, &calc_url)
+        .await;
+    calc_handle.abort();
+    assert!(calc_res.success, "H5 calculator fallback failed: {}", calc_res.message);
+    assert_eq!(calc_res.imported_builds.len(), 2);
+    assert_eq!(calc_res.imported_builds["jinhsi"].weapon_name, "时和岁稔");
+    assert_eq!(calc_res.imported_builds["cartethyia"].level, 80);
+
+    // Echo-less H5 Calculator sync must preserve pre-existing echoes & equipped slots on the build
+    let mut rng_preserve = SplitMix64::new(4099);
+    let existing_echo = gen_echo(&mut rng_preserve, "kuro_jinhsi_prev_1".into(), Some("jinhsi".into()));
+    let mut existing_builds = HashMap::new();
+    existing_builds.insert(
+        "jinhsi".into(),
+        ResonatorBuild {
+            resonator_id: "jinhsi".into(),
+            level: 80,
+            resonance_chain: 2,
+            weapon_name: "旧武器".into(),
+            weapon_level: 80,
+            weapon_rank: 1,
+            weapon_crit_rate_bonus: Some(24.3),
+            weapon_crit_dmg_bonus: None,
+            weapon_er_bonus: None,
+            set_crit_rate_bonus: None,
+            custom_weights: None,
+            equipped_echo_ids: vec![Some("kuro_jinhsi_prev_1".into()), None, None, None, None],
+        },
+    );
+    let existing_profile = UidProfile {
+        uid: "108880001".into(),
+        label: "Test".into(),
+        region: ServerRegion::Cn,
+        is_demo: Some(false),
+        created_at: "2026-01-01T00:00:00Z".into(),
+        updated_at: "2026-01-01T00:00:00Z".into(),
+        records: Vec::new(),
+        echo_inventory: vec![existing_echo],
+        builds: existing_builds,
+        planner_draft: None,
+        kuro_widget: None,
+        synced_resonators: None,
+    };
+    let merged = apply_kuro_sync_to_profile(&existing_profile, &calc_res);
+    assert_eq!(merged.echo_inventory.len(), 1, "echo-less sync wiped existing echoes!");
+    assert_eq!(merged.builds["jinhsi"].level, 90);
+    assert_eq!(merged.builds["jinhsi"].weapon_name, "时和岁稔");
+    assert_eq!(merged.builds["jinhsi"].equipped_echo_ids[0].as_deref(), Some("kuro_jinhsi_prev_1"));
+    assert_eq!(merged.builds["jinhsi"].weapon_crit_rate_bonus, Some(24.3));
+    assert_eq!(
+        crate::connectors::kuro_bbs::sanitize_kuro_token("  \"Bearer abcdef1234567890\"  "),
+        "abcdef1234567890"
+    );
 }
 
 // ============================================================================

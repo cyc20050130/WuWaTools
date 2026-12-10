@@ -113,9 +113,25 @@ fn val_str(v: Option<&Value>) -> Option<String> {
     }
 }
 
+/// Strips accidental wrapping quotes or `Bearer ` prefix from captured tokens.
+pub fn sanitize_kuro_token(raw: &str) -> String {
+    let stripped = raw.trim().trim_matches('"').trim();
+    let no_bearer = stripped
+        .strip_prefix("Bearer ")
+        .or_else(|| stripped.strip_prefix("bearer "))
+        .or_else(|| stripped.strip_prefix("BEARER "))
+        .unwrap_or(stripped);
+    no_bearer.trim().to_string()
+}
+
 /// Rejects sentinel/garbage tokens (`null`, `undefined`, `bearer null*`, `bearer undefined*`, `<16` chars).
 pub fn is_valid_captured_token(val: &str) -> bool {
-    let clean = val.trim();
+    let raw_trim = val.trim();
+    let raw_l = raw_trim.to_ascii_lowercase();
+    if raw_l == "null" || raw_l == "undefined" || raw_l.starts_with("bearer null") || raw_l.starts_with("bearer undefined") {
+        return false;
+    }
+    let clean = sanitize_kuro_token(val);
     if clean.chars().count() < 16 {
         return false;
     }
@@ -123,17 +139,49 @@ pub fn is_valid_captured_token(val: &str) -> bool {
     l != "null" && l != "undefined" && !l.starts_with("bearer null") && !l.starts_with("bearer undefined")
 }
 
-/// Idempotently merges KuroBBS synced echoes/builds, replacing only `kuro_*` echoes of synced resonators.
+/// Idempotently merges KuroBBS synced echoes/builds, replacing only `kuro_*` echoes of synced resonators
+/// that actually carried fresh echo data (so H5 calculator syncs without echoes never wipe existing echoes or equipped slots).
 pub fn apply_kuro_sync_to_profile(profile: &UidProfile, res: &KuroSyncResult) -> UidProfile {
-    let synced: HashSet<&str> = res.imported_builds.keys().map(String::as_str).collect();
+    let synced_with_echoes: HashSet<&str> = res
+        .imported_echoes
+        .iter()
+        .filter_map(|e| e.equipped_by.as_deref())
+        .chain(
+            res.imported_builds
+                .iter()
+                .filter(|(_, b)| b.equipped_echo_ids.iter().any(Option::is_some))
+                .map(|(k, _)| k.as_str()),
+        )
+        .collect();
     let mut next = profile.clone();
     let mut echoes = res.imported_echoes.clone();
     echoes.extend(profile.echo_inventory.iter().filter(|e| {
-        !(e.id.starts_with("kuro_") && e.equipped_by.as_deref().map(|id| synced.contains(id)).unwrap_or(false))
+        !(e.id.starts_with("kuro_") && e.equipped_by.as_deref().map(|id| synced_with_echoes.contains(id)).unwrap_or(false))
     }).cloned());
     next.echo_inventory = echoes;
     for (k, v) in &res.imported_builds {
-        next.builds.insert(k.clone(), v.clone());
+        let mut merged = v.clone();
+        if merged.equipped_echo_ids.iter().all(Option::is_none) {
+            if let Some(prev) = profile.builds.get(k) {
+                merged.equipped_echo_ids = prev.equipped_echo_ids.clone();
+                if merged.custom_weights.is_none() {
+                    merged.custom_weights = prev.custom_weights.clone();
+                }
+                if merged.weapon_crit_rate_bonus.is_none() {
+                    merged.weapon_crit_rate_bonus = prev.weapon_crit_rate_bonus;
+                }
+                if merged.weapon_crit_dmg_bonus.is_none() {
+                    merged.weapon_crit_dmg_bonus = prev.weapon_crit_dmg_bonus;
+                }
+                if merged.weapon_er_bonus.is_none() {
+                    merged.weapon_er_bonus = prev.weapon_er_bonus;
+                }
+                if merged.set_crit_rate_bonus.is_none() {
+                    merged.set_crit_rate_bonus = prev.set_crit_rate_bonus;
+                }
+            }
+        }
+        next.builds.insert(k.clone(), merged);
     }
     if res.synced_resonators.is_some() {
         next.synced_resonators = res.synced_resonators.clone();
@@ -217,7 +265,7 @@ impl KuroSource {
 }
 
 struct ApiRes { ok: bool, http_status: u16, code: Option<i64>, msg: Option<String>, data: Option<Value> }
-struct BoundRole { role_id: String, server_id: String, role_name: Option<String>, user_id: Option<String> }
+struct BoundRole { role_id: String, server_id: String, role_name: Option<String>, user_id: Option<String>, game_level: Option<u32> }
 
 fn build_rolebox_form<'a>(role: &'a BoundRole, extra: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
     let mut form = Vec::with_capacity(4 + extra.len());
@@ -245,7 +293,6 @@ fn put_hdr(map: &mut HeaderMap, key: &'static str, val: &str) {
 }
 
 const SRC_H5_FIRST: &[KuroSource] = &[KuroSource::H5, KuroSource::Ios, KuroSource::Android];
-const SRC_IOS_FIRST: &[KuroSource] = &[KuroSource::Ios, KuroSource::Android, KuroSource::H5];
 
 pub struct KuroBbsConnector;
 
@@ -275,14 +322,15 @@ impl KuroBbsConnector {
     }
 
     /// Endpoint-aware source headers: `/aki/roleBox/*` H5 requests use `https://web-static.kurobbs.com`,
-    /// `/user/*` H5 requests use `https://www.kurobbs.com`, and `ios`/`android` use app version `2.5.0` with no web Origin/Referer.
+    /// `/user/*`, `/gamer/*`, `/aki/calculator/*` H5 requests use `https://www.kurobbs.com`, and `ios`/`android` use app version `3.5.0` with no web Origin/Referer.
     pub fn build_headers_for_endpoint(
         &self, token: &str, dev_code: Option<&str>, bat: Option<&str>, source: KuroSource, endpoint: &str,
     ) -> HeaderMap {
         let dc = resolve_dev_code(dev_code);
+        let clean_tok = sanitize_kuro_token(token);
         let mut h = HeaderMap::new();
         put_hdr(&mut h, "source", source.as_str());
-        put_hdr(&mut h, "token", token.trim());
+        put_hdr(&mut h, "token", &clean_tok);
         put_hdr(&mut h, "devcode", &dc);
         put_hdr(&mut h, "did", &dc);
         if let Some(b) = bat.map(str::trim).filter(|s| !s.is_empty()) {
@@ -291,11 +339,11 @@ impl KuroBbsConnector {
         h.insert(CONTENT_TYPE, HeaderValue::from_static("application/x-www-form-urlencoded;charset=UTF-8"));
         match source {
             KuroSource::Ios => {
-                put_hdr(&mut h, "version", "2.5.0");
-                h.insert(USER_AGENT, HeaderValue::from_static("KuroGameBox/2.5.0 (iPhone; iOS 18.0; Scale/3.00)"));
+                put_hdr(&mut h, "version", "3.5.0");
+                h.insert(USER_AGENT, HeaderValue::from_static("Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko)  KuroGameBox/3.5.0"));
             }
             KuroSource::Android => {
-                put_hdr(&mut h, "version", "2.5.0");
+                put_hdr(&mut h, "version", "3.5.0");
                 h.insert(USER_AGENT, HeaderValue::from_static("okhttp/3.11.0"));
             }
             KuroSource::H5 => {
@@ -317,13 +365,39 @@ impl KuroBbsConnector {
         &self, http: &HttpClients, api_base: &str, endpoint: &str, form: &[(&str, &str)],
         token: &str, dev_code: Option<&str>, bat: Option<&str>, timeout_secs: u64, sources: &[KuroSource],
     ) -> Result<ApiRes, reqwest::Error> {
-        let client = http.direct_client();
+        let direct = http.direct_client();
+        let is_loopback = api_base.starts_with("http://127.0.0.1");
         let url = format!("{}{}", api_base.trim_end_matches('/'), endpoint);
         let body = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(form.iter().copied()).finish();
         let mut last = ApiRes { ok: false, http_status: 0, code: None, msg: None, data: None };
         for &src in sources {
-            let resp = client.post(&url).timeout(Duration::from_secs(timeout_secs))
-                .headers(self.build_headers_for_endpoint(token, dev_code, bat, src, endpoint)).body(body.clone()).send().await?;
+            let hdrs = self.build_headers_for_endpoint(token, dev_code, bat, src, endpoint);
+            let resp = match direct
+                .post(&url)
+                .timeout(Duration::from_secs(timeout_secs))
+                .headers(hdrs.clone())
+                .body(body.clone())
+                .send()
+                .await
+            {
+                Ok(r) => r,
+                Err(direct_err) if !is_loopback => {
+                    // Auto-fallback to proxy_client when local TLS-intercepting proxy/TUN rejects direct connections
+                    match http
+                        .proxy_client()
+                        .post(&url)
+                        .timeout(Duration::from_secs(timeout_secs))
+                        .headers(hdrs)
+                        .body(body.clone())
+                        .send()
+                        .await
+                    {
+                        Ok(r) => r,
+                        Err(_) => return Err(direct_err),
+                    }
+                }
+                Err(e) => return Err(e),
+            };
             let status = resp.status().as_u16();
             if !resp.status().is_success() {
                 last = ApiRes { ok: false, http_status: status, code: None, msg: None, data: None };
@@ -369,7 +443,7 @@ impl KuroBbsConnector {
         let pref = preferred_uid.map(str::trim).filter(|s| !s.is_empty());
         let saved_uid = saved_user_id.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
         let fallback = || pref.map(|u| BoundRole {
-            role_id: u.into(), server_id: DEFAULT_CN_SERVER_ID.into(), role_name: None, user_id: saved_uid.clone(),
+            role_id: u.into(), server_id: DEFAULT_CN_SERVER_ID.into(), role_name: None, user_id: saved_uid.clone(), game_level: None,
         });
 
         let mut resolved = match self.post_api(http, api_base, "/user/role/findRoleList", &[("gameId", "3")], token, dev_code, None, 12, SRC_H5_FIRST).await {
@@ -392,6 +466,7 @@ impl KuroBbsConnector {
                                 server_id: val_str(m.get("serverId")).filter(|s| !s.is_empty()).unwrap_or_else(|| DEFAULT_CN_SERVER_ID.into()),
                                 role_name: m.get("roleName").and_then(Value::as_str).map(str::to_string),
                                 user_id: val_str(m.get("userId")).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).or_else(|| saved_uid.clone()),
+                                game_level: m.get("gameLevel").map(|v| to_u32(Some(v), 0)).filter(|&lv| lv > 0),
                             });
                         }
                     }
@@ -451,13 +526,18 @@ impl KuroBbsConnector {
             Err(m) => return fail_widget(None, m),
         };
         let widget_form = [("gameId", "3"), ("serverId", role.server_id.as_str()), ("roleId", role.role_id.as_str())];
-        let res = match self.post_api(http, api_base, "/gamer/widget/game3/getData", &widget_form, token, dc, None, 15, SRC_IOS_FIRST).await {
+        let res = match self.post_api(http, api_base, "/gamer/widget/game3/getData", &widget_form, token, dc, None, 15, SRC_H5_FIRST).await {
             Ok(r) => r,
             Err(e) => return fail_widget(Some(role.role_id), classify_fetch_err(&e, "库街区总览同步")),
         };
         let try_commit = |api_res: &ApiRes, msg: &str| -> Option<KuroWidgetResponse> {
             if api_res.ok && api_res.code == Some(200) {
-                if let Some(Ok(widget)) = api_res.data.as_ref().map(|d| self.parse_widget_payload(d, &role.role_id, "kuro-live")) {
+                if let Some(Ok(mut widget)) = api_res.data.as_ref().map(|d| self.parse_widget_payload(d, &role.role_id, "kuro-live")) {
+                    if widget.union_level == 0 {
+                        if let Some(lv) = role.game_level {
+                            widget.union_level = lv;
+                        }
+                    }
                     let uid = if widget.uid.is_empty() { role.role_id.clone() } else { widget.uid.clone() };
                     vault.mark_synced(Some(&uid));
                     return Some(KuroWidgetResponse { success: true, uid: Some(uid), profile_created: None, message: msg.into(), widget: Some(widget) });
@@ -535,6 +615,142 @@ impl KuroBbsConnector {
         })
     }
 
+    /// Fallback sync channel for `source: h5` web login tokens (KuroBBS blocks `/aki/roleBox/*` with `10901`
+    /// for H5 tokens, while `/aki/calculator/ownedRole/roleInfo` + `/aki/calculator/roleCultivateStatus` return `200 OK`).
+    async fn sync_via_h5_calculator(
+        &self,
+        http: &HttpClients,
+        api_base: &str,
+        token: &str,
+        dc: Option<&str>,
+        role: &BoundRole,
+    ) -> Option<KuroSyncResult> {
+        let mut base_form = vec![("serverId", role.server_id.as_str()), ("roleId", role.role_id.as_str())];
+        if let Some(uid) = role.user_id.as_deref().filter(|s| !s.is_empty()) {
+            base_form.push(("userId", uid));
+        }
+        let _ = self.post_api(http, api_base, "/aki/calculator/refreshData", &base_form, token, dc, None, 10, &[KuroSource::H5]).await;
+        let owned_res = self.post_api(http, api_base, "/aki/calculator/ownedRole/roleInfo", &base_form, token, dc, None, 12, &[KuroSource::H5]).await.ok()?;
+        if !owned_res.ok || owned_res.code != Some(200) {
+            return None;
+        }
+        let owned_list = parse_json_field(owned_res.data.as_ref())
+            .and_then(|d| {
+                d.get("roleInfoList")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .or_else(|| d.as_array().cloned())
+            })?;
+        if owned_list.is_empty() {
+            return None;
+        }
+
+        // Batch-fetch cultivate status (names, levels, equipped weapons) in chunks of 20
+        let mut details_by_id: HashMap<String, Value> = HashMap::new();
+        let all_ids: Vec<String> = owned_list
+            .iter()
+            .filter_map(|it| val_str(it.get("roleId").or_else(|| it.get("id"))))
+            .filter(|s| !s.is_empty())
+            .collect();
+        for chunk in all_ids.chunks(20) {
+            let joined = chunk.join(",");
+            let mut cform = base_form.clone();
+            cform.push(("ids", joined.as_str()));
+            if let Ok(c_res) = self.post_api(http, api_base, "/aki/calculator/roleCultivateStatus", &cform, token, dc, None, 15, &[KuroSource::H5]).await {
+                if c_res.ok && c_res.code == Some(200) {
+                    if let Some(arr) = parse_json_field(c_res.data.as_ref()).and_then(|d| d.as_array().cloned()) {
+                        for entry in arr {
+                            if let Some(rid) = val_str(entry.get("roleId").or_else(|| entry.get("id"))) {
+                                details_by_id.insert(rid, entry);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Resolve any missing roleId -> roleName via /aki/calculator/listRole
+        let needs_names = owned_list.iter().any(|it| {
+            let rid = val_str(it.get("roleId").or_else(|| it.get("id"))).unwrap_or_default();
+            details_by_id
+                .get(&rid)
+                .and_then(|d| d.get("roleName").and_then(Value::as_str))
+                .map(|s| s.trim().is_empty())
+                .unwrap_or(true)
+        });
+        let mut name_map: HashMap<String, String> = HashMap::new();
+        if needs_names {
+            if let Ok(lr) = self.post_api(http, api_base, "/aki/calculator/listRole", &[], token, dc, None, 12, &[KuroSource::H5]).await {
+                if lr.ok && lr.code == Some(200) {
+                    if let Some(arr) = parse_json_field(lr.data.as_ref()).and_then(|d| d.as_array().cloned()) {
+                        for entry in arr {
+                            if let (Some(rid), Some(rname)) = (
+                                val_str(entry.get("roleId")),
+                                entry.get("roleName").and_then(Value::as_str),
+                            ) {
+                                name_map.insert(rid, rname.trim().to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut role_list = Vec::with_capacity(owned_list.len());
+        for it in &owned_list {
+            let rid = val_str(it.get("roleId").or_else(|| it.get("id"))).unwrap_or_default();
+            let detail = details_by_id.get(&rid);
+            let role_name = detail
+                .and_then(|d| d.get("roleName").and_then(Value::as_str))
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .or_else(|| name_map.get(&rid).cloned())
+                .unwrap_or_default();
+            if role_name.is_empty() {
+                continue;
+            }
+            let level = to_u32(
+                detail.and_then(|d| d.get("roleLevel").or_else(|| d.get("level"))).or_else(|| it.get("level")),
+                90,
+            );
+            let eq = detail.and_then(|d| d.get("equipWeapon")).filter(|v| v.is_object());
+            let mut obj = json!({
+                "roleId": rid,
+                "roleName": role_name,
+                "level": level,
+                "chainUnlockNum": 0,
+                "echoes": [],
+            });
+            if let Some(w) = eq {
+                let w_name = w.get("weaponName").or_else(|| w.get("name")).and_then(Value::as_str).unwrap_or("");
+                let w_lvl = to_u32(w.get("weaponLevel").or_else(|| w.get("level")), 90);
+                let w_rank = to_u32(w.get("resonLevel").or_else(|| w.get("rank")).or_else(|| w.get("resonanceLevel")), 1);
+                if !w_name.is_empty() {
+                    obj["weaponData"] = json!({
+                        "weapon": { "weaponName": w_name },
+                        "level": w_lvl,
+                        "resonLevel": w_rank
+                    });
+                }
+            }
+            role_list.push(obj);
+        }
+
+        if role_list.is_empty() {
+            return None;
+        }
+        let mut parsed = self.parse_kuro_payload(&json!({ "roleList": role_list }));
+        if !parsed.success {
+            return None;
+        }
+        let synced_count = parsed.synced_resonators.as_ref().map(Vec::len).unwrap_or(parsed.imported_builds.len());
+        parsed.message = format!(
+            "已通过网页培养通道同步 {synced_count} 位共鸣者与装备数据（网页登录暂不开放声骸副词条直拉，声骸可手录或离线 JSON 导入）。"
+        );
+        Some(parsed)
+    }
+
     pub async fn sync_resonators(&self, http: &HttpClients, vault: &CredentialVault, target_uid: Option<&str>) -> KuroSyncResult {
         self.sync_resonators_with_base(http, vault, target_uid, KURO_API_BASE).await
     }
@@ -557,9 +773,24 @@ impl KuroBbsConnector {
         let _ = self.post_api(http, api_base, "/aki/roleBox/akiBox/refreshData", &form, token, dc, bat.as_deref(), 10, SRC_H5_FIRST).await;
         let list_res = match self.post_api(http, api_base, "/aki/roleBox/akiBox/roleData", &form, token, dc, bat.as_deref(), 15, SRC_H5_FIRST).await {
             Ok(r) => r,
-            Err(e) => return fail_sync(Some(role.role_id), role.role_name, format!("[roleData] {}", classify_fetch_err(&e, "库街区面板同步"))),
+            Err(e) => {
+                if let Some(mut calc_ok) = self.sync_via_h5_calculator(http, api_base, token, dc, &role).await {
+                    vault.mark_synced(Some(&role.role_id));
+                    calc_ok.uid = Some(role.role_id);
+                    calc_ok.role_name = role.role_name;
+                    return calc_ok;
+                }
+                return fail_sync(Some(role.role_id), role.role_name, format!("[roleData] {}", classify_fetch_err(&e, "库街区面板同步")));
+            }
         };
         if !list_res.ok || list_res.code != Some(200) || list_res.data.is_none() {
+            // Automatic fallback to H5 Calculator endpoints (works with www.kurobbs.com H5 web tokens without 10901!)
+            if let Some(mut calc_ok) = self.sync_via_h5_calculator(http, api_base, token, dc, &role).await {
+                vault.mark_synced(Some(&role.role_id));
+                calc_ok.uid = Some(role.role_id);
+                calc_ok.role_name = role.role_name;
+                return calc_ok;
+            }
             let primary = if !list_res.ok { classify_api_error(None, list_res.msg.as_deref(), Some(list_res.http_status)) } else { classify_api_error(list_res.code, list_res.msg.as_deref(), None) };
             let rt_tag = rt_err.as_deref().map(|e| format!("requestToken:{e} / ")).unwrap_or_default();
             let has_10901 = list_res.code == Some(10901) || rt_err.as_deref().map(|e| e.contains("10901")).unwrap_or(false);
@@ -578,7 +809,7 @@ impl KuroBbsConnector {
         for (idx, item) in sorted.into_iter().enumerate() {
             let char_id = val_str(item.get("roleId").or_else(|| item.get("id"))).unwrap_or_default();
             if idx < 12 && !char_id.is_empty() {
-                let dform = build_rolebox_form(&role, &[("id", char_id.as_str())]);
+                let dform = build_rolebox_form(&role, &[("id", char_id.as_str()), ("channelId", "19"), ("countryCode", "1")]);
                 if let Ok(d_res) = self.post_api(http, api_base, "/aki/roleBox/akiBox/getRoleDetail", &dform, token, dc, bat.as_deref(), 12, SRC_H5_FIRST).await {
                     if d_res.ok && d_res.code == Some(200) {
                         if let Some(Value::Object(d_map)) = parse_json_field(d_res.data.as_ref()) {
