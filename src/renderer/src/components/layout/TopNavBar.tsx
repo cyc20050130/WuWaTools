@@ -17,7 +17,7 @@ import {
   Trash2,
   X
 } from 'lucide-react'
-import { TacetMarkIcon, WaveplateIcon } from '@renderer/components/wuwa/WuWaEmblems'
+import { WaveplateIcon } from '@renderer/components/wuwa/WuWaEmblems'
 import { SOLIS_SPRINGS } from '@renderer/motion/tokens'
 import { useSolisStore } from '@renderer/store/useSolisStore'
 import type { ViewTab } from '@shared/types/domain'
@@ -81,10 +81,15 @@ export function TopNavBar() {
 
   return (
     <header className="solis-drag-region relative z-40 flex h-14 w-full shrink-0 items-center justify-between gap-2 border-b border-[var(--solis-border-subtle)] bg-[var(--solis-surface-strong)] px-3.5 backdrop-blur-2xl">
-      {/* 左侧：声痕 Logo + 极简 UID 切换 */}
+      {/* 左侧：小爱头像 Logo + 极简 UID 切换 */}
       <div className="solis-no-drag flex items-center gap-2.5">
         <div className="flex items-center gap-2">
-          <TacetMarkIcon className="tacet-pulse h-5 w-5 text-[var(--solis-accent)]" />
+          <img
+            src="./app-icon.png"
+            alt="鸣潮工坊"
+            draggable={false}
+            className="h-7 w-7 rounded-lg object-cover ring-1 ring-[var(--solis-border)] shadow-[0_0_14px_-2px_var(--solis-glow)]"
+          />
           <span className="whitespace-nowrap text-sm font-bold tracking-wider">鸣潮工坊</span>
         </div>
 

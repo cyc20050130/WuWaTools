@@ -21,7 +21,23 @@ let mainWindow: BrowserWindow | null = null
 let clipboardTimer: NodeJS.Timeout | null = null
 let lastClipboardUrl = ''
 
+function resolveWindowIconPath(): string | undefined {
+  const candidates = app.isPackaged
+    ? [
+        path.join(process.resourcesPath, 'icon.ico'),
+        path.join(process.resourcesPath, 'app-icon.png'),
+        path.join(__dirname, '../renderer/app-icon.png')
+      ]
+    : [
+        path.join(__dirname, '../../build/icon.ico'),
+        path.join(__dirname, '../../build/icon.png'),
+        path.join(__dirname, '../renderer/app-icon.png')
+      ]
+  return candidates.find((p) => fs.existsSync(p))
+}
+
 function createWindow(): void {
+  const iconPath = resolveWindowIconPath()
   mainWindow = new BrowserWindow({
     width: 1420,
     height: 900,
@@ -31,6 +47,7 @@ function createWindow(): void {
     titleBarStyle: 'hidden',
     backgroundColor: '#0b0d12',
     show: false,
+    ...(iconPath ? { icon: iconPath } : {}),
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
       sandbox: false,

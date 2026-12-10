@@ -448,7 +448,7 @@ export function SharePosterModal() {
                     style={{ borderColor: cardSubtleBorder }}
                   >
                     <span>WUWATOOLS · 纯本地频率终端 · ZERO CLOUD UPLOAD</span>
-                    <span>v0.7.0-beta</span>
+                    <span>v0.7.1-beta</span>
                   </div>
                 </div>
               </div>
