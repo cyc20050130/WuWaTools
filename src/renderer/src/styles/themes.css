@@ -1,0 +1,274 @@
+@import "tailwindcss";
+
+:root,
+[data-theme="solis-obsidian"] {
+  --solis-bg: #07090f;
+  --solis-bg-elevated: rgba(15, 19, 30, 0.72);
+  --solis-surface: rgba(17, 22, 36, 0.44);
+  --solis-surface-hover: rgba(24, 31, 49, 0.56);
+  --solis-surface-strong: rgba(12, 16, 26, 0.68);
+  --solis-border: rgba(232, 199, 123, 0.34);
+  --solis-border-subtle: rgba(255, 255, 255, 0.09);
+  --solis-glass-highlight: rgba(255, 255, 255, 0.14);
+  --solis-text: #f8fafc;
+  --solis-text-muted: #94a3b8;
+  --solis-text-dim: #64748b;
+  --solis-accent: #e8c77b;
+  --solis-accent-soft: rgba(232, 199, 123, 0.15);
+  --solis-secondary: #5eead4;
+  --solis-danger: #fb7185;
+  --solis-success: #4ade80;
+  --solis-warning: #fb923c;
+  --solis-glow: rgba(232, 199, 123, 0.32);
+  --solis-orb-1: rgba(232, 199, 123, 0.22);
+  --solis-orb-2: rgba(56, 189, 248, 0.18);
+  --solis-orb-3: rgba(129, 140, 248, 0.14);
+  --solis-glass-blur: 24px;
+  --solis-radius: 16px;
+}
+
+[data-theme="sonar-teal"] {
+  --solis-bg: #050f14;
+  --solis-bg-elevated: rgba(10, 26, 34, 0.74);
+  --solis-surface: rgba(11, 30, 40, 0.44);
+  --solis-surface-hover: rgba(16, 42, 56, 0.58);
+  --solis-surface-strong: rgba(8, 22, 30, 0.7);
+  --solis-border: rgba(56, 189, 248, 0.36);
+  --solis-border-subtle: rgba(186, 230, 253, 0.1);
+  --solis-accent: #38bdf8;
+  --solis-accent-soft: rgba(56, 189, 248, 0.16);
+  --solis-secondary: #34d399;
+  --solis-glow: rgba(56, 189, 248, 0.32);
+  --solis-orb-1: rgba(34, 211, 238, 0.24);
+  --solis-orb-2: rgba(52, 211, 153, 0.18);
+  --solis-orb-3: rgba(14, 165, 233, 0.14);
+}
+
+[data-theme="reverb-gold"] {
+  --solis-bg: #0f0c08;
+  --solis-bg-elevated: rgba(28, 22, 15, 0.76);
+  --solis-surface: rgba(32, 26, 18, 0.46);
+  --solis-surface-hover: rgba(44, 35, 24, 0.58);
+  --solis-surface-strong: rgba(22, 18, 12, 0.72);
+  --solis-border: rgba(245, 191, 92, 0.36);
+  --solis-border-subtle: rgba(254, 240, 199, 0.1);
+  --solis-accent: #f3c46b;
+  --solis-accent-soft: rgba(243, 196, 107, 0.16);
+  --solis-secondary: #fde68a;
+  --solis-glow: rgba(243, 196, 107, 0.34);
+  --solis-orb-1: rgba(245, 158, 11, 0.24);
+  --solis-orb-2: rgba(217, 119, 6, 0.18);
+  --solis-orb-3: rgba(251, 191, 36, 0.12);
+}
+
+[data-theme="void-violet"] {
+  --solis-bg: #0a0814;
+  --solis-bg-elevated: rgba(22, 16, 38, 0.76);
+  --solis-surface: rgba(24, 18, 42, 0.45);
+  --solis-surface-hover: rgba(35, 26, 58, 0.58);
+  --solis-surface-strong: rgba(16, 12, 28, 0.72);
+  --solis-border: rgba(192, 132, 252, 0.36);
+  --solis-border-subtle: rgba(233, 213, 255, 0.1);
+  --solis-accent: #c084fc;
+  --solis-accent-soft: rgba(192, 132, 252, 0.16);
+  --solis-secondary: #f472b6;
+  --solis-glow: rgba(192, 132, 252, 0.34);
+  --solis-orb-1: rgba(168, 85, 247, 0.25);
+  --solis-orb-2: rgba(244, 114, 182, 0.18);
+  --solis-orb-3: rgba(99, 102, 241, 0.16);
+}
+
+[data-theme="ember-crimson"] {
+  --solis-bg: #11070a;
+  --solis-bg-elevated: rgba(34, 14, 20, 0.76);
+  --solis-surface: rgba(36, 15, 22, 0.45);
+  --solis-surface-hover: rgba(48, 21, 30, 0.58);
+  --solis-surface-strong: rgba(24, 10, 14, 0.72);
+  --solis-border: rgba(251, 113, 133, 0.36);
+  --solis-border-subtle: rgba(255, 228, 230, 0.1);
+  --solis-accent: #fb7185;
+  --solis-accent-soft: rgba(251, 113, 133, 0.16);
+  --solis-secondary: #fdba74;
+  --solis-glow: rgba(251, 113, 133, 0.34);
+  --solis-orb-1: rgba(244, 63, 94, 0.25);
+  --solis-orb-2: rgba(251, 146, 60, 0.18);
+  --solis-orb-3: rgba(190, 24, 93, 0.14);
+}
+
+[data-theme="astral-cobalt"] {
+  --solis-bg: #060d1b;
+  --solis-bg-elevated: rgba(14, 26, 48, 0.76);
+  --solis-surface: rgba(16, 30, 56, 0.44);
+  --solis-surface-hover: rgba(22, 42, 74, 0.58);
+  --solis-surface-strong: rgba(10, 19, 36, 0.72);
+  --solis-border: rgba(96, 165, 250, 0.36);
+  --solis-border-subtle: rgba(219, 234, 254, 0.1);
+  --solis-accent: #60a5fa;
+  --solis-accent-soft: rgba(96, 165, 250, 0.16);
+  --solis-secondary: #38bdf8;
+  --solis-glow: rgba(96, 165, 250, 0.34);
+  --solis-orb-1: rgba(59, 130, 246, 0.26);
+  --solis-orb-2: rgba(56, 189, 248, 0.18);
+  --solis-orb-3: rgba(99, 102, 241, 0.15);
+}
+
+[data-theme="daybreak-light"] {
+  --solis-bg: #e7edf5;
+  --solis-bg-elevated: rgba(255, 255, 255, 0.78);
+  --solis-surface: rgba(255, 255, 255, 0.54);
+  --solis-surface-hover: rgba(255, 255, 255, 0.72);
+  --solis-surface-strong: rgba(255, 255, 255, 0.72);
+  --solis-border: rgba(180, 122, 34, 0.3);
+  --solis-border-subtle: rgba(15, 23, 42, 0.08);
+  --solis-glass-highlight: rgba(255, 255, 255, 0.85);
+  --solis-text: #0f172a;
+  --solis-text-muted: #475569;
+  --solis-text-dim: #64748b;
+  --solis-accent: #c2872b;
+  --solis-accent-soft: rgba(194, 135, 43, 0.14);
+  --solis-secondary: #0f766e;
+  --solis-glow: rgba(194, 135, 43, 0.22);
+  --solis-orb-1: rgba(245, 191, 92, 0.32);
+  --solis-orb-2: rgba(56, 189, 248, 0.25);
+  --solis-orb-3: rgba(167, 139, 250, 0.2);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background-color: var(--solis-bg);
+  color: var(--solis-text);
+  font-family: 'Segoe UI Variable', 'Microsoft YaHei UI', 'Inter', system-ui, sans-serif;
+  overflow: hidden;
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* 真正可见的磨砂玻璃背景氛围光场（透过 blur(24px) saturate(175%) 折射出柔和光晕） */
+.solis-ambient-mesh {
+  background:
+    radial-gradient(ellipse 60% 50% at 15% 18%, var(--solis-orb-1), transparent 70%),
+    radial-gradient(ellipse 55% 48% at 86% 22%, var(--solis-orb-2), transparent 68%),
+    radial-gradient(ellipse 65% 55% at 52% 92%, var(--solis-orb-3), transparent 72%),
+    var(--solis-bg);
+}
+
+@layer components {
+  /* 真正的磨砂玻璃卡片（置于 @layer components，绝不覆盖 Tailwind 的 fixed/absolute/rounded 等工具类） */
+  .solis-card {
+    background:
+      linear-gradient(155deg, rgba(255, 255, 255, 0.07) 0%, rgba(255, 255, 255, 0.015) 45%, transparent 100%),
+      var(--solis-surface);
+    border: 1px solid var(--solis-border-subtle);
+    box-shadow:
+      inset 0 1px 0 var(--solis-glass-highlight),
+      0 14px 36px -14px rgba(0, 0, 0, 0.5);
+    backdrop-filter: blur(var(--solis-glass-blur)) saturate(170%);
+    -webkit-backdrop-filter: blur(var(--solis-glass-blur)) saturate(170%);
+    transition:
+      background-color 220ms ease,
+      border-color 220ms ease,
+      transform 220ms cubic-bezier(0.16, 1, 0.3, 1),
+      box-shadow 220ms ease;
+  }
+
+  .solis-card:hover {
+    border-color: var(--solis-border);
+  }
+
+  [data-corner="chamfer"] .solis-card {
+    border-radius: 10px 2px 10px 2px;
+  }
+
+  [data-corner="rounded"] .solis-card {
+    border-radius: 18px;
+  }
+
+  .solis-btn {
+    border-radius: 10px;
+    transition:
+      transform 150ms cubic-bezier(0.16, 1, 0.3, 1),
+      filter 150ms ease,
+      background-color 150ms ease,
+      border-color 150ms ease;
+  }
+
+  .solis-btn:active {
+    transform: scale(0.97);
+  }
+
+  [data-corner="chamfer"] .solis-btn {
+    border-radius: 6px 2px 6px 2px;
+  }
+
+  .solis-glass {
+    backdrop-filter: blur(var(--solis-glass-blur)) saturate(170%);
+    -webkit-backdrop-filter: blur(var(--solis-glass-blur)) saturate(170%);
+  }
+}
+
+[data-motion="reduced"] .solis-card,
+[data-motion="reduced"] .solis-glass {
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.solis-drag-region {
+  -webkit-app-region: drag;
+}
+
+.solis-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+.solis-pity-stripe {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    var(--solis-accent),
+    var(--solis-accent) 6px,
+    rgba(255, 255, 255, 0.22) 6px,
+    rgba(255, 255, 255, 0.22) 12px
+  );
+}
+
+@keyframes tacetPulse {
+  0%, 100% {
+    filter: drop-shadow(0 0 6px var(--solis-glow));
+    opacity: 0.92;
+  }
+  50% {
+    filter: drop-shadow(0 0 14px var(--solis-glow));
+    opacity: 1;
+  }
+}
+
+.tacet-pulse {
+  animation: tacetPulse 3.6s ease-in-out infinite;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--solis-border);
+}
+
+.font-mono-num {
+  font-variant-numeric: tabular-nums;
+  font-family: 'Cascadia Code', 'JetBrains Mono', 'Consolas', monospace;
+}
