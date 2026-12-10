@@ -3,6 +3,40 @@ import os from 'os'
 import path from 'path'
 import { spawn } from 'child_process'
 
+type FetchLike = typeof fetch
+
+/**
+ * 优先使用 Electron 的 net.fetch（走 Chromium 原生网络栈，自动遵循 Windows 系统代理 / VPN / PAC 与系统根证书），
+ * 在 Vitest / 纯 Node 环境下安全降级为 globalThis.fetch。
+ */
+function getSystemAwareFetch(): FetchLike {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const electron = require('electron') as { net?: { fetch?: FetchLike } }
+    if (electron?.net && typeof electron.net.fetch === 'function') {
+      return electron.net.fetch.bind(electron.net) as FetchLike
+    }
+  } catch {
+    // fallback to global fetch outside Electron runtime
+  }
+  return globalThis.fetch
+}
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number
+): Promise<Response> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(new Error('timeout')), timeoutMs)
+  try {
+    const fetcher = getSystemAwareFetch()
+    return await fetcher(url, { ...init, signal: controller.signal })
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 export interface GitHubReleaseInfo {
   checked: boolean
   hasUpdate: boolean
@@ -112,12 +146,13 @@ export class GitHubUpdateConnector {
       }
 
       const fetchFallbackRelease = async (): Promise<RawGitHubRelease | null> => {
-        const listResp = await fetch(
+        const listResp = await fetchWithTimeout(
           `https://api.github.com/repos/${this.repoSlug}/releases?per_page=5`,
           {
             headers: ghHeaders,
-            signal: AbortSignal.timeout(12000)
-          }
+            redirect: 'follow'
+          },
+          15000
         )
         if (!listResp.ok) return null
         const list = (await listResp.json()) as RawGitHubRelease[]
@@ -126,10 +161,14 @@ export class GitHubUpdateConnector {
         return published.find((r) => Boolean(pickExeAsset(r))) ?? published[0] ?? null
       }
 
-      const resp = await fetch(`https://api.github.com/repos/${this.repoSlug}/releases/latest`, {
-        headers: ghHeaders,
-        signal: AbortSignal.timeout(12000)
-      })
+      const resp = await fetchWithTimeout(
+        `https://api.github.com/repos/${this.repoSlug}/releases/latest`,
+        {
+          headers: ghHeaders,
+          redirect: 'follow'
+        },
+        15000
+      )
 
       if (resp.status === 404) {
         const fallback = await fetchFallbackRelease()
@@ -236,14 +275,17 @@ export class GitHubUpdateConnector {
         message: '正在连接 GitHub 下载节点...'
       })
 
-      const resp = await fetch(cleanUrl, {
-        headers: {
-          'User-Agent': 'WuWaTools-Desktop',
-          Accept: 'application/octet-stream'
+      const resp = await fetchWithTimeout(
+        cleanUrl,
+        {
+          headers: {
+            'User-Agent': 'WuWaTools-Desktop',
+            Accept: 'application/octet-stream'
+          },
+          redirect: 'follow'
         },
-        redirect: 'follow',
-        signal: AbortSignal.timeout(10 * 60 * 1000)
-      })
+        10 * 60 * 1000
+      )
 
       if (!resp.ok || !resp.body) {
         throw new Error(`下载服务器响应异常 (HTTP ${resp.status})`)
