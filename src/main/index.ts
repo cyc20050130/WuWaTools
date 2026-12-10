@@ -477,21 +477,31 @@ app.whenReady().then(() => {
     }
   })
   ipcMain.handle('kuro:openLoginWindow', async (_e, uid?: string) => {
+    const kuroTargetUrl = 'https://www.kurobbs.com/mc/home/9'
+    const iconPath = resolveWindowIconPath()
     return await new Promise<{ success: boolean; message: string; hasToken?: boolean }>((resolve) => {
       const authWin = new BrowserWindow({
         width: 1080,
         height: 760,
         parent: mainWindow ?? undefined,
         title: '库街区安全登录 · 登录完成后将自动加密提取 Token',
+        autoHideMenuBar: true,
+        backgroundColor: '#0e1117',
+        ...(iconPath ? { icon: iconPath } : {}),
         webPreferences: {
           partition: 'persist:kuro-auth',
           contextIsolation: true,
           nodeIntegration: false
         }
       })
+      authWin.setMenu(null)
+      authWin.webContents.setUserAgent(
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+      )
 
       const authSession = authWin.webContents.session
       let settled = false
+      let triedSystemProxyFallback = false
       const cleanup = () => {
         try {
           authSession.webRequest.onBeforeSendHeaders(null)
@@ -513,9 +523,16 @@ app.whenReady().then(() => {
         })
       }
 
-      // 方式 A：监听发往 api.kurobbs.com 的请求头，精准捕获真实登录 JWT token
+      authWin.webContents.setWindowOpenHandler(({ url }) => {
+        if (/^https?:\/\//i.test(url)) {
+          void authWin.loadURL(url)
+        }
+        return { action: 'deny' }
+      })
+
+      // 方式 A：监听发往 *.kurobbs.com 的请求头，精准捕获真实登录 JWT token
       authSession.webRequest.onBeforeSendHeaders(
-        { urls: ['https://api.kurobbs.com/*'] },
+        { urls: ['https://*.kurobbs.com/*'] },
         (details, callback) => {
           const hdrToken =
             details.requestHeaders.token ||
@@ -552,6 +569,38 @@ app.whenReady().then(() => {
         }
       }
 
+      authWin.webContents.on('did-fail-load', (_ev, errorCode, errorDesc, validatedURL, isMainFrame) => {
+        if (!isMainFrame || errorCode === -3 || authWin.isDestroyed()) return
+        if (!triedSystemProxyFallback) {
+          triedSystemProxyFallback = true
+          void authSession
+            .setProxy({ mode: 'system' })
+            .then(() => {
+              if (!authWin.isDestroyed()) {
+                void authWin.loadURL(validatedURL && /^https?:\/\//i.test(validatedURL) ? validatedURL : kuroTargetUrl)
+              }
+            })
+            .catch(() => undefined)
+          return
+        }
+        const safeErr = String(errorDesc || `ERR_${errorCode}`).replace(/[<>&"]/g, '')
+        const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><style>
+          body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#0e1117;color:#f1f5f9;font-family:"Segoe UI Variable","Microsoft YaHei UI",sans-serif}
+          .box{max-width:440px;padding:28px;border-radius:16px;background:rgba(255,255,255,.04);border:1px solid rgba(232,199,123,.32);text-align:center}
+          h2{margin:0 0 10px;font-size:18px;color:#e8c77b}
+          p{margin:0 0 16px;font-size:13px;line-height:1.6;color:#94a3b8}
+          code{display:block;margin:0 0 18px;padding:8px 12px;border-radius:8px;background:rgba(0,0,0,.35);color:#fb7185;font-size:12px}
+          button{cursor:pointer;border:0;border-radius:10px;padding:10px 20px;font-weight:700;font-size:13px;background:#e8c77b;color:#0b0d12}
+          button:hover{filter:brightness(1.08)}
+        </style></head><body><div class="box">
+          <h2>无法加载库街区登录页</h2>
+          <p>已尝试直连与系统代理模式均未成功，请检查网络连接或暂时关闭异常代理规则后重试，也可返回主窗口手动粘贴 Token。</p>
+          <code>${safeErr}</code>
+          <button onclick="location.href='${kuroTargetUrl}'">重新加载库街区</button>
+        </div></body></html>`
+        void authWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
+      })
+
       authWin.webContents.on('did-navigate', () => void tryExtractToken())
       authWin.webContents.on('did-finish-load', () => void tryExtractToken())
       authWin.on('closed', () => {
@@ -565,7 +614,15 @@ app.whenReady().then(() => {
         }
       })
 
-      void authWin.loadURL('https://www.kurobbs.com/mc/home/9')
+      // 国内库街区默认直连，绕过可能导致白屏的 VPN / 代理分流规则
+      void authSession
+        .setProxy({ mode: 'direct' })
+        .catch(() => undefined)
+        .finally(() => {
+          if (!authWin.isDestroyed()) {
+            void authWin.loadURL(kuroTargetUrl)
+          }
+        })
     })
   })
   ipcMain.handle('kuro:syncResonators', async (_e, uid: string) => {

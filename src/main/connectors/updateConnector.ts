@@ -73,15 +73,67 @@ export class GitHubUpdateConnector {
     }
 
     try {
+      const ghHeaders = {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'WuWaTools-Desktop'
+      }
+
+      type RawGitHubRelease = {
+        tag_name?: string
+        name?: string
+        html_url?: string
+        published_at?: string
+        body?: string
+        draft?: boolean
+        assets?: { name?: string; size?: number; browser_download_url?: string }[]
+      }
+
+      const pickExeAsset = (r: RawGitHubRelease) =>
+        r.assets?.find((a) => a.name?.toLowerCase().endsWith('.exe'))
+
+      const buildInfo = (data: RawGitHubRelease): GitHubReleaseInfo => {
+        const latestVersion = (data.tag_name || this.currentVersion).replace(/^v/i, '')
+        const exeAsset = pickExeAsset(data)
+        const hasUpdate = isNewerVersion(latestVersion, this.currentVersion)
+        return {
+          checked: true,
+          hasUpdate,
+          currentVersion: this.currentVersion,
+          latestVersion,
+          releaseName: data.name || data.tag_name,
+          releaseUrl: data.html_url || `https://github.com/${this.repoSlug}/releases`,
+          downloadUrl: exeAsset?.browser_download_url || data.html_url,
+          assetName: exeAsset?.name,
+          assetSize: exeAsset?.size,
+          publishedAt: data.published_at,
+          notes: data.body?.slice(0, 600),
+          repoSlug: this.repoSlug
+        }
+      }
+
+      const fetchFallbackRelease = async (): Promise<RawGitHubRelease | null> => {
+        const listResp = await fetch(
+          `https://api.github.com/repos/${this.repoSlug}/releases?per_page=5`,
+          {
+            headers: ghHeaders,
+            signal: AbortSignal.timeout(12000)
+          }
+        )
+        if (!listResp.ok) return null
+        const list = (await listResp.json()) as RawGitHubRelease[]
+        if (!Array.isArray(list)) return null
+        const published = list.filter((r) => !r.draft)
+        return published.find((r) => Boolean(pickExeAsset(r))) ?? published[0] ?? null
+      }
+
       const resp = await fetch(`https://api.github.com/repos/${this.repoSlug}/releases/latest`, {
-        headers: {
-          Accept: 'application/vnd.github+json',
-          'User-Agent': 'WuWaTools-Desktop'
-        },
+        headers: ghHeaders,
         signal: AbortSignal.timeout(12000)
       })
 
       if (resp.status === 404) {
+        const fallback = await fetchFallbackRelease()
+        if (fallback) return buildInfo(fallback)
         return {
           checked: true,
           hasUpdate: false,
@@ -121,33 +173,15 @@ export class GitHubUpdateConnector {
         }
       }
 
-      const data = (await resp.json()) as {
-        tag_name?: string
-        name?: string
-        html_url?: string
-        published_at?: string
-        body?: string
-        assets?: { name?: string; size?: number; browser_download_url?: string }[]
+      const data = (await resp.json()) as RawGitHubRelease
+      if (!pickExeAsset(data)) {
+        const fallback = await fetchFallbackRelease()
+        if (fallback && pickExeAsset(fallback)) {
+          return buildInfo(fallback)
+        }
       }
 
-      const latestVersion = (data.tag_name || this.currentVersion).replace(/^v/i, '')
-      const exeAsset = data.assets?.find((a) => a.name?.toLowerCase().endsWith('.exe'))
-      const hasUpdate = isNewerVersion(latestVersion, this.currentVersion)
-
-      return {
-        checked: true,
-        hasUpdate,
-        currentVersion: this.currentVersion,
-        latestVersion,
-        releaseName: data.name || data.tag_name,
-        releaseUrl: data.html_url || `https://github.com/${this.repoSlug}/releases`,
-        downloadUrl: exeAsset?.browser_download_url || data.html_url,
-        assetName: exeAsset?.name,
-        assetSize: exeAsset?.size,
-        publishedAt: data.published_at,
-        notes: data.body?.slice(0, 600),
-        repoSlug: this.repoSlug
-      }
+      return buildInfo(data)
     } catch (err) {
       const isTimeout =
         err instanceof Error &&

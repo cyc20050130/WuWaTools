@@ -30,9 +30,16 @@ jobs:
           npm run typecheck
           npm run test
 
-      - name: Build & Publish Windows Installer
+      - name: Build Windows Installer
+        run: npm run pack:win
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/WuWa Tools Setup *.exe
+          draft: false
+          prerelease: false
+          generate_release_notes: true
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          npm run build
-          npx electron-builder --win --publish always
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
