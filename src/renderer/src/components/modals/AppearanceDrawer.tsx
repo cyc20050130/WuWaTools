@@ -1,13 +1,24 @@
 import { useState } from 'react'
 import { motion, AnimatePresence } from 'motion/react'
-import { ExternalLink, Image, Palette, RefreshCw, RotateCcw, Sparkles, X } from 'lucide-react'
+import {
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  ExternalLink,
+  Image,
+  Palette,
+  RefreshCw,
+  RotateCcw,
+  Sparkles,
+  X
+} from 'lucide-react'
 import { SOLIS_SPRINGS } from '@renderer/motion/tokens'
 import { useSolisStore } from '@renderer/store/useSolisStore'
 import { THEME_PRESETS } from '@shared/data/wuwaCatalog'
 import type { MotionQuality } from '@shared/types/domain'
 import type { GitHubReleaseInfo } from '../../../../main/connectors/updateConnector'
 
-const ACCENT_SWATCHES = ['#eab308', '#22d3ee', '#34d399', '#a78bfa', '#f43f5e', '#3b82f6', '#fb923c']
+const ACCENT_SWATCHES = ['#e8c77b', '#38bdf8', '#34d399', '#c084fc', '#fb7185', '#60a5fa', '#fb923c']
 
 export function AppearanceDrawer() {
   const open = useSolisStore((s) => s.appearanceDrawerOpen)
@@ -22,21 +33,26 @@ export function AppearanceDrawer() {
 
   const handleCheckUpdate = async () => {
     if (!window.solisApi) {
-      pushToast('info', 'GitHub 检查更新仅在桌面端可用')
+      pushToast('info', '检查更新仅在桌面端可用')
       return
     }
     setCheckingUpdate(true)
-    const info = await window.solisApi.checkForUpdates()
-    setUpdateInfo(info)
-    setCheckingUpdate(false)
-    if (info.error) {
-      pushToast('warning', info.error)
-    } else if (info.hasUpdate) {
-      pushToast('success', `发现新版本 v${info.latestVersion}！`)
-    } else {
-      pushToast('info', `当前 v${info.currentVersion} 已是最新版本`)
+    try {
+      const info = await window.solisApi.checkForUpdates()
+      setUpdateInfo(info)
+      if (info.error) {
+        pushToast('warning', info.error)
+      } else if (info.hasUpdate) {
+        pushToast('success', `发现新版本 v${info.latestVersion}`)
+      } else {
+        pushToast('info', `当前 v${info.currentVersion} 已是最新版本`)
+      }
+    } finally {
+      setCheckingUpdate(false)
     }
   }
+
+  const glassOpacityPct = Math.round((appearance.glassOpacity ?? 0.44) * 100)
 
   return (
     <AnimatePresence>
@@ -46,7 +62,7 @@ export function AppearanceDrawer() {
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           onClick={() => setOpen(false)}
-          className="fixed inset-0 z-50 flex justify-end bg-black/55 backdrop-blur-[2px]"
+          className="fixed inset-0 z-50 flex justify-end bg-black/55 backdrop-blur-sm"
         >
           <motion.aside
             initial={{ x: '100%' }}
@@ -54,21 +70,22 @@ export function AppearanceDrawer() {
             exit={{ x: '100%' }}
             transition={SOLIS_SPRINGS.snappy}
             onClick={(e) => e.stopPropagation()}
-            className="flex h-full w-full max-w-md flex-col border-l border-[var(--solis-border)] bg-[var(--solis-bg-elevated)] p-5 shadow-2xl"
+            className="flex h-full w-full max-w-md flex-col border-l border-[var(--solis-border)] bg-[var(--solis-bg-elevated)] p-5 shadow-2xl backdrop-blur-2xl"
           >
             <div className="mb-4 flex items-center justify-between border-b border-[var(--solis-border-subtle)] pb-3">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2.5">
                 <Palette className="h-4 w-4 text-[var(--solis-accent)]" />
                 <div>
-                  <div className="font-mono-num text-[10px] tracking-[0.16em] text-[var(--solis-accent)]">
-                    APPEARANCE // SOLIS SKINS
+                  <h2 className="text-base font-bold tracking-wide">外观与更新设置</h2>
+                  <div className="font-mono-num text-[10px] text-[var(--solis-text-dim)]">
+                    主题皮肤 · 磨砂玻璃 · 版本检查
                   </div>
-                  <h2 className="text-base font-bold">七套精选皮肤与个性定制</h2>
                 </div>
               </div>
               <button
+                aria-label="关闭"
                 onClick={() => setOpen(false)}
-                className="rounded p-1.5 text-[var(--solis-text-muted)] hover:bg-white/10"
+                className="rounded-lg p-1.5 text-[var(--solis-text-muted)] hover:bg-white/10 hover:text-[var(--solis-text)]"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -77,7 +94,7 @@ export function AppearanceDrawer() {
             <div className="min-h-0 flex-1 space-y-5 overflow-y-auto pr-1 text-xs">
               {/* 7 套精选皮肤 */}
               <div>
-                <div className="mb-2 font-semibold">主题皮肤（6 套深色终端 + 晨曦浅色）</div>
+                <div className="mb-2 font-semibold">主题皮肤</div>
                 <div className="grid grid-cols-2 gap-2">
                   {THEME_PRESETS.map((theme) => {
                     const active = appearance.themeId === theme.id
@@ -90,14 +107,14 @@ export function AppearanceDrawer() {
                             syncSystemTheme: false
                           })
                         }
-                        className={`flex items-center gap-2.5 rounded border p-2.5 text-left transition ${
+                        className={`relative flex items-center gap-2.5 rounded-xl border p-2.5 text-left transition ${
                           active
                             ? 'border-[var(--solis-accent)] bg-[var(--solis-accent-soft)]'
                             : 'border-[var(--solis-border-subtle)] bg-[var(--solis-bg)]/50 hover:border-[var(--solis-border)]'
                         }`}
                       >
                         <span
-                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded border border-white/15"
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/15"
                           style={{ backgroundColor: theme.previewBg }}
                         >
                           <span
@@ -105,19 +122,22 @@ export function AppearanceDrawer() {
                             style={{ backgroundColor: theme.previewAccent }}
                           />
                         </span>
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1">
                           <div className="truncate font-bold">{theme.name}</div>
                           <div className="font-mono-num text-[9px] text-[var(--solis-text-dim)]">
                             {theme.englishName}
                           </div>
                         </div>
+                        {active && (
+                          <Check className="h-3.5 w-3.5 shrink-0 text-[var(--solis-accent)]" />
+                        )}
                       </button>
                     )
                   })}
                 </div>
 
-                <label className="mt-2.5 flex cursor-pointer items-center justify-between rounded border border-[var(--solis-border-subtle)] bg-[var(--solis-bg)]/40 px-3 py-2">
-                  <span>跟随 Windows 系统明暗自动切换浅色/深色</span>
+                <label className="mt-2.5 flex cursor-pointer items-center justify-between rounded-xl border border-[var(--solis-border-subtle)] bg-[var(--solis-bg)]/45 px-3 py-2">
+                  <span>跟随 Windows 系统浅色 / 深色</span>
                   <input
                     type="checkbox"
                     checked={appearance.syncSystemTheme}
@@ -127,54 +147,51 @@ export function AppearanceDrawer() {
                 </label>
               </div>
 
-              {/* 终端切角 vs 经典圆角 */}
+              {/* 容器几何风格 */}
               <div>
-                <div className="mb-2 font-semibold">容器几何风格</div>
+                <div className="mb-2 font-semibold">卡片边角风格</div>
                 <div className="grid grid-cols-2 gap-2">
                   <button
-                    onClick={() => void updateAppearance({ cornerStyle: 'chamfer' })}
-                    className={`rounded border py-2 font-semibold ${
-                      appearance.cornerStyle === 'chamfer'
-                        ? 'border-[var(--solis-accent)] bg-[var(--solis-accent-soft)] text-[var(--solis-accent)]'
-                        : 'border-[var(--solis-border-subtle)] text-[var(--solis-text-muted)]'
-                    }`}
-                  >
-                    终端切角 (SOLIS)
-                  </button>
-                  <button
                     onClick={() => void updateAppearance({ cornerStyle: 'rounded' })}
-                    className={`rounded border py-2 font-semibold ${
+                    className={`rounded-xl border py-2 font-semibold transition ${
                       appearance.cornerStyle === 'rounded'
                         ? 'border-[var(--solis-accent)] bg-[var(--solis-accent-soft)] text-[var(--solis-accent)]'
                         : 'border-[var(--solis-border-subtle)] text-[var(--solis-text-muted)]'
                     }`}
                   >
-                    经典圆角 (CLASSIC)
+                    经典圆角
+                  </button>
+                  <button
+                    onClick={() => void updateAppearance({ cornerStyle: 'chamfer' })}
+                    className={`rounded-xl border py-2 font-semibold transition ${
+                      appearance.cornerStyle === 'chamfer'
+                        ? 'border-[var(--solis-accent)] bg-[var(--solis-accent-soft)] text-[var(--solis-accent)]'
+                        : 'border-[var(--solis-border-subtle)] text-[var(--solis-text-muted)]'
+                    }`}
+                  >
+                    终端切角
                   </button>
                 </div>
               </div>
 
               {/* 动效与性能档位 */}
               <div>
-                <div className="mb-1 flex items-center gap-1.5 font-semibold">
+                <div className="mb-2 flex items-center gap-1.5 font-semibold">
                   <Sparkles className="h-3.5 w-3.5 text-[var(--solis-accent)]" />
-                  <span>动效与 GPU 性能档位</span>
+                  <span>动效与性能档位</span>
                 </div>
-                <p className="mb-2 text-[11px] text-[var(--solis-text-muted)]">
-                  采用分层 Canvas + GPU 合成层架构，可随时按设备性能调节动效丰度。
-                </p>
                 <div className="grid grid-cols-3 gap-2">
                   {(
                     [
-                      { id: 'ultra', label: '极致动效', sub: '全频谱+弹性' },
+                      { id: 'ultra', label: '极致动效', sub: '全频谱' },
                       { id: 'balanced', label: '平衡模式', sub: '高帧低耗' },
-                      { id: 'reduced', label: '精简护眼', sub: '静帧零模糊' }
+                      { id: 'reduced', label: '精简护眼', sub: '静帧' }
                     ] as { id: MotionQuality; label: string; sub: string }[]
                   ).map((m) => (
                     <button
                       key={m.id}
                       onClick={() => void updateAppearance({ motionQuality: m.id })}
-                      className={`rounded border p-2 text-center ${
+                      className={`rounded-xl border p-2 text-center transition ${
                         appearance.motionQuality === m.id
                           ? 'border-[var(--solis-accent)] bg-[var(--solis-accent-soft)]'
                           : 'border-[var(--solis-border-subtle)] text-[var(--solis-text-muted)]'
@@ -186,8 +203,8 @@ export function AppearanceDrawer() {
                   ))}
                 </div>
 
-                <label className="mt-2.5 flex cursor-pointer items-center justify-between rounded border border-[var(--solis-border-subtle)] bg-[var(--solis-bg)]/40 px-3 py-2">
-                  <span>启用 WebGL GLSL 频率共振着色器（鼠标交互声波）</span>
+                <label className="mt-2.5 flex cursor-pointer items-center justify-between rounded-xl border border-[var(--solis-border-subtle)] bg-[var(--solis-bg)]/45 px-3 py-2">
+                  <span>WebGL 声波共振背景</span>
                   <input
                     type="checkbox"
                     checked={appearance.useWebGLShader ?? true}
@@ -197,16 +214,16 @@ export function AppearanceDrawer() {
                 </label>
               </div>
 
-              {/* 自定义强调光色 */}
+              {/* 自定义强调色 */}
               <div>
                 <div className="mb-2 flex items-center justify-between">
-                  <span className="font-semibold">自定义强调光色</span>
+                  <span className="font-semibold">强调光色</span>
                   {appearance.customAccent && (
                     <button
                       onClick={() => void updateAppearance({ customAccent: null })}
                       className="flex items-center gap-1 text-[11px] text-[var(--solis-text-muted)] hover:text-[var(--solis-text)]"
                     >
-                      <RotateCcw className="h-3 w-3" /> 恢复主题色
+                      <RotateCcw className="h-3 w-3" /> 恢复默认
                     </button>
                   )}
                 </div>
@@ -214,6 +231,7 @@ export function AppearanceDrawer() {
                   {ACCENT_SWATCHES.map((hex) => (
                     <button
                       key={hex}
+                      aria-label={`选择强调色 ${hex}`}
                       onClick={() => void updateAppearance({ customAccent: hex })}
                       className={`h-7 w-7 rounded-full border-2 transition ${
                         appearance.customAccent === hex ? 'scale-110 border-white' : 'border-transparent'
@@ -223,30 +241,31 @@ export function AppearanceDrawer() {
                   ))}
                   <input
                     type="color"
-                    value={appearance.customAccent ?? '#eab308'}
+                    aria-label="自定义强调色"
+                    value={appearance.customAccent ?? '#e8c77b'}
                     onChange={(e) => void updateAppearance({ customAccent: e.target.value })}
-                    className="h-7 w-9 cursor-pointer rounded border border-[var(--solis-border-subtle)] bg-transparent"
+                    className="h-7 w-9 cursor-pointer rounded-lg border border-[var(--solis-border-subtle)] bg-transparent"
                   />
                 </div>
               </div>
 
-              {/* 自定义壁纸 + 毛玻璃 */}
-              <div className="space-y-2.5 rounded border border-[var(--solis-border-subtle)] bg-[var(--solis-bg)]/50 p-3">
+              {/* 壁纸与毛玻璃质感控制 */}
+              <div className="space-y-3 rounded-xl border border-[var(--solis-border-subtle)] bg-[var(--solis-bg)]/55 p-3.5">
                 <div className="flex items-center justify-between">
                   <span className="flex items-center gap-1.5 font-semibold">
-                    <Image className="h-3.5 w-3.5" /> 自定义壁纸与毛玻璃层
+                    <Image className="h-3.5 w-3.5 text-[var(--solis-accent)]" /> 壁纸与磨砂玻璃
                   </span>
                   <div className="flex gap-1.5">
                     <button
                       onClick={() => void pickWallpaper()}
-                      className="rounded bg-[var(--solis-accent)] px-2.5 py-1 text-[11px] font-bold text-black"
+                      className="rounded-lg bg-[var(--solis-accent)] px-2.5 py-1 text-[11px] font-bold text-black"
                     >
-                      选择图片
+                      选择壁纸
                     </button>
                     {appearance.wallpaperDataUrl && (
                       <button
                         onClick={() => void updateAppearance({ wallpaperDataUrl: null })}
-                        className="rounded border border-rose-500/40 px-2 py-1 text-[11px] text-rose-300"
+                        className="rounded-lg border border-rose-500/40 px-2 py-1 text-[11px] text-rose-300 hover:bg-rose-500/10"
                       >
                         清除
                       </button>
@@ -254,23 +273,52 @@ export function AppearanceDrawer() {
                   </div>
                 </div>
 
+                {appearance.wallpaperDataUrl && (
+                  <div className="relative h-20 w-full overflow-hidden rounded-lg border border-[var(--solis-border-subtle)]">
+                    <img
+                      src={appearance.wallpaperDataUrl}
+                      alt="当前壁纸预览"
+                      className="h-full w-full object-cover"
+                    />
+                  </div>
+                )}
+
                 <label className="block space-y-1">
                   <div className="flex justify-between text-[11px] text-[var(--solis-text-muted)]">
                     <span>毛玻璃模糊度</span>
-                    <span className="font-mono-num">{appearance.glassBlur}px</span>
+                    <span className="font-mono-num tabular-nums">{appearance.glassBlur}px</span>
                   </div>
                   <input
                     type="range"
                     min={0}
-                    max={24}
+                    max={32}
+                    step={1}
                     value={appearance.glassBlur}
                     onChange={(e) => void updateAppearance({ glassBlur: Number(e.target.value) })}
                     className="w-full accent-[var(--solis-accent)]"
                   />
                 </label>
 
-                <label className="flex cursor-pointer items-center justify-between pt-1">
-                  <span>全局默认隐藏 / 打码 UID 特征码</span>
+                <label className="block space-y-1">
+                  <div className="flex justify-between text-[11px] text-[var(--solis-text-muted)]">
+                    <span>玻璃表面不透明度</span>
+                    <span className="font-mono-num tabular-nums">{glassOpacityPct}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={20}
+                    max={90}
+                    step={2}
+                    value={glassOpacityPct}
+                    onChange={(e) =>
+                      void updateAppearance({ glassOpacity: Number(e.target.value) / 100 })
+                    }
+                    className="w-full accent-[var(--solis-accent)]"
+                  />
+                </label>
+
+                <label className="flex cursor-pointer items-center justify-between border-t border-[var(--solis-border-subtle)] pt-2.5">
+                  <span>全局默认打码 UID</span>
                   <input
                     type="checkbox"
                     checked={appearance.maskUidByDefault}
@@ -280,19 +328,19 @@ export function AppearanceDrawer() {
                 </label>
               </div>
 
-              {/* GitHub Releases 自动检查更新 */}
-              <div className="space-y-2.5 rounded border border-[var(--solis-border-subtle)] bg-[var(--solis-bg)]/50 p-3">
-                <div className="flex items-center justify-between">
+              {/* GitHub Releases 更新检查 */}
+              <div className="space-y-2.5 rounded-xl border border-[var(--solis-border-subtle)] bg-[var(--solis-bg)]/55 p-3.5">
+                <div className="flex items-center justify-between gap-2">
                   <div>
-                    <div className="font-semibold">GitHub 自动更新</div>
+                    <div className="font-semibold">客户端更新</div>
                     <div className="font-mono-num text-[10px] text-[var(--solis-text-dim)]">
-                      当前版本 v0.6.0-beta
+                      当前 v{updateInfo?.currentVersion ?? '0.7.0-beta'}
                     </div>
                   </div>
                   <button
                     disabled={checkingUpdate}
                     onClick={() => void handleCheckUpdate()}
-                    className="flex items-center gap-1 rounded border border-[var(--solis-border)] bg-[var(--solis-accent-soft)] px-3 py-1 text-[11px] font-semibold text-[var(--solis-accent)] disabled:opacity-50"
+                    className="flex items-center gap-1.5 rounded-lg border border-[var(--solis-border)] bg-[var(--solis-accent-soft)] px-3 py-1.5 text-[11px] font-semibold text-[var(--solis-accent)] disabled:opacity-50"
                   >
                     <RefreshCw className={`h-3 w-3 ${checkingUpdate ? 'animate-spin' : ''}`} />
                     {checkingUpdate ? '检查中...' : '检查更新'}
@@ -300,26 +348,55 @@ export function AppearanceDrawer() {
                 </div>
 
                 {updateInfo && (
-                  <div className="rounded bg-black/25 p-2.5 text-[11px]">
+                  <div className="space-y-2 rounded-lg border border-[var(--solis-border-subtle)] bg-black/25 p-2.5 text-[11px]">
                     {updateInfo.error ? (
-                      <div className="text-orange-300">{updateInfo.error}</div>
+                      <div className="flex items-start gap-1.5 text-amber-300">
+                        <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                        <div className="flex-1">
+                          <div>{updateInfo.error}</div>
+                          {updateInfo.releaseUrl && (
+                            <button
+                              onClick={() =>
+                                void window.solisApi?.openExternalUrl(updateInfo.releaseUrl!)
+                              }
+                              className="mt-1.5 inline-flex items-center gap-1 text-[var(--solis-accent)] underline"
+                            >
+                              前往 GitHub Releases <ExternalLink className="h-3 w-3" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
                     ) : updateInfo.hasUpdate ? (
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-emerald-300">
-                          发现新版本 v{updateInfo.latestVersion}
-                        </span>
-                        {updateInfo.downloadUrl && (
-                          <button
-                            onClick={() => void window.solisApi?.openExternalUrl(updateInfo.downloadUrl!)}
-                            className="flex items-center gap-1 rounded bg-[var(--solis-accent)] px-2.5 py-1 font-bold text-black"
-                          >
-                            <ExternalLink className="h-3 w-3" /> 下载新版
-                          </button>
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-emerald-300">
+                            发现新版本 v{updateInfo.latestVersion}
+                          </span>
+                          {(updateInfo.downloadUrl || updateInfo.releaseUrl) && (
+                            <button
+                              onClick={() =>
+                                void window.solisApi?.openExternalUrl(
+                                  updateInfo.downloadUrl || updateInfo.releaseUrl!
+                                )
+                              }
+                              className="flex items-center gap-1 rounded-lg bg-[var(--solis-accent)] px-2.5 py-1 font-bold text-black"
+                            >
+                              <ExternalLink className="h-3 w-3" /> 下载新版
+                            </button>
+                          )}
+                        </div>
+                        {updateInfo.notes && (
+                          <div className="max-h-24 overflow-y-auto whitespace-pre-wrap text-[10px] leading-relaxed text-[var(--solis-text-muted)]">
+                            {updateInfo.notes}
+                          </div>
                         )}
                       </div>
                     ) : (
-                      <div className="text-[var(--solis-text-muted)]">
-                        {updateInfo.notes || `已是最新版本 (v${updateInfo.currentVersion})`}
+                      <div className="flex items-center gap-1.5 text-emerald-300">
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                        <span>
+                          {updateInfo.notes || `已是最新版本 (v${updateInfo.currentVersion})`}
+                        </span>
                       </div>
                     )}
                   </div>

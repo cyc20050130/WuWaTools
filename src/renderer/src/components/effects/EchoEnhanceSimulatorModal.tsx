@@ -47,10 +47,11 @@ interface ShockParticle {
   r: number
   a: number
   color: string
+  diamond: boolean
 }
 
 /**
- * 数据坞 · 声骸调谐核心反应堆 Canvas（旋转频谱环 + 每次调谐冲击波 + 满档/双暴金光粒子）
+ * 数据坞 · 声骸调谐核心反应堆 Canvas（帧率无关物理节奏 + 平滑充能弧 + 呼吸核心光晕 + 共鸣冲击波）
  */
 function TuneReactorCanvas({
   pulseTrigger,
@@ -62,37 +63,54 @@ function TuneReactorCanvas({
   level: number
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
-  const burstRef = useRef<{ ringR: number; ringA: number; particles: ShockParticle[]; jackpot: boolean }>({
+  const targetLevelRef = useRef(level)
+  const burstRef = useRef<{
+    ringR: number
+    ringA: number
+    echoR: number
+    echoA: number
+    particles: ShockParticle[]
+    jackpot: boolean
+  }>({
     ringR: 0,
     ringA: 0,
+    echoR: 0,
+    echoA: 0,
     particles: [],
     jackpot: false
   })
 
   useEffect(() => {
+    targetLevelRef.current = level
+  }, [level])
+
+  useEffect(() => {
     if (pulseTrigger === 0) return
     const cx = 140
     const cy = 140
-    const count = isJackpot ? 64 : 28
+    const count = isJackpot ? 56 : 26
     const colors = isJackpot
-      ? ['#fef08a', '#facc15', '#eab308', '#ffffff']
-      : ['#2dd4bf', '#38bdf8', '#eab308']
+      ? ['#fef08a', '#e8c77b', '#facc15', '#ffffff']
+      : ['#5eead4', '#38bdf8', '#e8c77b']
 
     burstRef.current = {
-      ringR: 26,
-      ringA: 1,
+      ringR: 28,
+      ringA: 0.95,
+      echoR: 16,
+      echoA: isJackpot ? 0.72 : 0.42,
       jackpot: isJackpot,
       particles: Array.from({ length: count }, (_, i) => {
-        const ang = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.2
-        const spd = (isJackpot ? 2.6 : 1.6) + Math.random() * (isJackpot ? 4.8 : 2.8)
+        const ang = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.22
+        const spd = (isJackpot ? 2.4 : 1.5) + Math.random() * (isJackpot ? 4.4 : 2.6)
         return {
           x: cx,
           y: cy,
           vx: Math.cos(ang) * spd,
           vy: Math.sin(ang) * spd,
-          r: 1.5 + Math.random() * (isJackpot ? 3.2 : 2.0),
+          r: 1.4 + Math.random() * (isJackpot ? 3.0 : 1.9),
           a: 1,
-          color: colors[i % colors.length]
+          color: colors[i % colors.length],
+          diamond: isJackpot && i % 3 === 0
         }
       })
     }
@@ -110,59 +128,122 @@ function TuneReactorCanvas({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
 
     let angle = 0
+    let displayLevel = targetLevelRef.current
+    let lastTs = performance.now()
     let rafId = 0
 
-    const draw = () => {
-      angle += 0.012 + (level / 25) * 0.014
+    const draw = (now: number) => {
+      const dt = Math.min((now - lastTs) / 16.6667, 2.5)
+      lastTs = now
+
+      const targetLv = targetLevelRef.current
+      displayLevel += (targetLv - displayLevel) * Math.min(1, 0.14 * dt)
+      if (Math.abs(targetLv - displayLevel) < 0.02) displayLevel = targetLv
+
+      const progress = Math.max(0, Math.min(1, displayLevel / 25))
+      angle += (0.0085 + progress * 0.011) * dt
+      const breath = 0.5 + 0.5 * Math.sin(now * 0.0024)
+
       ctx.clearRect(0, 0, 280, 280)
       const cx = 140
       const cy = 140
+
+      // 呼吸核心光晕（随等级由薄雾青平滑过渡到香槟金）
+      const coreGrad = ctx.createRadialGradient(cx, cy, 12, cx, cy, 98)
+      const isMaxed = progress >= 0.98
+      coreGrad.addColorStop(
+        0,
+        isMaxed
+          ? `rgba(232, 199, 123, ${(0.18 + breath * 0.08).toFixed(3)})`
+          : `rgba(94, 234, 212, ${(0.12 + breath * 0.06).toFixed(3)})`
+      )
+      coreGrad.addColorStop(1, 'rgba(0, 0, 0, 0)')
+      ctx.fillStyle = coreGrad
+      ctx.beginPath()
+      ctx.arc(cx, cy, 98, 0, Math.PI * 2)
+      ctx.fill()
+
+      // 充能底座轨道
+      ctx.save()
+      ctx.beginPath()
+      ctx.arc(cx, cy, 95, 0, Math.PI * 2)
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)'
+      ctx.lineWidth = 3.5
+      ctx.stroke()
+      ctx.restore()
 
       // 外圈盘古终端刻度环
       ctx.save()
       ctx.translate(cx, cy)
       ctx.rotate(angle)
-      ctx.strokeStyle = level === 25 ? '#eab308' : '#2dd4bf'
-      ctx.globalAlpha = 0.4
-      ctx.lineWidth = 1.5
-      ctx.setLineDash([6, 6])
+      ctx.strokeStyle = isMaxed ? '#e8c77b' : '#5eead4'
+      ctx.globalAlpha = 0.34 + breath * 0.1
+      ctx.lineWidth = 1.25
+      ctx.setLineDash([5, 7])
       ctx.beginPath()
-      ctx.arc(0, 0, 108, 0, Math.PI * 2)
+      ctx.arc(0, 0, 110, 0, Math.PI * 2)
       ctx.stroke()
 
       // 内圈反向谐波环
-      ctx.rotate(-angle * 2.2)
+      ctx.rotate(-angle * 1.95)
       ctx.setLineDash([14, 10])
-      ctx.strokeStyle = '#eab308'
-      ctx.globalAlpha = 0.55
-      ctx.lineWidth = 2
+      ctx.strokeStyle = '#e8c77b'
+      ctx.globalAlpha = 0.46 + breath * 0.12
+      ctx.lineWidth = 1.75
       ctx.beginPath()
-      ctx.arc(0, 0, 82, 0, Math.PI * 2)
+      ctx.arc(0, 0, 81, 0, Math.PI * 2)
       ctx.stroke()
       ctx.restore()
 
-      // 等级充能弧
-      ctx.save()
-      ctx.beginPath()
-      ctx.arc(cx, cy, 95, -Math.PI / 2, -Math.PI / 2 + (Math.PI * 2 * level) / 25)
-      ctx.strokeStyle = level === 25 ? '#facc15' : '#2dd4bf'
-      ctx.lineWidth = 4
-      ctx.lineCap = 'round'
-      ctx.stroke()
-      ctx.restore()
+      // 平滑等级充能弧 + 尾迹星点
+      if (progress > 0.005) {
+        const startAng = -Math.PI / 2
+        const endAng = startAng + Math.PI * 2 * progress
+        ctx.save()
+        ctx.beginPath()
+        ctx.arc(cx, cy, 95, startAng, endAng)
+        ctx.strokeStyle = isMaxed ? '#e8c77b' : '#5eead4'
+        ctx.lineWidth = 3.8
+        ctx.lineCap = 'round'
+        ctx.shadowColor = isMaxed ? 'rgba(232, 199, 123, 0.7)' : 'rgba(94, 234, 212, 0.6)'
+        ctx.shadowBlur = 12
+        ctx.stroke()
 
-      // 调谐冲击波与粒子爆发
+        const tipX = cx + Math.cos(endAng) * 95
+        const tipY = cy + Math.sin(endAng) * 95
+        ctx.fillStyle = '#ffffff'
+        ctx.beginPath()
+        ctx.arc(tipX, tipY, 3.2, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.restore()
+      }
+
+      // 调谐冲击波与二阶回响波
       const b = burstRef.current
       if (b.ringA > 0.01) {
-        b.ringR += b.jackpot ? 5.2 : 3.6
-        b.ringA *= 0.92
+        b.ringR += (b.jackpot ? 4.4 : 3.2) * dt
+        b.ringA *= Math.pow(0.925, dt)
         ctx.save()
         ctx.globalCompositeOperation = 'lighter'
-        ctx.strokeStyle = b.jackpot ? '#facc15' : '#2dd4bf'
+        ctx.strokeStyle = b.jackpot ? '#e8c77b' : '#5eead4'
         ctx.globalAlpha = b.ringA
-        ctx.lineWidth = b.jackpot ? 3.5 : 2
+        ctx.lineWidth = b.jackpot ? 3.0 : 1.8
         ctx.beginPath()
         ctx.arc(cx, cy, b.ringR, 0, Math.PI * 2)
+        ctx.stroke()
+        ctx.restore()
+      }
+
+      if (b.echoA > 0.01) {
+        b.echoR += (b.jackpot ? 2.9 : 2.1) * dt
+        b.echoA *= Math.pow(0.935, dt)
+        ctx.save()
+        ctx.globalCompositeOperation = 'lighter'
+        ctx.strokeStyle = '#fef08a'
+        ctx.globalAlpha = b.echoA * 0.75
+        ctx.lineWidth = 1.2
+        ctx.beginPath()
+        ctx.arc(cx, cy, b.echoR, 0, Math.PI * 2)
         ctx.stroke()
         ctx.restore()
       }
@@ -170,18 +251,30 @@ function TuneReactorCanvas({
       if (b.particles.length > 0) {
         ctx.save()
         ctx.globalCompositeOperation = 'lighter'
+        const drag = Math.pow(0.952, dt)
+        const fade = Math.pow(0.945, dt)
         for (const p of b.particles) {
           if (p.a <= 0.01) continue
-          p.x += p.vx
-          p.y += p.vy
-          p.vx *= 0.95
-          p.vy *= 0.95
-          p.a *= 0.94
+          p.x += p.vx * dt
+          p.y += p.vy * dt
+          p.vx *= drag
+          p.vy *= drag
+          p.a *= fade
           ctx.globalAlpha = p.a
           ctx.fillStyle = p.color
-          ctx.beginPath()
-          ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2)
-          ctx.fill()
+          if (p.diamond) {
+            ctx.beginPath()
+            ctx.moveTo(p.x, p.y - p.r * 1.45)
+            ctx.lineTo(p.x + p.r * 0.85, p.y)
+            ctx.lineTo(p.x, p.y + p.r * 1.45)
+            ctx.lineTo(p.x - p.r * 0.85, p.y)
+            ctx.closePath()
+            ctx.fill()
+          } else {
+            ctx.beginPath()
+            ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2)
+            ctx.fill()
+          }
         }
         ctx.restore()
       }
@@ -191,7 +284,7 @@ function TuneReactorCanvas({
 
     rafId = requestAnimationFrame(draw)
     return () => cancelAnimationFrame(rafId)
-  }, [level])
+  }, [])
 
   return <canvas ref={canvasRef} className="h-[280px] w-[280px]" />
 }
@@ -469,15 +562,15 @@ export function EchoEnhanceSimulatorModal({
                       return (
                         <motion.div
                           key={`${slotIdx}_${detail.key}`}
-                          initial={{ opacity: 0, x: 18, scale: 0.96 }}
+                          initial={{ opacity: 0, x: 14, scale: 0.97 }}
                           animate={{ opacity: 1, x: 0, scale: 1 }}
-                          transition={SOLIS_SPRINGS.snappy}
-                          className={`rounded border px-3.5 py-2 text-xs ${
+                          transition={{ ...SOLIS_SPRINGS.smooth, delay: Math.min(slotIdx * 0.035, 0.14) }}
+                          className={`rounded-xl border px-3.5 py-2 text-xs transition-colors ${
                             detail.tierLabel === '满档'
-                              ? 'border-amber-400/70 bg-amber-400/15'
+                              ? 'border-[var(--solis-accent)]/70 bg-[var(--solis-accent-soft)]'
                               : isHigh && detail.weight >= 0.6
-                                ? 'border-teal-400/50 bg-teal-400/10'
-                                : 'border-[var(--solis-border-subtle)] bg-[var(--solis-bg)]/70'
+                                ? 'border-[var(--solis-secondary)]/50 bg-[var(--solis-secondary)]/10'
+                                : 'border-[var(--solis-border-subtle)] bg-[var(--solis-bg)]/60'
                           }`}
                         >
                           <div className="flex items-center justify-between">
@@ -506,9 +599,9 @@ export function EchoEnhanceSimulatorModal({
                               style={{
                                 backgroundColor:
                                   detail.tierLabel === '满档'
-                                    ? '#facc15'
+                                    ? '#e8c77b'
                                     : isHigh
-                                      ? '#2dd4bf'
+                                      ? '#5eead4'
                                       : '#60a5fa'
                               }}
                             />

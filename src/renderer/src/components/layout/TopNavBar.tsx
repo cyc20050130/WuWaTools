@@ -120,8 +120,7 @@ export function TopNavBar() {
                       exit={{ opacity: 0, y: -6, scale: 0.97 }}
                       transition={SOLIS_SPRINGS.snappy}
                       onClick={(e) => e.stopPropagation()}
-                      style={{ background: 'rgba(14, 18, 30, 0.94)' }}
-                      className="solis-card w-80 border border-[var(--solis-border)] p-3.5 shadow-2xl"
+                      className="solis-card w-80 border border-[var(--solis-border)] bg-[var(--solis-bg-elevated)] p-3.5 shadow-2xl backdrop-blur-2xl"
                     >
                       <div className="mb-3 flex items-center justify-between px-1 text-xs">
                         <span className="font-semibold text-[var(--solis-text)]">UID 档案管理</span>
@@ -157,8 +156,8 @@ export function TopNavBar() {
                             autoFocus
                             value={newUid}
                             onChange={(e) => setNewUid(e.target.value)}
-                            placeholder="输入你的 UID（如 108429301）"
-                            className="font-mono-num w-full rounded-lg border border-[var(--solis-border-subtle)] bg-black/40 px-2.5 py-2 text-xs text-[var(--solis-text)] outline-none focus:border-[var(--solis-accent)]"
+                            placeholder="输入你的游戏 UID"
+                            className="font-mono-num w-full rounded-lg border border-[var(--solis-border-subtle)] bg-black/35 px-2.5 py-2 text-xs text-[var(--solis-text)] outline-none transition focus:border-[var(--solis-accent)]"
                           />
                           <input
                             value={newLabel}
@@ -244,15 +243,16 @@ export function TopNavBar() {
       </div>
 
       {/* 中间：极简 5 胶囊导航（居中留白，一目了然） */}
-      <nav className="solis-no-drag flex items-center gap-0.5 rounded-full border border-[var(--solis-border-subtle)] bg-black/20 p-1 backdrop-blur-md">
-        {NAV_TABS.map((tab) => {
+      <nav className="solis-no-drag flex items-center gap-0.5 rounded-full border border-[var(--solis-border-subtle)] bg-black/20 p-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] backdrop-blur-xl">
+        {NAV_TABS.map((tab, idx) => {
           const Icon = tab.icon
           const active = activeTab === tab.id
           return (
             <button
               key={tab.id}
               onClick={() => setActiveTab(tab.id)}
-              className={`relative flex items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-medium transition-colors ${
+              title={`${tab.label} (${idx + 1})`}
+              className={`relative flex items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors duration-200 ${
                 active
                   ? 'text-[var(--solis-text)]'
                   : 'text-[var(--solis-text-muted)] hover:text-[var(--solis-text)]'
@@ -261,11 +261,11 @@ export function TopNavBar() {
               {active && (
                 <motion.span
                   layoutId="solis-active-tab-pill"
-                  transition={SOLIS_SPRINGS.snappy}
-                  className="absolute inset-0 rounded-full border border-[var(--solis-border)] bg-[var(--solis-accent-soft)] shadow-[0_0_16px_var(--solis-glow)]"
+                  transition={SOLIS_SPRINGS.pill}
+                  className="absolute inset-0 rounded-full border border-[var(--solis-border)] bg-[var(--solis-accent-soft)] shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_4px_18px_-4px_var(--solis-glow)] backdrop-blur-md"
                 />
               )}
-              <Icon className={`relative z-10 h-3.5 w-3.5 ${active ? 'text-[var(--solis-accent)]' : ''}`} />
+              <Icon className={`relative z-10 h-3.5 w-3.5 transition-colors ${active ? 'text-[var(--solis-accent)]' : ''}`} />
               <span className="relative z-10">{tab.label}</span>
             </button>
           )

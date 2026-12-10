@@ -13,14 +13,46 @@ export interface ParsedImportPayload {
 function normalizeBannerType(raw: unknown): BannerType {
   const s = String(raw ?? '1').trim()
   if (['1', '2', '3', '4', '5', '6', '7'].includes(s)) return s as BannerType
-  if (s.includes('角色活动')) return '1'
-  if (s.includes('武器活动')) return '2'
-  if (s.includes('角色常驻')) return '3'
-  if (s.includes('武器常驻')) return '4'
-  if (s.includes('新手自选')) return '6'
-  if (s.includes('新手')) return '5'
-  if (s.includes('定向')) return '7'
+  const lower = s.toLowerCase()
+  if (s.includes('角色活动') || lower.includes('featured resonator') || lower.includes('character event')) return '1'
+  if (s.includes('武器活动') || lower.includes('featured weapon') || lower.includes('weapon event')) return '2'
+  if (s.includes('角色常驻') || lower.includes('standard resonator') || lower.includes('standard character')) return '3'
+  if (s.includes('武器常驻') || lower.includes('standard weapon')) return '4'
+  if (s.includes('新手自选') || lower.includes('beginner\'s choice') || lower.includes('choice')) return '6'
+  if (s.includes('新手') || lower.includes('novice') || lower.includes('beginner')) return '5'
+  if (s.includes('定向') || lower.includes('giveback')) return '7'
   return '1'
+}
+
+/**
+ * RFC-4180 兼容 CSV 单行拆分（正确处理带引号字段内的逗号与双引号转义）
+ */
+function parseCsvRow(line: string): string[] {
+  const cols: string[] = []
+  let current = ''
+  let inQuotes = false
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]
+    if (inQuotes) {
+      if (ch === '"' && line[i + 1] === '"') {
+        current += '"'
+        i++
+      } else if (ch === '"') {
+        inQuotes = false
+      } else {
+        current += ch
+      }
+    } else if (ch === '"') {
+      inQuotes = true
+    } else if (ch === ',') {
+      cols.push(current.trim())
+      current = ''
+    } else {
+      current += ch
+    }
+  }
+  cols.push(current.trim())
+  return cols
 }
 
 /**
@@ -39,16 +71,21 @@ export class UniversalIOConnector implements DataConnector {
   }
 
   parseImportText(rawText: string, fileName?: string): ParsedImportPayload {
-    const trimmed = rawText.trim()
+    const trimmed = rawText.replace(/^\uFEFF/, '').trim()
     if (!trimmed) {
-      throw new Error('导入内容为空。')
+      throw new Error('导入内容为空，请选择有效的记录文件。')
     }
 
     if (fileName?.toLowerCase().endsWith('.csv') || (!trimmed.startsWith('{') && !trimmed.startsWith('['))) {
       return this.parseCsv(trimmed)
     }
 
-    const parsed = JSON.parse(trimmed) as Record<string, unknown>
+    let parsed: Record<string, unknown>
+    try {
+      parsed = JSON.parse(trimmed) as Record<string, unknown>
+    } catch {
+      throw new Error('JSON 文件格式损坏或无法解析，请确认文件完整后重试。')
+    }
 
     // 1. UIGF v4 格式 (info.version = "v4.0" / hk4e / nap / wuwa 扩展结构)
     if (
@@ -104,52 +141,76 @@ export class UniversalIOConnector implements DataConnector {
   }
 
   private mapGenericRecords(list: Record<string, unknown>[], prefix: string): GachaRecord[] {
-    return list.map((item, idx) => {
+    const seenExplicitIds = new Set<string>()
+    const mapped: GachaRecord[] = []
+    const stamp = Date.now()
+
+    for (let idx = 0; idx < list.length; idx++) {
+      const item = list[idx]
+      if (!item || typeof item !== 'object') continue
+
+      const explicitId = item.id !== undefined && item.id !== null ? String(item.id).trim() : ''
+      if (explicitId) {
+        if (seenExplicitIds.has(explicitId)) continue
+        seenExplicitIds.add(explicitId)
+      }
+
       const qualityRaw = Number(item.qualityLevel ?? item.rank_type ?? item.rarity ?? 3)
       const qualityLevel = (qualityRaw === 5 ? 5 : qualityRaw === 4 ? 4 : 3) as 3 | 4 | 5
       const rawType = String(item.resourceType ?? item.item_type ?? '武器')
       const resourceType: '角色' | '武器' =
-        rawType.includes('角色') || rawType.toLowerCase().includes('resonator') || rawType.toLowerCase().includes('character')
-          ? '角色'
-          : '武器'
+        /角色|resonator|character|共鳴者|共鸣者/i.test(rawType) ? '角色' : '武器'
 
-      return {
-        id: String(item.id ?? `${prefix}_${Date.now()}_${idx}`),
+      mapped.push({
+        id: explicitId || `${prefix}_${stamp}_${idx}`,
         cardPoolType: normalizeBannerType(item.cardPoolType ?? item.gacha_type ?? item.pool),
         resourceId: Number(item.resourceId ?? item.item_id ?? 0) || 0,
         qualityLevel,
         resourceType,
-        name: String(item.name ?? '未知目标'),
+        name: String(item.name ?? '未知目标').trim(),
         count: Number(item.count ?? 1) || 1,
-        time: String(item.time ?? new Date().toISOString().replace('T', ' ').slice(0, 19))
-      }
-    })
+        time: String(item.time ?? new Date().toISOString().replace('T', ' ').slice(0, 19)).trim()
+      })
+    }
+
+    return mapped
   }
 
   private parseCsv(csvText: string): ParsedImportPayload {
-    const lines = csvText.split(/\r?\n/).filter((l) => l.trim().length > 0)
+    const lines = csvText
+      .replace(/^\uFEFF/, '')
+      .split(/\r?\n/)
+      .filter((l) => l.trim().length > 0)
     if (lines.length < 2) {
-      throw new Error('CSV 文件缺少有效数据行。')
+      throw new Error('CSV 文件缺少有效数据行，请确认包含表头与至少一条抽卡记录。')
     }
-    const headers = lines[0].split(',').map((h) => h.trim().replace(/^"|"$/g, ''))
+    const headers = parseCsvRow(lines[0])
     const records: GachaRecord[] = []
+    const seenIds = new Set<string>()
+    const stamp = Date.now()
 
     for (let i = 1; i < lines.length; i++) {
-      const cols = lines[i].split(',').map((c) => c.trim().replace(/^"|"$/g, ''))
+      const cols = parseCsvRow(lines[i])
       const row: Record<string, string> = {}
       headers.forEach((h, idx) => {
         row[h] = cols[idx] ?? ''
       })
+      const explicitId = (row.id || '').trim()
+      if (explicitId) {
+        if (seenIds.has(explicitId)) continue
+        seenIds.add(explicitId)
+      }
       const q = Number(row.qualityLevel || row.rarity || row['星级'] || 3)
+      const rawType = row.resourceType || row['类型'] || ''
       records.push({
-        id: row.id || `csv_${Date.now()}_${i}`,
+        id: explicitId || `csv_${stamp}_${i}`,
         cardPoolType: normalizeBannerType(row.cardPoolType || row['卡池'] || '1'),
         resourceId: Number(row.resourceId || 0) || 0,
         qualityLevel: (q === 5 ? 5 : q === 4 ? 4 : 3) as 3 | 4 | 5,
-        resourceType: (row.resourceType || row['类型'] || '').includes('角色') ? '角色' : '武器',
-        name: row.name || row['名称'] || '未知',
+        resourceType: /角色|resonator|character/i.test(rawType) ? '角色' : '武器',
+        name: (row.name || row['名称'] || '未知').trim(),
         count: Number(row.count || 1) || 1,
-        time: row.time || row['时间'] || ''
+        time: (row.time || row['时间'] || '').trim()
       })
     }
 
@@ -166,7 +227,7 @@ export class UniversalIOConnector implements DataConnector {
           lang: 'zh-cn',
           export_timestamp: timestamp,
           export_app: 'WuWaTools // 鸣潮工坊',
-          export_app_version: '0.6.0-beta',
+          export_app_version: '0.7.0-beta',
           wwgf_version: 'v0.1b',
           region: profile.region
         },
@@ -188,7 +249,7 @@ export class UniversalIOConnector implements DataConnector {
         info: {
           export_timestamp: timestamp,
           export_app: 'WuWaTools',
-          export_app_version: '0.6.0-beta',
+          export_app_version: '0.7.0-beta',
           version: 'v4.0'
         },
         wuwa: [

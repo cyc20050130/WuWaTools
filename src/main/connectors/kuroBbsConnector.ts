@@ -1,4 +1,4 @@
-import { RESONATOR_CATALOG, getResonatorByName } from '../../shared/data/wuwaCatalog'
+import { getResonatorByName } from '../../shared/data/wuwaCatalog'
 import type {
   EchoCost,
   EchoItem,
@@ -13,6 +13,42 @@ import type { CredentialVault } from '../storage/credentialVault'
 import type { ConnectorDescriptor, DataConnector } from './types'
 
 const KURO_API_BASE = 'https://api.kurobbs.com'
+
+function classifyKuroApiError(code?: number, msg?: string, httpStatus?: number): string {
+  if (httpStatus === 401 || httpStatus === 403 || code === 220 || code === 221 || code === 401) {
+    return '库街区登录凭证已过期，请点击「网页一键登录」重新获取 Token。'
+  }
+  if (httpStatus === 429 || code === 429 || /频繁|限流|rate/i.test(msg ?? '')) {
+    return '库街区请求过于频繁，请等待片刻后再重试。'
+  }
+  if (msg && /登录|token|失效|过期|未认证/i.test(msg)) {
+    return '库街区登录状态已失效，请重新登录后再试。'
+  }
+  if (msg && /风控|验证|安全|captcha/i.test(msg)) {
+    return '触发库街区安全校验，建议稍后重试或使用离线 JSON 导入。'
+  }
+  if (httpStatus && httpStatus >= 500) {
+    return `库街区服务器暂时不可用 (HTTP ${httpStatus})，请稍后重试。`
+  }
+  if (httpStatus && httpStatus >= 400) {
+    return `库街区接口返回 HTTP ${httpStatus}，请检查网络或重新登录。`
+  }
+  return msg
+    ? `库街区返回 (${code ?? 'ERR'})：${msg}`
+    : `库街区接口返回异常 (${code ?? 'ERR'})，请重新登录后重试。`
+}
+
+function classifyKuroFetchError(err: unknown, context: string): string {
+  if (err instanceof Error) {
+    if (err.name === 'TimeoutError' || err.name === 'AbortError' || /timeout|aborted/i.test(err.message)) {
+      return `${context}超时，请检查网络连接或关闭异常代理后重试。`
+    }
+    if (/fetch failed|ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT/i.test(err.message)) {
+      return `无法连接库街区服务器，请检查网络连接后重试。`
+    }
+  }
+  return `${context}失败，请稍后重试或使用离线 JSON 导入。`
+}
 
 const STAT_LABEL_TO_SUBSTAT: Record<string, SubstatKey> = {
   暴击: 'crit_rate',
@@ -252,7 +288,7 @@ export class KuroBbsConnector implements DataConnector {
       if (!listResp.ok) {
         return {
           success: false,
-          message: `库街区接口返回 HTTP ${listResp.status}，请检查网络或 Token 有效性。`,
+          message: classifyKuroApiError(undefined, undefined, listResp.status),
           importedEchoes: [],
           importedBuilds: {}
         }
@@ -266,9 +302,7 @@ export class KuroBbsConnector implements DataConnector {
       if (listJson.code !== 200 || !listJson.data) {
         return {
           success: false,
-          message: listJson.msg
-            ? `库街区返回 (${listJson.code})：${listJson.msg}`
-            : `库街区接口返回错误码 ${listJson.code}，请重新登录后重试。`,
+          message: classifyKuroApiError(listJson.code, listJson.msg),
           importedEchoes: [],
           importedBuilds: {}
         }
@@ -337,7 +371,7 @@ export class KuroBbsConnector implements DataConnector {
     } catch (err) {
       return {
         success: false,
-        message: `库街区请求失败：${err instanceof Error ? err.message : String(err)}`,
+        message: classifyKuroFetchError(err, '库街区面板同步'),
         importedEchoes: [],
         importedBuilds: {}
       }
@@ -510,14 +544,14 @@ export class KuroBbsConnector implements DataConnector {
       })
 
       if (!resp.ok) {
-        return { success: false, message: `库街区小组件接口返回 HTTP ${resp.status}` }
+        return { success: false, message: classifyKuroApiError(undefined, undefined, resp.status) }
       }
 
       const json = (await resp.json()) as { code?: number; msg?: string; data?: unknown }
       if (json.code !== 200 || !json.data) {
         return {
           success: false,
-          message: json.msg ? `库街区返回：${json.msg}` : '未能获取有效波片与进度数据'
+          message: classifyKuroApiError(json.code, json.msg)
         }
       }
 
@@ -527,7 +561,7 @@ export class KuroBbsConnector implements DataConnector {
     } catch (err) {
       return {
         success: false,
-        message: `库街区总览请求失败：${err instanceof Error ? err.message : String(err)}`
+        message: classifyKuroFetchError(err, '库街区总览同步')
       }
     }
   }
@@ -537,10 +571,9 @@ export class KuroBbsConnector implements DataConnector {
     fallbackUid: string,
     source: KuroWidgetSummary['source'] = 'kuro-json'
   ): KuroWidgetSummary {
-    const data = (typeof payload === 'string' ? JSON.parse(payload) : payload) as Record<
-      string,
-      unknown
-    >
+    const data = (
+      typeof payload === 'string' ? JSON.parse(payload.replace(/^\uFEFF/, '').trim()) : payload
+    ) as Record<string, unknown>
     const energy = (data.energyData as { cur?: number; total?: number; refreshTimeStamp?: number } | undefined) ?? {}
     const storeEnergy = (data.storeEnergyData as { cur?: number; total?: number } | undefined) ?? {}
     const liveness = (data.livenessData as { cur?: number; total?: number } | undefined) ?? {}

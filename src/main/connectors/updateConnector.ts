@@ -78,6 +78,22 @@ export class GitHubUpdateConnector {
         }
       }
 
+      if (resp.status === 403 || resp.status === 429) {
+        const remaining = resp.headers.get('x-ratelimit-remaining')
+        return {
+          checked: false,
+          hasUpdate: false,
+          currentVersion: this.currentVersion,
+          latestVersion: this.currentVersion,
+          repoSlug: this.repoSlug,
+          releaseUrl: `https://github.com/${this.repoSlug}/releases`,
+          error:
+            remaining === '0' || resp.status === 429
+              ? 'GitHub API 访问频率受限，请稍后再试或直接打开发布页查看。'
+              : `GitHub API 拒绝访问 (HTTP ${resp.status})，请稍后重试。`
+        }
+      }
+
       if (!resp.ok) {
         return {
           checked: false,
@@ -85,7 +101,8 @@ export class GitHubUpdateConnector {
           currentVersion: this.currentVersion,
           latestVersion: this.currentVersion,
           repoSlug: this.repoSlug,
-          error: `GitHub API 返回 HTTP ${resp.status}`
+          releaseUrl: `https://github.com/${this.repoSlug}/releases`,
+          error: `GitHub 服务器返回异常 (HTTP ${resp.status})，请稍后重试。`
         }
       }
 
@@ -115,13 +132,19 @@ export class GitHubUpdateConnector {
         repoSlug: this.repoSlug
       }
     } catch (err) {
+      const isTimeout =
+        err instanceof Error &&
+        (err.name === 'TimeoutError' || err.name === 'AbortError' || /timeout|aborted/i.test(err.message))
       return {
         checked: false,
         hasUpdate: false,
         currentVersion: this.currentVersion,
         latestVersion: this.currentVersion,
         repoSlug: this.repoSlug,
-        error: `检查更新失败：${err instanceof Error ? err.message : String(err)}`
+        releaseUrl: `https://github.com/${this.repoSlug}/releases`,
+        error: isTimeout
+          ? '连接 GitHub 超时，请检查网络或代理设置后重试。'
+          : '无法连接 GitHub 服务器，请检查网络或代理设置。'
       }
     }
   }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { motion, AnimatePresence } from 'motion/react'
-import { ClipboardCheck, Upload, X } from 'lucide-react'
+import { ClipboardCheck, Download, Link2, Upload, UserPlus, X } from 'lucide-react'
 import { ResonanceShaderCanvas } from '@renderer/components/effects/ResonanceShaderCanvas'
 import { TopNavBar } from '@renderer/components/layout/TopNavBar'
 import { AppearanceDrawer } from '@renderer/components/modals/AppearanceDrawer'
@@ -8,18 +8,189 @@ import { ArtGalleryModal } from '@renderer/components/modals/ArtGalleryModal'
 import { GameLinkModal } from '@renderer/components/modals/GameLinkModal'
 import { ImportHubModal } from '@renderer/components/modals/ImportHubModal'
 import { SharePosterModal } from '@renderer/components/modals/SharePosterModal'
-import { getViewTransition, getViewVariants } from '@renderer/motion/tokens'
+import { TacetMarkIcon } from '@renderer/components/wuwa/WuWaEmblems'
+import { SOLIS_EASINGS, SOLIS_SPRINGS, getViewTransition, getViewVariants } from '@renderer/motion/tokens'
 import { useSolisStore } from '@renderer/store/useSolisStore'
 import { ArchiveView } from '@renderer/views/ArchiveView'
 import { ConveneView } from '@renderer/views/ConveneView'
 import { EchoView } from '@renderer/views/EchoView'
 import { LogView } from '@renderer/views/LogView'
 import { VersionView } from '@renderer/views/VersionView'
+import type { ViewTab } from '@shared/types/domain'
+
+const SHORTCUT_TABS: ViewTab[] = ['convene', 'echo', 'archive', 'version', 'log']
+
+function isEditableElement(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  const tag = target.tagName
+  return (
+    tag === 'INPUT' ||
+    tag === 'TEXTAREA' ||
+    tag === 'SELECT' ||
+    target.isContentEditable
+  )
+}
+
+function EmptyProfileCanvas({
+  onOpenImport,
+  onOpenKuroLink,
+  onCreateProfile
+}: {
+  onOpenImport: () => void
+  onOpenKuroLink: () => void
+  onCreateProfile: (params: { uid: string; label: string; region: 'cn' | 'global' }) => Promise<void>
+}) {
+  const [creating, setCreating] = useState(false)
+  const [uid, setUid] = useState('')
+  const [label, setLabel] = useState('')
+  const [region, setRegion] = useState<'cn' | 'global'>('cn')
+  const [submitting, setSubmitting] = useState(false)
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const cleanUid = uid.trim()
+    if (!cleanUid || submitting) return
+    setSubmitting(true)
+    try {
+      await onCreateProfile({ uid: cleanUid, label: label.trim(), region })
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <div className="flex h-full min-h-[520px] items-center justify-center pb-12">
+      <motion.div
+        initial={{ opacity: 0, y: 14, scale: 0.985 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ duration: 0.42, ease: SOLIS_EASINGS.silk }}
+        className="solis-card w-full max-w-xl px-8 py-10 text-center"
+      >
+        <div className="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-2xl border border-[var(--solis-border)] bg-[var(--solis-accent-soft)] shadow-[0_0_28px_-6px_var(--solis-glow)]">
+          <TacetMarkIcon className="tacet-pulse h-7 w-7 text-[var(--solis-accent)]" />
+        </div>
+
+        <h1 className="text-xl font-semibold tracking-[0.18em] text-[var(--solis-text)]">
+          鸣潮工坊
+        </h1>
+        <p className="mt-2 text-xs tracking-wider text-[var(--solis-text-muted)]">
+          选择一种方式建立你的漂泊者档案
+        </p>
+
+        <div className="mx-auto my-6 h-px w-24 bg-gradient-to-r from-transparent via-[var(--solis-border)] to-transparent" />
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <button
+            type="button"
+            onClick={onOpenImport}
+            className="solis-card solis-card-interactive group flex flex-col items-center gap-2.5 p-4 text-center"
+          >
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--solis-border)] bg-[var(--solis-accent-soft)] text-[var(--solis-accent)] transition group-hover:scale-105">
+              <Download className="h-4 w-4" />
+            </span>
+            <span className="text-xs font-semibold text-[var(--solis-text)]">导入本地日志</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenKuroLink}
+            className="solis-card solis-card-interactive group flex flex-col items-center gap-2.5 p-4 text-center"
+          >
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--solis-border-subtle)] bg-white/[0.04] text-[var(--solis-secondary)] transition group-hover:scale-105 group-hover:border-[var(--solis-border)]">
+              <Link2 className="h-4 w-4" />
+            </span>
+            <span className="text-xs font-semibold text-[var(--solis-text)]">联动库街区</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setCreating((v) => !v)}
+            className={`solis-card solis-card-interactive group flex flex-col items-center gap-2.5 p-4 text-center ${
+              creating ? 'border-[var(--solis-border)]' : ''
+            }`}
+          >
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-[var(--solis-border-subtle)] bg-white/[0.04] text-[var(--solis-text)] transition group-hover:scale-105 group-hover:border-[var(--solis-border)] group-hover:text-[var(--solis-accent)]">
+              <UserPlus className="h-4 w-4" />
+            </span>
+            <span className="text-xs font-semibold text-[var(--solis-text)]">新建 UID</span>
+          </button>
+        </div>
+
+        <AnimatePresence initial={false}>
+          {creating && (
+            <motion.form
+              initial={{ opacity: 0, height: 0, marginTop: 0 }}
+              animate={{ opacity: 1, height: 'auto', marginTop: 18 }}
+              exit={{ opacity: 0, height: 0, marginTop: 0 }}
+              transition={SOLIS_SPRINGS.smooth}
+              onSubmit={(e) => void handleSubmit(e)}
+              className="overflow-hidden text-left"
+            >
+              <div className="space-y-2.5 rounded-xl border border-[var(--solis-border-subtle)] bg-black/25 p-4 backdrop-blur-md">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <input
+                    autoFocus
+                    value={uid}
+                    onChange={(e) => setUid(e.target.value)}
+                    placeholder="输入你的游戏 UID"
+                    className="font-mono-num w-full rounded-lg border border-[var(--solis-border-subtle)] bg-black/35 px-3 py-2 text-xs text-[var(--solis-text)] outline-none transition focus:border-[var(--solis-accent)]"
+                  />
+                  <input
+                    value={label}
+                    onChange={(e) => setLabel(e.target.value)}
+                    placeholder="档案备注（可选）"
+                    className="w-full rounded-lg border border-[var(--solis-border-subtle)] bg-black/35 px-3 py-2 text-xs text-[var(--solis-text)] outline-none transition focus:border-[var(--solis-accent)]"
+                  />
+                </div>
+                <div className="flex items-center justify-between pt-1">
+                  <div className="flex gap-1.5 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => setRegion('cn')}
+                      className={`rounded-md px-2.5 py-1 transition ${
+                        region === 'cn'
+                          ? 'bg-[var(--solis-accent)] font-semibold text-black'
+                          : 'bg-white/5 text-[var(--solis-text-muted)] hover:text-[var(--solis-text)]'
+                      }`}
+                    >
+                      国服
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRegion('global')}
+                      className={`rounded-md px-2.5 py-1 transition ${
+                        region === 'global'
+                          ? 'bg-[var(--solis-accent)] font-semibold text-black'
+                          : 'bg-white/5 text-[var(--solis-text-muted)] hover:text-[var(--solis-text)]'
+                      }`}
+                    >
+                      国际服
+                    </button>
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={!uid.trim() || submitting}
+                    className="solis-btn bg-[var(--solis-accent)] px-4 py-1.5 text-xs font-semibold text-black disabled:opacity-40"
+                  >
+                    进入工坊
+                  </button>
+                </div>
+              </div>
+            </motion.form>
+          )}
+        </AnimatePresence>
+      </motion.div>
+    </div>
+  )
+}
 
 export function App() {
   const initApp = useSolisStore((s) => s.initApp)
   const initialized = useSolisStore((s) => s.initialized)
   const activeTab = useSolisStore((s) => s.activeTab)
+  const setActiveTab = useSolisStore((s) => s.setActiveTab)
+  const activeProfile = useSolisStore((s) => s.activeProfile)
+  const createProfile = useSolisStore((s) => s.createProfile)
   const appearance = useSolisStore((s) => s.appearance)
   const toasts = useSolisStore((s) => s.toasts)
   const dismissToast = useSolisStore((s) => s.dismissToast)
@@ -28,6 +199,12 @@ export function App() {
   const fetchGachaByUrl = useSolisStore((s) => s.fetchGachaByUrl)
   const importGachaFromText = useSolisStore((s) => s.importGachaFromText)
 
+  const importModalOpen = useSolisStore((s) => s.importModalOpen)
+  const appearanceDrawerOpen = useSolisStore((s) => s.appearanceDrawerOpen)
+  const shareModalOpen = useSolisStore((s) => s.shareModalOpen)
+  const gameLinkModalOpen = useSolisStore((s) => s.gameLinkModalOpen)
+  const artGalleryModalOpen = useSolisStore((s) => s.artGalleryModalOpen)
+
   const setImportModalOpen = useSolisStore((s) => s.setImportModalOpen)
   const setAppearanceDrawerOpen = useSolisStore((s) => s.setAppearanceDrawerOpen)
   const setShareModalOpen = useSolisStore((s) => s.setShareModalOpen)
@@ -35,6 +212,12 @@ export function App() {
   const setArtGalleryModal = useSolisStore((s) => s.setArtGalleryModal)
 
   const [globalDragActive, setGlobalDragActive] = useState(false)
+  const anyModalOpen =
+    importModalOpen ||
+    appearanceDrawerOpen ||
+    shareModalOpen ||
+    gameLinkModalOpen ||
+    artGalleryModalOpen
 
   useEffect(() => {
     void initApp()
@@ -48,11 +231,23 @@ export function App() {
         setShareModalOpen(false)
         setGameLinkModalOpen(false)
         setArtGalleryModal(false)
+        return
+      }
+
+      if (anyModalOpen || e.ctrlKey || e.metaKey || e.altKey || isEditableElement(e.target)) {
+        return
+      }
+
+      const idx = Number(e.key) - 1
+      if (idx >= 0 && idx < SHORTCUT_TABS.length) {
+        setActiveTab(SHORTCUT_TABS[idx])
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [
+    anyModalOpen,
+    setActiveTab,
     setImportModalOpen,
     setAppearanceDrawerOpen,
     setShareModalOpen,
@@ -159,11 +354,21 @@ export function App() {
               transition={viewTransition}
               className="mx-auto h-full max-w-[1440px]"
             >
-              {activeTab === 'convene' && <ConveneView />}
-              {activeTab === 'log' && <LogView />}
-              {activeTab === 'archive' && <ArchiveView />}
-              {activeTab === 'version' && <VersionView />}
-              {activeTab === 'echo' && <EchoView />}
+              {!activeProfile && (activeTab === 'convene' || activeTab === 'log' || activeTab === 'echo') ? (
+                <EmptyProfileCanvas
+                  onOpenImport={() => setImportModalOpen(true)}
+                  onOpenKuroLink={() => setGameLinkModalOpen(true)}
+                  onCreateProfile={createProfile}
+                />
+              ) : (
+                <>
+                  {activeTab === 'convene' && <ConveneView />}
+                  {activeTab === 'log' && <LogView />}
+                  {activeTab === 'archive' && <ArchiveView />}
+                  {activeTab === 'version' && <VersionView />}
+                  {activeTab === 'echo' && <EchoView />}
+                </>
+              )}
             </motion.div>
           </AnimatePresence>
         )}

@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { motion, AnimatePresence } from 'motion/react'
 import {
   AlertTriangle,
+  ArrowRight,
   CheckCircle2,
   CloudDownload,
   Edit3,
@@ -12,6 +13,7 @@ import {
   RotateCcw,
   Scale,
   Sliders,
+  Sparkles,
   Trash2,
   Trophy,
   X,
@@ -34,7 +36,8 @@ import {
 import {
   compareEmbryoTryOn,
   evaluateResonatorBuild,
-  rankAccountTopEchoes
+  rankAccountTopEchoes,
+  scoreEchoItem
 } from '@shared/engines/echoScoring'
 import type {
   EchoCost,
@@ -43,6 +46,7 @@ import type {
   EchoWeightConfig,
   MainStatKey,
   ResonatorBuild,
+  SubstatEvaluation,
   SubstatKey
 } from '@shared/types/domain'
 
@@ -68,6 +72,45 @@ const TIER_COLORS: Record<string, string> = {
   低档: '#64748b'
 }
 
+function getRollTierPillStyle(sub: SubstatEvaluation): {
+  label: string
+  color: string
+  bg: string
+  border: string
+} {
+  const tierNum = sub.tierIndex + 1
+  if (sub.tierIndex === sub.tierCount - 1) {
+    return {
+      label: `T${tierNum}`,
+      color: '#e8c77b',
+      bg: 'rgba(232,199,123,0.16)',
+      border: 'rgba(232,199,123,0.38)'
+    }
+  }
+  if (sub.tierPercent >= 65) {
+    return {
+      label: `T${tierNum}`,
+      color: '#5eead4',
+      bg: 'rgba(94,234,212,0.14)',
+      border: 'rgba(94,234,212,0.32)'
+    }
+  }
+  if (sub.tierPercent >= 35) {
+    return {
+      label: `T${tierNum}`,
+      color: '#60a5fa',
+      bg: 'rgba(96,165,250,0.14)',
+      border: 'rgba(96,165,250,0.28)'
+    }
+  }
+  return {
+    label: `T${tierNum}`,
+    color: '#94a3b8',
+    bg: 'rgba(148,163,184,0.12)',
+    border: 'rgba(148,163,184,0.22)'
+  }
+}
+
 export function EchoView() {
   const activeProfile = useSolisStore((s) => s.activeProfile)
   const selectedResonatorId = useSolisStore((s) => s.selectedResonatorId)
@@ -89,7 +132,10 @@ export function EchoView() {
   const [labTab, setLabTab] = useState<LabTab>(null)
   const [tryOnSlot, setTryOnSlot] = useState<number>(0)
   const [candidateEchoId, setCandidateEchoId] = useState<string>('')
+  const [candidateCostFilter, setCandidateCostFilter] = useState<0 | EchoCost>(0)
+  const [candidateSort, setCandidateSort] = useState<'score' | 'cost'>('score')
   const [top20Scope, setTop20Scope] = useState<'global' | 'current'>('global')
+  const [top20CostFilter, setTop20CostFilter] = useState<0 | EchoCost>(0)
   const [editingEcho, setEditingEcho] = useState<{
     echo: EchoItem
     equipSlotIndex?: number
@@ -97,6 +143,15 @@ export function EchoView() {
   const [enhanceSimOpen, setEnhanceSimOpen] = useState(false)
   const [tokenInput, setTokenInput] = useState('')
   const [syncingKuro, setSyncingKuro] = useState(false)
+
+  useEffect(() => {
+    if (!editingEcho) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setEditingEcho(null)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [editingEcho])
 
   const inventory = activeProfile?.echoInventory ?? []
   const meta = getResonatorById(selectedResonatorId) ?? RESONATOR_CATALOG[0]
@@ -138,15 +193,26 @@ export function EchoView() {
 
   const candidatePool = useMemo(() => {
     const equippedId = currentBuild.equippedEchoIds[tryOnSlot]
-    return inventory.filter((e) => e.id !== equippedId)
-  }, [inventory, currentBuild.equippedEchoIds, tryOnSlot])
+    const list = inventory
+      .filter((e) => e.id !== equippedId && (candidateCostFilter === 0 || e.cost === candidateCostFilter))
+      .map((echo) => ({
+        echo,
+        evalScore: scoreEchoItem(echo, effectiveWeights)
+      }))
+    list.sort((a, b) =>
+      candidateSort === 'score'
+        ? b.evalScore.score - a.evalScore.score
+        : b.echo.cost - a.echo.cost || b.evalScore.score - a.evalScore.score
+    )
+    return list
+  }, [inventory, currentBuild.equippedEchoIds, tryOnSlot, candidateCostFilter, candidateSort, effectiveWeights])
 
   const selectedCandidate = useMemo(() => {
     if (candidateEchoId) {
-      const found = candidatePool.find((e) => e.id === candidateEchoId)
-      if (found) return found
+      const found = candidatePool.find((item) => item.echo.id === candidateEchoId)
+      if (found) return found.echo
     }
-    return candidatePool[0] ?? null
+    return candidatePool[0]?.echo ?? null
   }, [candidatePool, candidateEchoId])
 
   const tryOnDiff = useMemo(() => {
@@ -159,15 +225,14 @@ export function EchoView() {
     )
   }, [currentBuild, effectiveWeights, inventory, tryOnSlot, selectedCandidate])
 
-  const top20List = useMemo(
-    () =>
-      rankAccountTopEchoes(inventory, {
-        targetResonatorId: top20Scope === 'current' ? meta.id : undefined,
-        customWeights: top20Scope === 'current' ? effectiveWeights : undefined,
-        limit: 20
-      }),
-    [inventory, top20Scope, meta.id, effectiveWeights]
-  )
+  const top20List = useMemo(() => {
+    const ranked = rankAccountTopEchoes(inventory, {
+      targetResonatorId: top20Scope === 'current' ? meta.id : undefined,
+      customWeights: top20Scope === 'current' ? effectiveWeights : undefined,
+      limit: 30
+    })
+    return ranked.filter((item) => top20CostFilter === 0 || item.echo.cost === top20CostFilter)
+  }, [inventory, top20Scope, top20CostFilter, meta.id, effectiveWeights])
 
   const openNewEchoEditor = (slotIndex?: number) => {
     const defaultCost: EchoCost =
@@ -305,14 +370,15 @@ export function EchoView() {
 
             <div className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-[var(--solis-bg)] via-[var(--solis-bg)]/45 to-transparent" />
 
-            {/* 悬浮时淡入的极简操作 */}
-            <div className="absolute right-3 top-3 flex items-center gap-1.5 opacity-80 transition group-hover:opacity-100">
+            {/* 画册顶部悬浮控制（皮肤切换清晰可见） */}
+            <div className="absolute right-3 top-3 flex items-center gap-1.5">
               {activeVisual.altSkin && !activeVisual.isCustom && (
                 <button
                   onClick={() => toggleResonatorSkin(meta.id)}
-                  className="rounded-full border border-[var(--solis-border)] bg-black/55 px-2.5 py-1 text-[11px] font-medium text-[var(--solis-accent)] backdrop-blur-md transition hover:bg-[var(--solis-accent)] hover:text-black"
+                  className="flex items-center gap-1 rounded-full border border-[var(--solis-border)] bg-black/60 px-2.5 py-1 text-[11px] font-medium text-[var(--solis-accent)] backdrop-blur-md transition hover:bg-[var(--solis-accent)] hover:text-black"
                 >
-                  {activeVisual.altSkin.active ? '切原皮' : activeVisual.altSkin.skinName}
+                  <Sparkles className="h-3 w-3" />
+                  {activeVisual.altSkin.active ? '原皮' : activeVisual.altSkin.skinName}
                 </button>
               )}
               <button
@@ -378,7 +444,7 @@ export function EchoView() {
                   </div>
                 </div>
 
-                <div className="text-right font-mono-num">
+                <div className="text-right font-mono-num tabular-nums">
                   <div
                     className="text-3xl font-black leading-none"
                     style={{ color: GRADE_COLORS[buildReport.grade] }}
@@ -412,7 +478,7 @@ export function EchoView() {
                 <div>
                   <div className="text-[11px] text-[var(--solis-text-dim)]">暴击</div>
                   <div
-                    className={`font-mono-num mt-0.5 text-sm font-bold ${
+                    className={`font-mono-num mt-0.5 text-sm font-bold tabular-nums ${
                       buildReport.totalCritRate > 100 ? 'text-rose-400' : ''
                     }`}
                   >
@@ -421,14 +487,14 @@ export function EchoView() {
                 </div>
                 <div>
                   <div className="text-[11px] text-[var(--solis-text-dim)]">爆伤</div>
-                  <div className="font-mono-num mt-0.5 text-sm font-bold text-[var(--solis-accent)]">
+                  <div className="font-mono-num mt-0.5 text-sm font-bold tabular-nums text-[var(--solis-accent)]">
                     {buildReport.totalCritDmg}%
                   </div>
                 </div>
                 <div>
                   <div className="text-[11px] text-[var(--solis-text-dim)]">充能</div>
                   <div
-                    className={`font-mono-num mt-0.5 text-sm font-bold ${
+                    className={`font-mono-num mt-0.5 text-sm font-bold tabular-nums ${
                       buildReport.totalEnergyRegen < meta.recommendedEr
                         ? 'text-orange-300'
                         : 'text-[var(--solis-secondary)]'
@@ -438,6 +504,24 @@ export function EchoView() {
                   </div>
                 </div>
               </div>
+
+              {buildReport.activeSets.length > 0 && (
+                <div className="mt-2.5 flex flex-wrap gap-1.5 text-[11px]">
+                  {buildReport.activeSets
+                    .filter((s) => s.bonus !== 'none')
+                    .map((s) => (
+                      <span
+                        key={s.name}
+                        className="rounded-full border border-[var(--solis-border-subtle)] bg-white/[0.04] px-2.5 py-0.5 text-[var(--solis-text-muted)]"
+                      >
+                        {s.name}{' '}
+                        <span className="font-mono-num font-semibold tabular-nums text-[var(--solis-accent)]">
+                          {s.count}件
+                        </span>
+                      </span>
+                    ))}
+                </div>
+              )}
             </div>
 
             {/* 极简诊断胶囊 */}
@@ -504,7 +588,7 @@ export function EchoView() {
                       <div className="mt-0.5 truncate text-sm font-semibold">{echo.name}</div>
                     </div>
 
-                    <div className="text-right font-mono-num">
+                    <div className="text-right font-mono-num tabular-nums">
                       <span
                         className="text-lg font-bold"
                         style={{ color: GRADE_COLORS[scoreObj.grade] }}
@@ -528,38 +612,53 @@ export function EchoView() {
                     <span className="font-mono-num font-semibold">{echo.mainStatValue}%</span>
                   </div>
 
-                  {/* 极简 5 副词条档位条 */}
+                  {/* 极简 5 副词条 + T1-T8 档位色彩胶囊 */}
                   <div className="mt-3 space-y-2">
-                    {scoreObj.substatDetails.map((sub, idx) => (
-                      <div key={`${sub.key}_${idx}`}>
-                        <div className="flex items-center justify-between text-xs">
-                          <span
-                            className={
-                              sub.weight >= 0.6
-                                ? 'text-[var(--solis-text)]'
-                                : sub.weight > 0
-                                  ? 'text-[var(--solis-text-muted)]'
-                                  : 'text-[var(--solis-text-dim)] opacity-55'
-                            }
-                          >
-                            {sub.label}
-                          </span>
-                          <span className="font-mono-num text-[11px] font-medium">
-                            {sub.value}
-                            {sub.isPercent ? '%' : ''}
-                          </span>
+                    {scoreObj.substatDetails.map((sub, idx) => {
+                      const pill = getRollTierPillStyle(sub)
+                      return (
+                        <div key={`${sub.key}_${idx}`}>
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span
+                              className={`truncate ${
+                                sub.weight >= 0.6
+                                  ? 'text-[var(--solis-text)]'
+                                  : sub.weight > 0
+                                    ? 'text-[var(--solis-text-muted)]'
+                                    : 'text-[var(--solis-text-dim)] opacity-55'
+                              }`}
+                            >
+                              {sub.label}
+                            </span>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <span
+                                className="font-mono-num rounded px-1.5 py-[1px] text-[10px] font-bold leading-tight tabular-nums"
+                                style={{
+                                  color: pill.color,
+                                  backgroundColor: pill.bg,
+                                  border: `1px solid ${pill.border}`
+                                }}
+                              >
+                                {pill.label}
+                              </span>
+                              <span className="font-mono-num w-11 text-right text-[11px] font-medium tabular-nums">
+                                {sub.value}
+                                {sub.isPercent ? '%' : ''}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="mt-1 h-[3px] w-full overflow-hidden rounded-full bg-white/10">
+                            <div
+                              className="h-full rounded-full transition-all duration-300"
+                              style={{
+                                width: `${Math.max(14, sub.tierPercent)}%`,
+                                backgroundColor: TIER_COLORS[sub.tierLabel]
+                              }}
+                            />
+                          </div>
                         </div>
-                        <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-white/10">
-                          <div
-                            className="h-full rounded-full"
-                            style={{
-                              width: `${Math.max(14, sub.tierPercent)}%`,
-                              backgroundColor: TIER_COLORS[sub.tierLabel]
-                            }}
-                          />
-                        </div>
-                      </div>
-                    ))}
+                      )
+                    })}
                   </div>
                 </div>
 
@@ -636,23 +735,50 @@ export function EchoView() {
                 {labTab === 'tryon' && (
                   <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
                     <div className="space-y-2.5 lg:col-span-5">
-                      <div className="flex gap-1.5">
-                        {[0, 1, 2, 3, 4].map((s) => (
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex gap-1">
+                          {[0, 1, 2, 3, 4].map((s) => (
+                            <button
+                              key={s}
+                              onClick={() => setTryOnSlot(s)}
+                              className={`rounded-full px-2.5 py-1 font-mono-num text-xs tabular-nums transition ${
+                                tryOnSlot === s
+                                  ? 'bg-[var(--solis-accent)] text-black font-semibold'
+                                  : 'bg-white/5 text-[var(--solis-text-muted)] hover:text-[var(--solis-text)]'
+                              }`}
+                            >
+                              #{s + 1}
+                            </button>
+                          ))}
+                        </div>
+
+                        <div className="flex items-center gap-1 text-[11px]">
+                          {([0, 4, 3, 1] as const).map((c) => (
+                            <button
+                              key={c}
+                              onClick={() => setCandidateCostFilter(c)}
+                              className={`rounded-full px-2 py-0.5 font-mono-num tabular-nums transition ${
+                                candidateCostFilter === c
+                                  ? 'border border-[var(--solis-border)] bg-[var(--solis-accent-soft)] text-[var(--solis-accent)] font-semibold'
+                                  : 'text-[var(--solis-text-dim)] hover:text-[var(--solis-text)]'
+                              }`}
+                            >
+                              {c === 0 ? '全部' : `${c}C`}
+                            </button>
+                          ))}
                           <button
-                            key={s}
-                            onClick={() => setTryOnSlot(s)}
-                            className={`rounded-full px-3 py-1 font-mono-num text-xs ${
-                              tryOnSlot === s
-                                ? 'bg-[var(--solis-accent)] text-black font-semibold'
-                                : 'bg-white/5 text-[var(--solis-text-muted)]'
-                            }`}
+                            onClick={() =>
+                              setCandidateSort((prev) => (prev === 'score' ? 'cost' : 'score'))
+                            }
+                            className="ml-1 rounded-full border border-[var(--solis-border-subtle)] px-2 py-0.5 text-[var(--solis-text-muted)] hover:text-[var(--solis-text)]"
                           >
-                            槽位 {s + 1}
+                            {candidateSort === 'score' ? '按评分' : '按COST'}
                           </button>
-                        ))}
+                        </div>
                       </div>
-                      <div className="max-h-56 space-y-1.5 overflow-y-auto">
-                        {candidatePool.map((cand) => (
+
+                      <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
+                        {candidatePool.map(({ echo: cand, evalScore }) => (
                           <button
                             key={cand.id}
                             onClick={() => setCandidateEchoId(cand.id)}
@@ -662,22 +788,47 @@ export function EchoView() {
                                 : 'border-[var(--solis-border-subtle)] bg-black/20 hover:border-[var(--solis-border)]'
                             }`}
                           >
-                            <span className="font-medium">
-                              [C{cand.cost}] {cand.name}
-                            </span>
-                            <span className="text-[11px] text-[var(--solis-text-muted)]">
-                              {MAIN_STAT_LABELS[cand.mainStatKey]}
+                            <div className="min-w-0">
+                              <span className="font-mono-num mr-1.5 text-[11px] font-semibold text-[var(--solis-accent)]">
+                                C{cand.cost}
+                              </span>
+                              <span className="font-medium">{cand.name}</span>
+                              <span className="ml-2 text-[11px] text-[var(--solis-text-dim)]">
+                                {MAIN_STAT_LABELS[cand.mainStatKey]}
+                              </span>
+                            </div>
+                            <span
+                              className="font-mono-num shrink-0 text-[11px] font-bold tabular-nums"
+                              style={{ color: GRADE_COLORS[evalScore.grade] }}
+                            >
+                              {evalScore.score.toFixed(1)} {evalScore.grade}
                             </span>
                           </button>
                         ))}
+                        {candidatePool.length === 0 && (
+                          <div className="py-6 text-center text-xs text-[var(--solis-text-dim)]">
+                            当前筛选下无候选胚子
+                          </div>
+                        )}
                       </div>
                     </div>
 
                     <div className="rounded-xl border border-[var(--solis-border-subtle)] bg-black/20 p-4 lg:col-span-7">
                       {tryOnDiff && selectedCandidate ? (
                         <div className="space-y-4">
-                          <div className="flex items-center justify-between">
-                            <span className="text-sm font-semibold">{selectedCandidate.name}</span>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 text-xs">
+                              <span className="font-mono-num text-[var(--solis-text-muted)] tabular-nums">
+                                槽位 {tryOnSlot + 1} ({tryOnDiff.currentSlotScore.toFixed(1)})
+                              </span>
+                              <ArrowRight className="h-3.5 w-3.5 text-[var(--solis-accent)]" />
+                              <span className="font-semibold text-[var(--solis-text)]">
+                                {selectedCandidate.name}
+                              </span>
+                              <span className="font-mono-num font-bold tabular-nums text-[var(--solis-accent)]">
+                                {tryOnDiff.candidateSlotScore.toFixed(1)}
+                              </span>
+                            </div>
                             <button
                               onClick={handleEquipCandidate}
                               className="solis-btn bg-[var(--solis-accent)] px-3.5 py-1.5 text-xs font-semibold text-black"
@@ -685,17 +836,18 @@ export function EchoView() {
                               确认换装
                             </button>
                           </div>
-                          <div className="grid grid-cols-4 gap-2.5 text-center">
+                          <div className="grid grid-cols-5 gap-2 text-center">
                             {[
                               { label: '评分', val: tryOnDiff.deltaScore, unit: '' },
                               { label: '毕业度', val: tryOnDiff.deltaGraduationPercent, unit: '%' },
                               { label: '暴击', val: tryOnDiff.deltaCritRate, unit: '%' },
+                              { label: '爆伤', val: tryOnDiff.deltaCritDmg, unit: '%' },
                               { label: '充能', val: tryOnDiff.deltaEnergyRegen, unit: '%' }
                             ].map((s) => (
-                              <div key={s.label} className="rounded-xl bg-white/[0.04] p-3">
+                              <div key={s.label} className="rounded-xl bg-white/[0.04] p-2.5">
                                 <div className="text-[11px] text-[var(--solis-text-dim)]">{s.label}</div>
                                 <div
-                                  className={`font-mono-num mt-1 text-base font-bold ${
+                                  className={`font-mono-num mt-1 text-sm font-bold tabular-nums ${
                                     s.val > 0
                                       ? 'text-emerald-400'
                                       : s.val < 0
@@ -721,35 +873,53 @@ export function EchoView() {
 
                 {labTab === 'top20' && (
                   <div className="space-y-3">
-                    <div className="flex gap-2 text-xs">
-                      <button
-                        onClick={() => setTop20Scope('global')}
-                        className={`rounded-full px-3 py-1 ${
-                          top20Scope === 'global'
-                            ? 'bg-[var(--solis-accent)] text-black font-semibold'
-                            : 'bg-white/5 text-[var(--solis-text-muted)]'
-                        }`}
-                      >
-                        全角色最佳
-                      </button>
-                      <button
-                        onClick={() => setTop20Scope('current')}
-                        className={`rounded-full px-3 py-1 ${
-                          top20Scope === 'current'
-                            ? 'bg-[var(--solis-accent)] text-black font-semibold'
-                            : 'bg-white/5 text-[var(--solis-text-muted)]'
-                        }`}
-                      >
-                        仅看 {meta.name}
-                      </button>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="flex gap-1.5">
+                        <button
+                          onClick={() => setTop20Scope('global')}
+                          className={`rounded-full px-3 py-1 transition ${
+                            top20Scope === 'global'
+                              ? 'bg-[var(--solis-accent)] text-black font-semibold'
+                              : 'bg-white/5 text-[var(--solis-text-muted)]'
+                          }`}
+                        >
+                          全角色最佳
+                        </button>
+                        <button
+                          onClick={() => setTop20Scope('current')}
+                          className={`rounded-full px-3 py-1 transition ${
+                            top20Scope === 'current'
+                              ? 'bg-[var(--solis-accent)] text-black font-semibold'
+                              : 'bg-white/5 text-[var(--solis-text-muted)]'
+                          }`}
+                        >
+                          仅看 {meta.name}
+                        </button>
+                      </div>
+
+                      <div className="flex gap-1 text-[11px]">
+                        {([0, 4, 3, 1] as const).map((c) => (
+                          <button
+                            key={c}
+                            onClick={() => setTop20CostFilter(c)}
+                            className={`rounded-full px-2.5 py-0.5 font-mono-num tabular-nums transition ${
+                              top20CostFilter === c
+                                ? 'border border-[var(--solis-border)] bg-[var(--solis-accent-soft)] text-[var(--solis-accent)] font-semibold'
+                                : 'text-[var(--solis-text-dim)] hover:text-[var(--solis-text)]'
+                            }`}
+                          >
+                            {c === 0 ? '全部' : `${c}C`}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                     <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4">
                       {top20List.slice(0, 12).map((item, idx) => (
                         <div
                           key={item.echo.id}
-                          className="rounded-xl border border-[var(--solis-border-subtle)] bg-black/20 p-3 text-xs"
+                          className="rounded-xl border border-[var(--solis-border-subtle)] bg-black/20 p-3 text-xs transition hover:border-[var(--solis-border)]"
                         >
-                          <div className="flex items-center justify-between font-mono-num">
+                          <div className="flex items-center justify-between font-mono-num tabular-nums">
                             <span className="text-[var(--solis-text-dim)]">#{idx + 1}</span>
                             <span
                               className="font-bold"

@@ -1,12 +1,19 @@
 import { useEffect, useMemo, useState } from 'react'
 import { motion } from 'motion/react'
 import type { EChartsOption } from 'echarts'
-import { EChartCanvas } from '@renderer/components/charts/EChartCanvas'
+import { Download } from 'lucide-react'
+import {
+  EChartCanvas,
+  buildAreaGradient,
+  buildGlassTooltip
+} from '@renderer/components/charts/EChartCanvas'
 import { GoldPullShowcase } from '@renderer/components/effects/GoldPullShowcase'
+import { TacetMarkIcon } from '@renderer/components/wuwa/WuWaEmblems'
+import { resolveResonatorVisual } from '@renderer/components/wuwa/resonatorArt'
 import { getCardRevealVariant, getStaggerContainer } from '@renderer/motion/tokens'
 import { useSolisStore } from '@renderer/store/useSolisStore'
 import { computeExactDPPlanner } from '@shared/engines/dpPlanner'
-import { PITY_TIER_META, analyzeGachaRecords } from '@shared/engines/gachaAnalytics'
+import { analyzeGachaRecords } from '@shared/engines/gachaAnalytics'
 import type { BannerType, PlannerInput } from '@shared/types/domain'
 
 const MAIN_BANNERS: { id: BannerType; label: string }[] = [
@@ -24,10 +31,55 @@ const QUICK_TARGETS: { label: string; chars: number; weapons: number }[] = [
   { label: '6+1', chars: 7, weapons: 1 }
 ]
 
+function getPityColor(pity: number): string {
+  if (pity <= 35) return '#34d399'
+  if (pity <= 65) return '#e8c77b'
+  return '#fb7185'
+}
+
+function getPityBarVisual(pity: number): {
+  barClass: string
+  textClass: string
+  glowStyle?: React.CSSProperties
+  isSoftPity: boolean
+} {
+  if (pity >= 74) {
+    return {
+      barClass: 'bg-gradient-to-r from-amber-400 via-orange-500 to-rose-500',
+      textClass: 'text-rose-400',
+      glowStyle: { boxShadow: '0 0 16px rgba(244, 63, 94, 0.65)' },
+      isSoftPity: true
+    }
+  }
+  if (pity >= 66) {
+    return {
+      barClass: 'bg-gradient-to-r from-[#e8c77b] via-amber-400 to-orange-500',
+      textClass: 'text-amber-300',
+      glowStyle: { boxShadow: '0 0 14px rgba(251, 146, 60, 0.55)' },
+      isSoftPity: true
+    }
+  }
+  if (pity >= 50) {
+    return {
+      barClass: 'bg-gradient-to-r from-[#5eead4] to-[#e8c77b]',
+      textClass: 'text-[var(--solis-accent)]',
+      isSoftPity: false
+    }
+  }
+  return {
+    barClass: 'bg-gradient-to-r from-[#5eead4]/85 to-[#e8c77b]/90',
+    textClass: 'text-[var(--solis-accent)]',
+    isSoftPity: false
+  }
+}
+
 export function ConveneView() {
   const activeProfile = useSolisStore((s) => s.activeProfile)
   const appearance = useSolisStore((s) => s.appearance)
   const updatePlannerDraft = useSolisStore((s) => s.updatePlannerDraft)
+  const setImportModalOpen = useSolisStore((s) => s.setImportModalOpen)
+  const resonatorArtMap = useSolisStore((s) => s.resonatorArtMap)
+  const skinEnabledMap = useSolisStore((s) => s.skinEnabledMap)
 
   const [selectedBanner, setSelectedBanner] = useState<BannerType>('1')
   const [bottomTab, setBottomTab] = useState<'planner' | 'theory'>('planner')
@@ -100,31 +152,36 @@ export function ConveneView() {
 
   const isLight = appearance.themeId === 'daybreak-light'
   const textColor = isLight ? '#475569' : '#94a3b8'
-  const splitLineColor = isLight ? 'rgba(15,23,42,0.07)' : 'rgba(255,255,255,0.06)'
+  const hairlineColor = isLight ? 'rgba(15,23,42,0.08)' : 'rgba(255,255,255,0.06)'
 
   const fiveStarBarOption: EChartsOption = useMemo(() => {
     const items = currentBanner.fiveStars
     return {
       backgroundColor: 'transparent',
       tooltip: {
+        ...buildGlassTooltip(isLight, 'rgba(232,199,123,0.34)'),
         trigger: 'axis',
-        axisPointer: { type: 'shadow' },
-        backgroundColor: isLight ? 'rgba(255,255,255,0.92)' : 'rgba(15,19,30,0.9)',
-        borderColor: 'rgba(232,199,123,0.3)',
-        textStyle: { color: isLight ? '#0f172a' : '#f8fafc', fontSize: 12 },
+        axisPointer: {
+          type: 'shadow',
+          shadowStyle: {
+            color: isLight ? 'rgba(15,23,42,0.04)' : 'rgba(255,255,255,0.04)'
+          }
+        },
         formatter: (params: unknown) => {
           const arr = Array.isArray(params) ? params : [params]
           const m = (arr[0] as { data?: { meta?: (typeof items)[number] } })?.data?.meta
           if (!m) return ''
-          return `<b>${m.record.name}</b> · ${m.pity} 抽<br/><span style="opacity:.7">${m.record.time.slice(0, 10)}</span>`
+          const color = getPityColor(m.pity)
+          const tag = m.isOffBanner ? ' · <span style="color:#fb7185">歪</span>' : ''
+          return `<div style="font-weight:600">${m.record.name}${tag}</div><div style="margin-top:3px;font-variant-numeric:tabular-nums"><span style="color:${color};font-weight:700">${m.pity}</span> 抽 <span style="opacity:.6">· ${m.record.time.slice(0, 10)}</span></div>`
         }
       },
-      grid: { left: 36, right: 16, top: 36, bottom: 42 },
+      grid: { left: 34, right: 14, top: 34, bottom: 40 },
       xAxis: {
         type: 'category',
         data: items.map((i) => i.record.name),
         axisLabel: { color: textColor, fontSize: 11, rotate: items.length > 10 ? 26 : 0 },
-        axisLine: { show: false },
+        axisLine: { show: true, lineStyle: { color: hairlineColor, width: 1 } },
         axisTick: { show: false }
       },
       yAxis: {
@@ -132,17 +189,24 @@ export function ConveneView() {
         max: 80,
         interval: 20,
         axisLabel: { color: textColor, fontSize: 10 },
-        splitLine: { lineStyle: { color: splitLineColor, type: 'dashed' } }
+        axisLine: { show: false },
+        splitLine: { lineStyle: { color: hairlineColor, width: 1, type: 'dashed' } }
       },
       series: [
         {
           type: 'bar',
-          barMaxWidth: 28,
-          data: items.map((item) => ({
-            value: item.pity,
-            itemStyle: { color: PITY_TIER_META[item.tier].color, borderRadius: [6, 6, 0, 0] },
-            meta: item
-          })),
+          barMaxWidth: 26,
+          data: items.map((item) => {
+            const c = getPityColor(item.pity)
+            return {
+              value: item.pity,
+              itemStyle: {
+                color: buildAreaGradient(c, `${c}88`),
+                borderRadius: [6, 6, 0, 0]
+              },
+              meta: item
+            }
+          }),
           label: {
             show: true,
             position: 'top',
@@ -153,7 +217,7 @@ export function ConveneView() {
           markLine: {
             silent: true,
             symbol: 'none',
-            lineStyle: { color: 'rgba(251,146,60,0.75)', type: 'dashed', width: 1.2 },
+            lineStyle: { color: 'rgba(251,146,60,0.65)', type: 'dashed', width: 1 },
             label: {
               formatter: '65 软保底',
               color: '#fb923c',
@@ -165,17 +229,18 @@ export function ConveneView() {
         }
       ]
     }
-  }, [currentBanner, isLight, textColor, splitLineColor])
+  }, [currentBanner, isLight, textColor, hairlineColor])
 
   const distributionOption: EChartsOption = useMemo(() => {
     const curve = analytics.distributionCurve
     return {
       backgroundColor: 'transparent',
       tooltip: {
+        ...buildGlassTooltip(isLight, 'rgba(94,234,212,0.34)'),
         trigger: 'axis',
-        backgroundColor: isLight ? 'rgba(255,255,255,0.92)' : 'rgba(15,19,30,0.9)',
-        borderColor: 'rgba(94,234,212,0.3)',
-        textStyle: { color: isLight ? '#0f172a' : '#f8fafc', fontSize: 12 }
+        axisPointer: {
+          lineStyle: { color: 'rgba(94,234,212,0.35)', width: 1 }
+        }
       },
       legend: { top: 0, right: 8, textStyle: { color: textColor, fontSize: 11 } },
       grid: { left: 42, right: 16, top: 32, bottom: 28 },
@@ -183,21 +248,29 @@ export function ConveneView() {
         type: 'category',
         data: curve.map((c) => c.pullRangeLabel),
         axisLabel: { color: textColor, fontSize: 10 },
-        axisLine: { show: false },
+        axisLine: { show: true, lineStyle: { color: hairlineColor, width: 1 } },
         axisTick: { show: false }
       },
       yAxis: {
         type: 'value',
         max: (val: { max: number }) => Math.min(1, Math.ceil((val.max + 0.06) * 20) / 20),
-        axisLabel: { color: textColor, fontSize: 10, formatter: (v: number) => `${Math.round(v * 100)}%` },
-        splitLine: { lineStyle: { color: splitLineColor, type: 'dashed' } }
+        axisLabel: {
+          color: textColor,
+          fontSize: 10,
+          formatter: (v: number) => `${Math.round(v * 100)}%`
+        },
+        axisLine: { show: false },
+        splitLine: { lineStyle: { color: hairlineColor, width: 1, type: 'dashed' } }
       },
       series: [
         {
           name: '实际分布',
           type: 'bar',
           barMaxWidth: 20,
-          itemStyle: { color: 'rgba(232,199,123,0.78)', borderRadius: [5, 5, 0, 0] },
+          itemStyle: {
+            color: buildAreaGradient('rgba(232,199,123,0.88)', 'rgba(232,199,123,0.28)'),
+            borderRadius: [5, 5, 0, 0]
+          },
           data: curve.map((c) => Number(c.actualRate.toFixed(4)))
         },
         {
@@ -205,65 +278,65 @@ export function ConveneView() {
           type: 'line',
           smooth: true,
           showSymbol: false,
-          lineStyle: { color: '#5eead4', width: 2.2 },
-          areaStyle: { color: 'rgba(94,234,212,0.12)' },
+          lineStyle: { color: '#5eead4', width: 2 },
+          areaStyle: {
+            color: buildAreaGradient('rgba(94,234,212,0.24)', 'rgba(94,234,212,0.01)')
+          },
           data: curve.map((c) => Number(c.theoreticalRate.toFixed(4)))
         }
       ]
     }
-  }, [analytics.distributionCurve, isLight, textColor, splitLineColor])
+  }, [analytics.distributionCurve, isLight, textColor, hairlineColor])
 
   const cdfOption: EChartsOption = useMemo(() => {
     return {
       backgroundColor: 'transparent',
       tooltip: {
+        ...buildGlassTooltip(isLight, 'rgba(232,199,123,0.34)'),
         trigger: 'axis',
-        backgroundColor: isLight ? 'rgba(255,255,255,0.92)' : 'rgba(15,19,30,0.9)',
-        borderColor: 'rgba(232,199,123,0.3)',
-        textStyle: { color: isLight ? '#0f172a' : '#f8fafc', fontSize: 12 },
+        axisPointer: {
+          lineStyle: { color: 'rgba(232,199,123,0.45)', width: 1 }
+        },
         formatter: (params: unknown) => {
           const pt = (Array.isArray(params) ? params[0] : params) as { data?: [number, number] }
           if (!pt?.data) return ''
-          return `${pt.data[0]} 抽 · 达成概率 <b>${(pt.data[1] * 100).toFixed(1)}%</b>`
+          return `<div style="font-variant-numeric:tabular-nums">${pt.data[0]} 抽 · 达成概率 <b style="color:#e8c77b">${(pt.data[1] * 100).toFixed(1)}%</b></div>`
         }
       },
-      grid: { left: 44, right: 28, top: 28, bottom: 28 },
+      grid: { left: 42, right: 24, top: 26, bottom: 26 },
       xAxis: {
         type: 'value',
         axisLabel: { color: textColor, fontSize: 10 },
-        splitLine: { lineStyle: { color: splitLineColor, type: 'dashed' } }
+        axisLine: { show: true, lineStyle: { color: hairlineColor, width: 1 } },
+        axisTick: { show: false },
+        splitLine: { lineStyle: { color: hairlineColor, width: 1, type: 'dashed' } }
       },
       yAxis: {
         type: 'value',
         min: 0,
         max: 1,
-        axisLabel: { color: textColor, fontSize: 10, formatter: (v: number) => `${Math.round(v * 100)}%` },
-        splitLine: { lineStyle: { color: splitLineColor, type: 'dashed' } }
+        axisLabel: {
+          color: textColor,
+          fontSize: 10,
+          formatter: (v: number) => `${Math.round(v * 100)}%`
+        },
+        axisLine: { show: false },
+        splitLine: { lineStyle: { color: hairlineColor, width: 1, type: 'dashed' } }
       },
       series: [
         {
           type: 'line',
           smooth: true,
           showSymbol: false,
-          lineStyle: { color: '#e8c77b', width: 2.5 },
+          lineStyle: { color: '#e8c77b', width: 2.2 },
           areaStyle: {
-            color: {
-              type: 'linear',
-              x: 0,
-              y: 0,
-              x2: 0,
-              y2: 1,
-              colorStops: [
-                { offset: 0, color: 'rgba(232,199,123,0.32)' },
-                { offset: 1, color: 'rgba(232,199,123,0.01)' }
-              ]
-            }
+            color: buildAreaGradient('rgba(232,199,123,0.34)', 'rgba(232,199,123,0.01)')
           },
           data: dpResult.cdfCurve.map((p) => [p.pulls, p.probability]),
           markLine: {
             silent: true,
             symbol: 'none',
-            lineStyle: { color: '#5eead4', width: 1.5, type: 'dashed' },
+            lineStyle: { color: '#5eead4', width: 1.2, type: 'dashed' },
             label: {
               formatter: `预算 ${dpResult.totalBudgetPulls}`,
               color: '#5eead4',
@@ -276,7 +349,7 @@ export function ConveneView() {
         }
       ]
     }
-  }, [dpResult, isLight, textColor, splitLineColor])
+  }, [dpResult, isLight, textColor, hairlineColor])
 
   const kpis = [
     {
@@ -307,81 +380,180 @@ export function ConveneView() {
 
   const stagger = getStaggerContainer(appearance.motionQuality)
   const cardReveal = getCardRevealVariant(appearance.motionQuality)
+  const pityVisual = getPityBarVisual(currentBanner.currentPity)
+  const successPct = Math.round(dpResult.targetSuccessProbability * 100)
+  const successColor =
+    successPct >= 80 ? '#34d399' : successPct >= 50 ? '#e8c77b' : '#fb7185'
 
   return (
     <div className="space-y-5 pb-10">
-      {/* 4 个精简高通透磨砂 KPI 卡片 */}
-      <motion.div
-        variants={stagger}
-        initial="hidden"
-        animate="show"
-        className="grid grid-cols-2 gap-4 lg:grid-cols-4"
-      >
-        {kpis.map((kpi) => (
-          <motion.div
-            key={kpi.label}
-            variants={cardReveal}
-            className="solis-card p-5 hover:-translate-y-0.5"
+      {analytics.totalPulls === 0 ? (
+        /* 0 抽时的极简画廊空态引导 */
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="solis-card flex flex-col items-center justify-center px-6 py-14 text-center"
+        >
+          <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-[var(--solis-border)] bg-[var(--solis-accent-soft)] text-[var(--solis-accent)]">
+            <TacetMarkIcon className="h-6 w-6" />
+          </div>
+          <h2 className="mt-4 text-lg font-semibold tracking-tight">暂无唤取记录</h2>
+          <p className="mt-1 text-xs text-[var(--solis-text-dim)]">
+            导入本地日志或抽卡链接，即刻生成保底分析与出金画廊
+          </p>
+          <button
+            onClick={() => setImportModalOpen(true)}
+            className="solis-btn mt-5 flex items-center gap-2 bg-[var(--solis-accent)] px-5 py-2 text-xs font-semibold text-black shadow-lg"
           >
-            <div className="text-xs text-[var(--solis-text-muted)]">{kpi.label}</div>
-            <div
-              className="font-mono-num mt-2 text-3xl font-bold tracking-tight"
-              style={{ color: kpi.color }}
-            >
-              {kpi.value}
-            </div>
-            <div className="mt-1.5 text-xs text-[var(--solis-text-dim)]">{kpi.sub}</div>
-          </motion.div>
-        ))}
-      </motion.div>
-
-      {/* 核心主舞台：五星柱状图 + 近期出金立绘墙 */}
-      <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
-        <div className="solis-card p-5 xl:col-span-8">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-1 rounded-full border border-[var(--solis-border-subtle)] bg-black/20 p-1">
-              {MAIN_BANNERS.map((b) => (
-                <button
-                  key={b.id}
-                  onClick={() => setSelectedBanner(b.id)}
-                  className={`rounded-full px-3 py-1 text-xs font-medium transition ${
-                    selectedBanner === b.id
-                      ? 'bg-[var(--solis-accent)] text-black font-semibold'
-                      : 'text-[var(--solis-text-muted)] hover:text-[var(--solis-text)]'
-                  }`}
-                >
-                  {b.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="flex items-center gap-2.5 text-xs">
-              <span className="text-[var(--solis-text-muted)]">已垫</span>
-              <div className="h-2 w-24 overflow-hidden rounded-full bg-white/10">
+            <Download className="h-3.5 w-3.5" /> 打开导入中心
+          </button>
+        </motion.div>
+      ) : (
+        <>
+          {/* 4 个精简高通透磨砂 KPI 卡片 */}
+          <motion.div
+            variants={stagger}
+            initial="hidden"
+            animate="show"
+            className="grid grid-cols-2 gap-4 lg:grid-cols-4"
+          >
+            {kpis.map((kpi) => (
+              <motion.div
+                key={kpi.label}
+                variants={cardReveal}
+                className="solis-card p-5 transition hover:-translate-y-0.5"
+              >
+                <div className="text-xs text-[var(--solis-text-muted)]">{kpi.label}</div>
                 <div
-                  className="solis-pity-stripe h-full transition-all duration-300"
-                  style={{ width: `${Math.min(100, (currentBanner.currentPity / 80) * 100)}%` }}
-                />
+                  className="font-mono-num mt-2 text-3xl font-bold tracking-tight tabular-nums"
+                  style={{ color: kpi.color }}
+                >
+                  {kpi.value}
+                </div>
+                <div className="mt-1.5 font-mono-num text-xs tabular-nums text-[var(--solis-text-dim)]">
+                  {kpi.sub}
+                </div>
+              </motion.div>
+            ))}
+          </motion.div>
+
+          {/* 核心主舞台：五星柱状图 + 出金时间轴胶囊 + 近期出金立绘墙 */}
+          <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
+            <div className="solis-card flex flex-col justify-between p-5 xl:col-span-8">
+              <div>
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-1 rounded-full border border-[var(--solis-border-subtle)] bg-black/20 p-1">
+                    {MAIN_BANNERS.map((b) => (
+                      <button
+                        key={b.id}
+                        onClick={() => setSelectedBanner(b.id)}
+                        className={`rounded-full px-3 py-1 text-xs font-medium transition ${
+                          selectedBanner === b.id
+                            ? 'bg-[var(--solis-accent)] text-black font-semibold'
+                            : 'text-[var(--solis-text-muted)] hover:text-[var(--solis-text)]'
+                        }`}
+                      >
+                        {b.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* 保底水位条（66+ 软保底流光预警 + 65 抽刻度线） */}
+                  <div className="flex items-center gap-2.5 text-xs">
+                    <span className="text-[var(--solis-text-muted)]">已垫</span>
+                    <div className="relative h-2.5 w-32 overflow-hidden rounded-full bg-white/10">
+                      <div
+                        className={`h-full rounded-full transition-all duration-500 ${pityVisual.barClass}`}
+                        style={{
+                          width: `${Math.min(100, (currentBanner.currentPity / 80) * 100)}%`,
+                          ...pityVisual.glowStyle
+                        }}
+                      />
+                      <span
+                        title="65 抽软保底阈值"
+                        className="pointer-events-none absolute inset-y-0 w-px bg-white/40"
+                        style={{ left: '81.25%' }}
+                      />
+                    </div>
+                    <span
+                      className={`font-mono-num font-bold tabular-nums ${pityVisual.textClass}`}
+                    >
+                      {currentBanner.currentPity}/80
+                    </span>
+                    {pityVisual.isSoftPity && (
+                      <span className="flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-semibold text-rose-300">
+                        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-rose-400" />
+                        软保底
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {currentBanner.fiveStars.length > 0 ? (
+                  <EChartCanvas option={fiveStarBarOption} height={245} />
+                ) : (
+                  <div className="flex h-[245px] items-center justify-center text-xs text-[var(--solis-text-dim)]">
+                    当前卡池暂无五星记录
+                  </div>
+                )}
               </div>
-              <span className="font-mono-num font-bold text-[var(--solis-accent)]">
-                {currentBanner.currentPity}/80
-              </span>
+
+              {/* 5★ 出金时间轴胶囊 */}
+              {currentBanner.fiveStars.length > 0 && (
+                <div className="mt-4 border-t border-[var(--solis-border-subtle)] pt-3.5">
+                  <div className="flex flex-wrap gap-2">
+                    {currentBanner.fiveStars.map((item, idx) => {
+                      const vis = resolveResonatorVisual(
+                        item.record.name,
+                        resonatorArtMap,
+                        skinEnabledMap
+                      )
+                      const pityColor = getPityColor(item.pity)
+                      return (
+                        <div
+                          key={`${item.record.id}_${idx}`}
+                          className="flex items-center gap-1.5 rounded-full border border-[var(--solis-border-subtle)] bg-white/[0.04] py-0.5 pl-1 pr-2.5 text-xs transition hover:border-white/20 hover:bg-white/[0.08]"
+                        >
+                          {vis.avatarSrc ? (
+                            <img
+                              src={vis.avatarSrc}
+                              alt={item.record.name}
+                              className="h-5 w-5 rounded-full object-cover object-top ring-1 ring-white/15"
+                            />
+                          ) : (
+                            <span
+                              className="h-2 w-2 rounded-full ml-1"
+                              style={{ backgroundColor: pityColor }}
+                            />
+                          )}
+                          <span className="max-w-[76px] truncate font-medium">
+                            {item.record.name}
+                          </span>
+                          <span
+                            className="font-mono-num font-bold tabular-nums"
+                            style={{ color: pityColor }}
+                          >
+                            {item.pity}
+                          </span>
+                          {item.isOffBanner && (
+                            <span className="rounded bg-rose-500/20 px-1 text-[10px] font-semibold text-rose-300">
+                              歪
+                            </span>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="xl:col-span-4">
+              <GoldPullShowcase items={currentBanner.fiveStars} />
             </div>
           </div>
-
-          {currentBanner.fiveStars.length > 0 ? (
-            <EChartCanvas option={fiveStarBarOption} height={270} />
-          ) : (
-            <div className="flex h-[270px] items-center justify-center text-xs text-[var(--solis-text-dim)]">
-              暂无五星记录
-            </div>
-          )}
-        </div>
-
-        <div className="xl:col-span-4">
-          <GoldPullShowcase items={currentBanner.fiveStars} />
-        </div>
-      </div>
+        </>
+      )}
 
       {/* 底部二合一磨砂玻璃分析区：攒抽规划 / 分布对比 */}
       <div className="solis-card p-5">
@@ -410,7 +582,7 @@ export function ConveneView() {
           </div>
 
           {bottomTab === 'planner' && (
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
               {QUICK_TARGETS.map((qt) => {
                 const selected =
                   plannerState.targetCharCopies === qt.chars &&
@@ -421,7 +593,7 @@ export function ConveneView() {
                     onClick={() =>
                       patchPlanner({ targetCharCopies: qt.chars, targetWeaponCopies: qt.weapons })
                     }
-                    className={`rounded-full px-3 py-1 font-mono-num text-xs transition ${
+                    className={`rounded-full px-3 py-1 font-mono-num text-xs tabular-nums transition ${
                       selected
                         ? 'border border-[var(--solis-border)] bg-[var(--solis-accent-soft)] font-bold text-[var(--solis-accent)]'
                         : 'text-[var(--solis-text-muted)] hover:bg-white/5 hover:text-[var(--solis-text)]'
@@ -449,7 +621,7 @@ export function ConveneView() {
                     onChange={(e) =>
                       patchPlanner({ astrite: Math.max(0, Number(e.target.value) || 0) })
                     }
-                    className="font-mono-num w-full rounded-xl border border-[var(--solis-border-subtle)] bg-black/25 px-3 py-2 outline-none focus:border-[var(--solis-accent)]"
+                    className="font-mono-num w-full rounded-xl border border-[var(--solis-border-subtle)] bg-black/25 px-3 py-2 tabular-nums outline-none focus:border-[var(--solis-accent)]"
                   />
                 </label>
                 <label className="space-y-1.5">
@@ -464,7 +636,7 @@ export function ConveneView() {
                         forgingTide: 0
                       })
                     }
-                    className="font-mono-num w-full rounded-xl border border-[var(--solis-border-subtle)] bg-black/25 px-3 py-2 outline-none focus:border-[var(--solis-accent)]"
+                    className="font-mono-num w-full rounded-xl border border-[var(--solis-border-subtle)] bg-black/25 px-3 py-2 tabular-nums outline-none focus:border-[var(--solis-accent)]"
                   />
                 </label>
                 <label className="space-y-1.5">
@@ -477,7 +649,7 @@ export function ConveneView() {
                     onChange={(e) =>
                       patchPlanner({ daysUntilEnd: Math.max(0, Number(e.target.value) || 0) })
                     }
-                    className="font-mono-num w-full rounded-xl border border-[var(--solis-border-subtle)] bg-black/25 px-3 py-2 outline-none focus:border-[var(--solis-accent)]"
+                    className="font-mono-num w-full rounded-xl border border-[var(--solis-border-subtle)] bg-black/25 px-3 py-2 tabular-nums outline-none focus:border-[var(--solis-accent)]"
                   />
                 </label>
               </div>
@@ -512,36 +684,51 @@ export function ConveneView() {
                 </label>
               </div>
 
-              <div className="grid grid-cols-4 gap-2.5 rounded-xl border border-[var(--solis-border-subtle)] bg-black/20 p-3.5 text-center">
-                <div>
-                  <div className="text-[11px] text-[var(--solis-text-dim)]">达成率</div>
-                  <div className="font-mono-num mt-1 text-xl font-bold text-[var(--solis-accent)]">
-                    {(dpResult.targetSuccessProbability * 100).toFixed(0)}%
+              {/* 精确 DP 概率结果卡 */}
+              <div className="rounded-xl border border-[var(--solis-border-subtle)] bg-black/20 p-3.5">
+                <div className="grid grid-cols-4 gap-2 text-center">
+                  <div>
+                    <div className="text-[11px] text-[var(--solis-text-dim)]">达成率</div>
+                    <div
+                      className="font-mono-num mt-1 text-xl font-bold tabular-nums"
+                      style={{ color: successColor }}
+                    >
+                      {successPct}%
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-[var(--solis-text-dim)]">预算</div>
+                    <div className="font-mono-num mt-1 text-lg font-semibold tabular-nums">
+                      {dpResult.totalBudgetPulls}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-[var(--solis-text-dim)]">P80</div>
+                    <div className="font-mono-num mt-1 text-lg font-semibold tabular-nums text-[var(--solis-secondary)]">
+                      {dpResult.p80Pulls}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[11px] text-[var(--solis-text-dim)]">P95</div>
+                    <div className="font-mono-num mt-1 text-lg font-semibold tabular-nums text-amber-300">
+                      {dpResult.p95Pulls}
+                    </div>
                   </div>
                 </div>
-                <div>
-                  <div className="text-[11px] text-[var(--solis-text-dim)]">预算</div>
-                  <div className="font-mono-num mt-1 text-lg font-semibold">
-                    {dpResult.totalBudgetPulls}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[11px] text-[var(--solis-text-dim)]">P80</div>
-                  <div className="font-mono-num mt-1 text-lg font-semibold text-[var(--solis-secondary)]">
-                    {dpResult.p80Pulls}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[11px] text-[var(--solis-text-dim)]">P95</div>
-                  <div className="font-mono-num mt-1 text-lg font-semibold text-orange-300">
-                    {dpResult.p95Pulls}
-                  </div>
+                <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                  <div
+                    className="h-full rounded-full transition-all duration-500"
+                    style={{
+                      width: `${Math.min(100, successPct)}%`,
+                      backgroundColor: successColor
+                    }}
+                  />
                 </div>
               </div>
             </div>
 
             <div className="lg:col-span-7">
-              <EChartCanvas option={cdfOption} height={210} />
+              <EChartCanvas option={cdfOption} height={218} />
             </div>
           </div>
         ) : (

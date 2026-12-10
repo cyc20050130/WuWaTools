@@ -11,7 +11,26 @@ import type {
 import type { ConnectorDescriptor, DataConnector } from './types'
 
 const GACHA_URL_REGEX =
-  /https:\/\/aki-gm-resources(?:-oversea)?\.aki-game\.(?:com|net)\/aki\/gacha\/index\.html#\/record[^\s"'<>]+/g
+  /https:\/\/aki-gm-resources(?:-oversea)?\.aki-game\.(?:com|net)\/aki\/gacha\/index\.html#\/record[^\s"'<>`\\]+/g
+
+const CN_SERVER_IDS = new Set([
+  '76402e5b20be2c39f095a152090afddc', // 官服 CN
+  '919752ae5ea09c1ced910dd668a63ffb' // Bilibili 服
+])
+
+/**
+ * 去除 UTF-8 / UTF-16LE BOM 并安全解码日志或 INI 文本
+ */
+function decodeTextBufferSafe(buf: Buffer): string {
+  if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) {
+    return buf.subarray(2).toString('utf16le').replace(/^\uFEFF/, '')
+  }
+  if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) {
+    return buf.subarray(3).toString('utf-8')
+  }
+  // 部分游戏日志可能包含偶发空字节，清理后再匹配
+  return buf.toString('utf-8').replace(/^\uFEFF/, '').replace(/\0/g, '')
+}
 
 export interface ParsedGachaUrlParams {
   rawUrl: string
@@ -25,35 +44,36 @@ export interface ParsedGachaUrlParams {
 }
 
 /**
- * 解析鸣潮唤取记录链接（兼容国服 & 国际服）
+ * 解析鸣潮唤取记录链接（兼容国服官服、B 服、WeGame 及国际服）
  */
 export function parseGachaRecordUrl(rawUrl: string): ParsedGachaUrlParams | null {
   try {
-    const trimmed = rawUrl.trim()
+    const trimmed = rawUrl
+      .trim()
+      .replace(/^\uFEFF/, '')
+      .replace(/^["'`(<[]+|["'`)>\],;]+$/g, '')
     const hashQueryIndex = trimmed.indexOf('?')
     if (hashQueryIndex < 0) return null
 
     const queryStr = trimmed.slice(hashQueryIndex + 1)
     const params = new URLSearchParams(queryStr)
-    const playerId = params.get('player_id') ?? ''
-    const svrId = params.get('svr_id') ?? ''
-    const recordId = params.get('record_id') ?? ''
-    const cardPoolId = params.get('resources_id') ?? ''
-    const languageCode = params.get('lang') ?? 'zh-Hans'
+    const playerId = (params.get('player_id') ?? '').trim()
+    const svrId = (params.get('svr_id') ?? '').trim()
+    const recordId = (params.get('record_id') ?? '').trim()
+    const cardPoolId = (params.get('resources_id') ?? '').trim()
+    const languageCode = (params.get('lang') ?? 'zh-Hans').trim()
+    const svrArea = (params.get('svr_area') ?? '').toLowerCase()
 
     if (!playerId || !recordId || !svrId) return null
 
+    const lower = trimmed.toLowerCase()
     const isGlobal =
-      trimmed.includes('oversea') ||
-      trimmed.includes('aki-game.net') ||
-      !['76402e5b20be2c39f095a152090afddc'].includes(svrId)
+      lower.includes('oversea') ||
+      lower.includes('aki-game.net') ||
+      svrArea === 'global' ||
+      (!lower.includes('aki-game.com') && !CN_SERVER_IDS.has(svrId))
 
-    const region: ServerRegion =
-      trimmed.includes('oversea') || trimmed.includes('aki-game.net')
-        ? 'global'
-        : isGlobal && !trimmed.includes('aki-game.com')
-          ? 'global'
-          : 'cn'
+    const region: ServerRegion = isGlobal ? 'global' : 'cn'
 
     const apiBase =
       region === 'global'
@@ -76,12 +96,19 @@ export function parseGachaRecordUrl(rawUrl: string): ParsedGachaUrlParams | null
 }
 
 /**
- * 从 Client.log 内容提取最新一条有效的唤取记录链接
+ * 从 Client.log 内容提取最新一条有效的唤取记录链接（倒序校验，跳过残缺链接）
  */
 export function extractLatestGachaUrlFromLog(logContent: string): string | null {
-  const matches = logContent.match(GACHA_URL_REGEX)
+  const clean = logContent.replace(/^\uFEFF/, '')
+  const matches = clean.match(GACHA_URL_REGEX)
   if (!matches || matches.length === 0) return null
-  return matches[matches.length - 1]
+  for (let i = matches.length - 1; i >= 0; i--) {
+    const candidate = matches[i].replace(/["'`)>\],;]+$/g, '')
+    if (parseGachaRecordUrl(candidate)) {
+      return candidate
+    }
+  }
+  return null
 }
 
 /**
@@ -111,28 +138,59 @@ export class LocalGameConnector implements DataConnector {
   discoverInstallations(): GameInstallInfo[] {
     const candidates: { dir: string; region: ServerRegion; source: 'registry' | 'scan' }[] = []
 
-    // 1. 查询 Windows 卸载注册表中的 Kuro Launcher / Wuthering Waves 安装路径
+    // 1. 查询 Windows 卸载注册表中的 Kuro Launcher / Wuthering Waves / WeGame / Bilibili 安装路径
     if (process.platform === 'win32') {
-      const regPaths = [
-        'HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\KRInstall Wuthering Waves',
-        'HKCU\\Software\\KuroGames\\Wuthering Waves',
-        'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Wuthering Waves'
+      const regQueries: { key: string; value: string; regionHint?: ServerRegion }[] = [
+        {
+          key: 'HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\KRInstall Wuthering Waves',
+          value: 'InstallPath',
+          regionHint: 'cn'
+        },
+        {
+          key: 'HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\KRInstall Wuthering Waves Overseas',
+          value: 'InstallPath',
+          regionHint: 'global'
+        },
+        {
+          key: 'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\KRInstall Wuthering Waves',
+          value: 'InstallPath',
+          regionHint: 'cn'
+        },
+        {
+          key: 'HKCU\\Software\\KuroGames\\Wuthering Waves',
+          value: 'InstallPath',
+          regionHint: 'cn'
+        },
+        {
+          key: 'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Wuthering Waves',
+          value: 'InstallPath'
+        },
+        {
+          key: 'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Wuthering Waves',
+          value: 'InstallLocation'
+        },
+        {
+          key: 'HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Wuthering Waves',
+          value: 'InstallLocation'
+        }
       ]
-      for (const regKey of regPaths) {
+      for (const q of regQueries) {
         try {
-          const out = execFileSync('reg', ['query', regKey, '/v', 'InstallPath'], {
+          const out = execFileSync('reg', ['query', q.key, '/v', q.value], {
             encoding: 'utf-8',
             timeout: 2000,
             windowsHide: true
           })
-          const match = out.match(/InstallPath\s+REG_SZ\s+(.+)/i)
+          const match = out.match(new RegExp(`${q.value}\\s+REG_\\w+\\s+(.+)`, 'i'))
           if (match?.[1]) {
-            const p = match[1].trim()
-            candidates.push({
-              dir: p,
-              region: p.toLowerCase().includes('oversea') ? 'global' : 'cn',
-              source: 'registry'
-            })
+            const p = match[1].trim().replace(/^"|"$/g, '')
+            if (p) {
+              candidates.push({
+                dir: p,
+                region: q.regionHint ?? (p.toLowerCase().includes('oversea') ? 'global' : 'cn'),
+                source: 'registry'
+              })
+            }
           }
         } catch {
           // key not present
@@ -140,15 +198,30 @@ export class LocalGameConnector implements DataConnector {
       }
     }
 
-    // 2. 扫描常见盘符安装目录（官方启动器、WeGame 国服、国际服）
-    const drives = ['C:', 'D:', 'E:', 'F:', 'G:']
+    // 2. 扫描常见盘符安装目录（官方启动器、WeGame 国服、Bilibili 服、Steam、Epic 国际服）
+    const drives = ['C:', 'D:', 'E:', 'F:', 'G:', 'H:'].filter((d) => {
+      try {
+        return fs.existsSync(`${d}\\`)
+      } catch {
+        return false
+      }
+    })
     const relativeTemplates: { rel: string; region: ServerRegion }[] = [
       { rel: 'Wuthering Waves\\Wuthering Waves Game', region: 'cn' },
       { rel: 'Program Files\\Wuthering Waves\\Wuthering Waves Game', region: 'cn' },
+      { rel: 'Program Files (x86)\\Wuthering Waves\\Wuthering Waves Game', region: 'cn' },
       { rel: 'WeGameApps\\rail_apps\\Wuthering Waves\\Wuthering Waves Game', region: 'cn' },
+      { rel: 'WeGameApps\\rail_apps\\鸣潮\\Wuthering Waves Game', region: 'cn' },
+      { rel: 'WeGameApps\\rail_apps\\Wuthering Waves(2002137)\\Wuthering Waves Game', region: 'cn' },
+      { rel: 'WeGame\\Wuthering Waves\\Wuthering Waves Game', region: 'cn' },
+      { rel: 'BiliGame\\Wuthering Waves\\Wuthering Waves Game', region: 'cn' },
+      { rel: 'Bilibili\\Wuthering Waves\\Wuthering Waves Game', region: 'cn' },
       { rel: 'Games\\Wuthering Waves\\Wuthering Waves Game', region: 'cn' },
       { rel: 'Wuthering Waves Overseas\\Wuthering Waves Game', region: 'global' },
-      { rel: 'Program Files\\Epic Games\\WutheringWaves\\Wuthering Waves Game', region: 'global' }
+      { rel: 'Program Files\\Wuthering Waves Overseas\\Wuthering Waves Game', region: 'global' },
+      { rel: 'Program Files\\Epic Games\\WutheringWaves\\Wuthering Waves Game', region: 'global' },
+      { rel: 'Program Files (x86)\\Steam\\steamapps\\common\\Wuthering Waves\\Wuthering Waves Game', region: 'global' },
+      { rel: 'SteamLibrary\\steamapps\\common\\Wuthering Waves\\Wuthering Waves Game', region: 'global' }
     ]
 
     for (const drive of drives) {
@@ -190,18 +263,29 @@ export class LocalGameConnector implements DataConnector {
     let logPath = ''
     let installPath = cleanPath
 
+    const candidateLogs: string[] = []
     if (cleanPath.toLowerCase().endsWith('.log') && fs.existsSync(cleanPath)) {
       logPath = cleanPath
+      candidateLogs.push(cleanPath)
       installPath = path.resolve(path.dirname(cleanPath), '../../..')
     } else {
-      const candidateLogs = [
+      const logRelativeCandidates = [
         path.join(cleanPath, 'Client', 'Saved', 'Logs', 'Client.log'),
-        path.join(cleanPath, 'Wuthering Waves Game', 'Client', 'Saved', 'Logs', 'Client.log')
+        path.join(cleanPath, 'Wuthering Waves Game', 'Client', 'Saved', 'Logs', 'Client.log'),
+        path.join(cleanPath, 'Client', 'Saved', 'Logs', 'Client-Win64-Shipping.log'),
+        path.join(cleanPath, 'Wuthering Waves Game', 'Client', 'Saved', 'Logs', 'Client-Win64-Shipping.log'),
+        path.join(cleanPath, 'Client', 'Binaries', 'Win64', 'ThirdParty', 'KrPcSdk_Global', 'KRSDKRes', 'KRSDKWebView', 'debug.log'),
+        path.join(cleanPath, 'Wuthering Waves Game', 'Client', 'Binaries', 'Win64', 'ThirdParty', 'KrPcSdk_Global', 'KRSDKRes', 'KRSDKWebView', 'debug.log')
       ]
-      for (const p of candidateLogs) {
+      for (const p of logRelativeCandidates) {
         if (fs.existsSync(p)) {
-          logPath = p
-          break
+          candidateLogs.push(p)
+          if (!logPath) {
+            logPath = p
+            if (p.includes(`${path.sep}Wuthering Waves Game${path.sep}`)) {
+              installPath = path.join(cleanPath, 'Wuthering Waves Game')
+            }
+          }
         }
       }
     }
@@ -220,25 +304,37 @@ export class LocalGameConnector implements DataConnector {
     let detectedGachaUrl: string | undefined
     let detectedRegion = regionHint
 
-    try {
-      // 仅读取尾部最多 6MB 内容避免大日志卡顿
-      const maxBytes = 6 * 1024 * 1024
-      const fd = fs.openSync(logPath, 'r')
-      const readLen = Math.min(stat.size, maxBytes)
-      const startPos = Math.max(0, stat.size - readLen)
-      const buf = Buffer.alloc(readLen)
-      fs.readSync(fd, buf, 0, readLen, startPos)
-      fs.closeSync(fd)
+    for (const candidateLog of candidateLogs) {
+      let fd: number | null = null
+      try {
+        const logStat = fs.statSync(candidateLog)
+        // 仅读取尾部最多 6MB 内容避免大日志卡顿，纯只读打开
+        const maxBytes = 6 * 1024 * 1024
+        fd = fs.openSync(candidateLog, 'r')
+        const readLen = Math.min(logStat.size, maxBytes)
+        const startPos = Math.max(0, logStat.size - readLen)
+        const buf = Buffer.alloc(readLen)
+        fs.readSync(fd, buf, 0, readLen, startPos)
 
-      const content = buf.toString('utf-8')
-      const url = extractLatestGachaUrlFromLog(content)
-      if (url) {
-        detectedGachaUrl = url
-        const parsed = parseGachaRecordUrl(url)
-        if (parsed) detectedRegion = parsed.region
+        const content = decodeTextBufferSafe(buf)
+        const url = extractLatestGachaUrlFromLog(content)
+        if (url) {
+          detectedGachaUrl = url
+          const parsed = parseGachaRecordUrl(url)
+          if (parsed) detectedRegion = parsed.region
+          break
+        }
+      } catch {
+        // 只读异常时优雅降级
+      } finally {
+        if (fd !== null) {
+          try {
+            fs.closeSync(fd)
+          } catch {
+            // ignore close error
+          }
+        }
       }
-    } catch {
-      // 只读异常时优雅降级
     }
 
     return {
@@ -314,7 +410,7 @@ export class LocalGameConnector implements DataConnector {
     for (const iniPath of iniCandidates) {
       if (fs.existsSync(iniPath)) {
         try {
-          const content = fs.readFileSync(iniPath, 'utf-8')
+          const content = decodeTextBufferSafe(fs.readFileSync(iniPath))
           graphics = this.parseGameUserSettingsIni(content, iniPath)
           break
         } catch {

@@ -7,12 +7,14 @@ import type { MotionQuality } from '@shared/types/domain'
  */
 export const SOLIS_SPRINGS = {
   snappy: { type: 'spring', stiffness: 460, damping: 34, mass: 0.8 } as Transition,
+  pill: { type: 'spring', stiffness: 420, damping: 32, mass: 0.72 } as Transition,
   smooth: { type: 'spring', stiffness: 300, damping: 28, mass: 0.9 } as Transition,
   gentle: { type: 'spring', stiffness: 210, damping: 24, mass: 1.0 } as Transition
 }
 
 export const SOLIS_EASINGS = {
   terminalOut: [0.16, 1, 0.3, 1] as const,
+  silk: [0.22, 1, 0.36, 1] as const,
   terminalInOut: [0.65, 0, 0.35, 1] as const
 }
 

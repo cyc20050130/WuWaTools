@@ -29,45 +29,84 @@ float hash(vec2 p) {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
 }
 
-float waveBand(vec2 uv, float freq, float speed, float amp, float yOffset, float width) {
-  float y = yOffset
-    + sin(uv.x * freq + u_time * speed) * amp
-    + cos(uv.x * (freq * 0.52) - u_time * (speed * 0.7)) * (amp * 0.45);
+vec2 hash2(vec2 p) {
+  return vec2(
+    fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123),
+    fract(sin(dot(p, vec2(269.5, 183.3))) * 43758.5453123)
+  );
+}
+
+float waveCurve(float x, float freq, float speed, float amp, float yOffset, float phase) {
+  return yOffset
+    + sin(x * freq + u_time * speed + phase) * amp
+    + cos(x * (freq * 0.54) - u_time * (speed * 0.68) + phase * 0.7) * (amp * 0.42);
+}
+
+float silkRibbon(vec2 uv, float freq, float speed, float amp, float yOffset, float width, float phase) {
+  float y = waveCurve(uv.x, freq, speed, amp, yOffset, phase);
   float d = abs(uv.y - y);
-  return width / (d + width * 1.45);
+  return width / (d + width * 1.48);
+}
+
+float starLayer(vec2 aspectUv, float scale, vec2 drift, float threshold, float size) {
+  vec2 p = aspectUv * scale + drift * u_time;
+  vec2 cell = floor(p);
+  vec2 f = fract(p);
+  vec2 rnd = hash2(cell);
+  float active = step(threshold, rnd.x);
+  vec2 center = 0.22 + 0.56 * rnd;
+  center.x += sin(u_time * (0.45 + rnd.y * 0.6) + rnd.x * 6.2831) * 0.08;
+  center.y += cos(u_time * (0.35 + rnd.x * 0.5) + rnd.y * 6.2831) * 0.08;
+  float d = length(f - center);
+  float twinkle = 0.42 + 0.58 * sin(u_time * (1.1 + rnd.y * 1.9) + rnd.x * 6.2831);
+  float core = smoothstep(size, 0.0, d);
+  float halo = exp(-d * 18.0) * 0.28;
+  return (core + halo) * active * twinkle;
 }
 
 void main() {
   vec2 uv = gl_FragCoord.xy / u_res.xy;
-  vec2 aspectUv = vec2(uv.x * (u_res.x / max(u_res.y, 1.0)), uv.y);
+  float aspect = u_res.x / max(u_res.y, 1.0);
+  vec2 aspectUv = vec2(uv.x * aspect, uv.y);
 
-  // 三层柔和 Solis 频率丝带（无刺眼波纹）
-  float b1 = waveBand(uv, 5.2, 0.45, 0.048, 0.22, 0.0042);
-  float b2 = waveBand(uv, 7.6, -0.36, 0.036, 0.26, 0.0032);
-  float b3 = waveBand(uv, 3.6, 0.26, 0.058, 0.18, 0.0055);
+  // 三层丝绸频率波（带极轻微色散层次，如透过磨砂玻璃的折射光带）
+  float b1Core = silkRibbon(uv, 4.9, 0.38, 0.046, 0.23, 0.0038, 0.0);
+  float b1Split = silkRibbon(uv, 4.9, 0.38, 0.046, 0.23 + 0.008, 0.0044, 0.14);
+
+  float b2Core = silkRibbon(uv, 7.2, -0.31, 0.034, 0.27, 0.0030, 1.1);
+  float b2Split = silkRibbon(uv, 7.2, -0.31, 0.034, 0.27 - 0.007, 0.0036, 1.26);
+
+  float b3 = silkRibbon(uv, 3.3, 0.22, 0.056, 0.17, 0.0056, 2.4);
 
   // 极柔和的鼠标漫射氛围微光（无同心圆环）
-  vec2 mAspect = vec2(u_mouse.x * (u_res.x / max(u_res.y, 1.0)), u_mouse.y);
+  vec2 mAspect = vec2(u_mouse.x * aspect, u_mouse.y);
   float md = length(aspectUv - mAspect);
-  float softGlow = exp(-md * 2.6) * 0.09;
+  float softGlow = exp(-md * 2.4) * 0.085;
 
   // 底部柔光呼吸场
-  float floorGlow = smoothstep(0.58, 0.0, uv.y) * 0.12;
+  float floorGlow = smoothstep(0.60, 0.0, uv.y) * 0.11;
 
-  // 极细微星尘点缀
-  vec2 cell = floor(aspectUv * 18.0);
-  vec2 f = fract(aspectUv * 18.0) - 0.5;
-  float rnd = hash(cell);
-  float twinkle = 0.5 + 0.5 * sin(u_time * (1.0 + rnd * 2.0) + rnd * 6.283);
-  float star = smoothstep(0.055, 0.0, length(f)) * step(0.93, rnd) * twinkle * 0.45;
+  // 两层视差漂浮星尘微粒（随主题主色与辅色柔和呼吸）
+  float starNear = starLayer(aspectUv, 13.0, vec2(-0.045, -0.075), 0.90, 0.052);
+  float starFar = starLayer(aspectUv, 21.0, vec2(0.025, -0.040), 0.92, 0.046);
+  float stars = starNear * 0.58 + starFar * 0.42;
+
+  vec3 pearl = mix(u_accent, vec3(1.0, 0.98, 0.92), 0.45);
+  vec3 prism = mix(u_accent, u_secondary, 0.52);
 
   vec3 col = vec3(0.0);
-  col += u_accent * (b1 * 0.36 + b3 * 0.18 + floorGlow * 1.1 + softGlow * 0.65 + star * 0.65);
-  col += u_secondary * (b2 * 0.30 + softGlow * 0.45 + star * 0.45);
+  col += u_accent * (b1Core * 0.34 + b3 * 0.18 + floorGlow * 1.05 + softGlow * 0.62 + starNear * 0.55);
+  col += u_secondary * (b2Core * 0.28 + b1Split * 0.12 + softGlow * 0.42 + starFar * 0.52);
+  col += prism * (b2Split * 0.11 + b3 * 0.06);
+  col += pearl * (pow(clamp(b1Core, 0.0, 1.0), 2.2) * 0.16 + stars * 0.22);
 
-  float alpha = clamp((b1 * 0.24 + b2 * 0.20 + b3 * 0.15 + softGlow + floorGlow + star * 0.45), 0.0, 0.58);
+  float alpha = clamp(
+    b1Core * 0.22 + b1Split * 0.07 + b2Core * 0.18 + b2Split * 0.06 + b3 * 0.14 + softGlow + floorGlow + stars * 0.42,
+    0.0,
+    0.58
+  );
   if (u_lightMode > 0.5) {
-    alpha *= 0.45;
+    alpha *= 0.42;
   }
 
   gl_FragColor = vec4(col, alpha);
@@ -177,8 +216,8 @@ export function ResonanceShaderCanvas({
 
     const readThemeColors = () => {
       const styles = getComputedStyle(document.documentElement)
-      const acc = styles.getPropertyValue('--solis-accent').trim() || '#eab308'
-      const sec = styles.getPropertyValue('--solis-secondary').trim() || '#2dd4bf'
+      const acc = styles.getPropertyValue('--solis-accent').trim() || '#e8c77b'
+      const sec = styles.getPropertyValue('--solis-secondary').trim() || '#5eead4'
       return {
         accent: hexToRgbNorm(acc),
         secondary: hexToRgbNorm(sec),

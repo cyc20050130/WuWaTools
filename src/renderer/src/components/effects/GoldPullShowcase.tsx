@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { motion, AnimatePresence } from 'motion/react'
 import { Sparkles, X } from 'lucide-react'
@@ -7,6 +7,101 @@ import { SOLIS_SPRINGS } from '@renderer/motion/tokens'
 import { useSolisStore } from '@renderer/store/useSolisStore'
 import { PITY_TIER_META } from '@shared/engines/gachaAnalytics'
 import type { FiveStarPullItem } from '@shared/types/domain'
+
+function HoloPullCard({
+  item,
+  avatarSrc,
+  tierColor,
+  onSelect
+}: {
+  item: FiveStarPullItem
+  avatarSrc?: string | null
+  tierColor: string
+  onSelect: () => void
+}) {
+  const cardRef = useRef<HTMLButtonElement | null>(null)
+  const [tilt, setTilt] = useState({ rx: 0, ry: 0, sx: 50, sy: 50, active: false })
+
+  const handleMove = useCallback((e: React.MouseEvent<HTMLButtonElement>) => {
+    const el = cardRef.current
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    const px = (e.clientX - rect.left) / Math.max(rect.width, 1)
+    const py = (e.clientY - rect.top) / Math.max(rect.height, 1)
+    setTilt({
+      rx: (0.5 - py) * 11,
+      ry: (px - 0.5) * 11,
+      sx: px * 100,
+      sy: py * 100,
+      active: true
+    })
+  }, [])
+
+  const handleLeave = useCallback(() => {
+    setTilt((prev) => ({ ...prev, rx: 0, ry: 0, active: false }))
+  }, [])
+
+  return (
+    <div style={{ perspective: '720px' }} className="h-full">
+      <button
+        ref={cardRef}
+        type="button"
+        onClick={onSelect}
+        onMouseMove={handleMove}
+        onMouseLeave={handleLeave}
+        style={{
+          transform: `rotateX(${tilt.rx.toFixed(2)}deg) rotateY(${tilt.ry.toFixed(2)}deg) translateZ(0)`,
+          transition: tilt.active
+            ? 'transform 90ms ease-out, border-color 200ms ease, background-color 200ms ease'
+            : 'transform 360ms cubic-bezier(0.22, 1, 0.36, 1), border-color 200ms ease, background-color 200ms ease',
+          transformStyle: 'preserve-3d'
+        }}
+        className="group relative flex h-full w-full items-center gap-2.5 overflow-hidden rounded-xl border border-[var(--solis-border-subtle)] bg-white/[0.03] p-2.5 text-left shadow-[inset_0_1px_0_rgba(255,255,255,0.1)] will-change-transform hover:border-[var(--solis-border)] hover:bg-white/[0.07]"
+      >
+        {/* 全息镜面高光层（随光标折射香槟金与薄雾青微光） */}
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 transition-opacity duration-300"
+          style={{
+            opacity: tilt.active ? 1 : 0,
+            background: `radial-gradient(120px circle at ${tilt.sx}% ${tilt.sy}%, rgba(232, 199, 123, 0.24), rgba(94, 234, 212, 0.10) 42%, transparent 72%)`
+          }}
+        />
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 transition-opacity duration-300"
+          style={{
+            opacity: tilt.active ? 0.65 : 0,
+            background: `linear-gradient(${115 + tilt.ry * 2.5}deg, transparent 22%, rgba(255, 255, 255, 0.14) 50%, transparent 78%)`
+          }}
+        />
+
+        {avatarSrc ? (
+          <img
+            src={avatarSrc}
+            alt={item.record.name}
+            className="relative z-10 h-10 w-10 shrink-0 rounded-lg object-cover object-top ring-1 ring-white/10"
+          />
+        ) : (
+          <div className="relative z-10 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-white/5 text-xs font-bold text-[var(--solis-accent)]">
+            5★
+          </div>
+        )}
+        <div className="relative z-10 min-w-0 flex-1">
+          <div className="truncate text-xs font-semibold">{item.record.name}</div>
+          <div className="mt-0.5 flex items-center gap-1.5 font-mono-num text-[11px]">
+            <span className="font-bold" style={{ color: tierColor }}>
+              {item.pity} 抽
+            </span>
+            {item.isOffBanner && (
+              <span className="text-[10px] text-rose-400">歪</span>
+            )}
+          </div>
+        </div>
+      </button>
+    </div>
+  )
+}
 
 interface GoldPullShowcaseProps {
   items: FiveStarPullItem[]
@@ -186,34 +281,13 @@ export function GoldPullShowcase({ items }: GoldPullShowcaseProps) {
             const tier = PITY_TIER_META[item.tier]
             const vis = resolveResonatorVisual(item.record.name, resonatorArtMap, skinEnabledMap)
             return (
-              <button
+              <HoloPullCard
                 key={`${item.record.id}_${idx}`}
-                onClick={() => triggerBurst(item)}
-                className="group relative flex items-center gap-2.5 overflow-hidden rounded-xl border border-[var(--solis-border-subtle)] bg-white/[0.03] p-2.5 text-left transition duration-200 hover:-translate-y-0.5 hover:border-[var(--solis-border)] hover:bg-white/[0.07]"
-              >
-                {vis.avatarSrc ? (
-                  <img
-                    src={vis.avatarSrc}
-                    alt={item.record.name}
-                    className="h-10 w-10 shrink-0 rounded-lg object-cover object-top"
-                  />
-                ) : (
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-white/5 text-xs font-bold text-[var(--solis-accent)]">
-                    5★
-                  </div>
-                )}
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-xs font-semibold">{item.record.name}</div>
-                  <div className="mt-0.5 flex items-center gap-1.5 font-mono-num text-[11px]">
-                    <span className="font-bold" style={{ color: tier.color }}>
-                      {item.pity} 抽
-                    </span>
-                    {item.isOffBanner && (
-                      <span className="text-[10px] text-rose-400">歪</span>
-                    )}
-                  </div>
-                </div>
-              </button>
+                item={item}
+                avatarSrc={vis.avatarSrc}
+                tierColor={tier.color}
+                onSelect={() => triggerBurst(item)}
+              />
             )
           })}
         </div>
