@@ -1,10 +1,4 @@
-import fs from 'fs'
-import os from 'os'
-import path from 'path'
-import { afterAll, describe, expect, it } from 'vitest'
-import { LocalGameConnector } from '../src/main/connectors/localGameConnector'
-import { AtomicProfileStore } from '../src/main/storage/profileStore'
-import { createDemoProfiles } from '../src/shared/data/demoProfiles'
+import { describe, expect, it } from 'vitest'
 import {
   RESONATOR_CATALOG,
   SONATA_SETS,
@@ -36,13 +30,6 @@ import type {
   ResonatorBuild,
   SubstatKey
 } from '../src/shared/types/domain'
-
-const tempDirs: string[] = []
-afterAll(() => {
-  for (const d of tempDirs) {
-    if (fs.existsSync(d)) fs.rmSync(d, { recursive: true, force: true })
-  }
-})
 
 function makePrng(seed: number): () => number {
   let s = seed >>> 0
@@ -143,7 +130,6 @@ describe('Performance Benchmarks (Heavy Production Workloads)', () => {
     }
 
     let sink = 0
-    // Strictly 0%-cache-hit cold algorithmic benchmark (cycles unique (g, pc, pw) pairs across every round)
     let coldCursor = 0
     const coldMs = measureMedianMs(() => {
       for (let i = 0; i < 50; i++) {
@@ -238,7 +224,7 @@ describe('Performance Benchmarks (Heavy Production Workloads)', () => {
     expect(tryOnMs).toBeLessThan(10)
   })
 
-  it('benchmarks Catalog Lookups, AtomicProfileStore RAM cache & Client.log 20MB tail scan', () => {
+  it('benchmarks Catalog Lookups: 150,000 O(1) resonator & weapon lookups', () => {
     const ids = ['cartethyia', 'jinhsi', 'baizhi', 'lingyang', 'unknown_id']
     const names = ['卡提希娅', '今汐', '白芷', '凌阳', '未知']
     const weaps = ['不屈命定之冠', '裁春', '华彩乐段', '奇幻变奏', '未知武器']
@@ -252,57 +238,7 @@ describe('Performance Benchmarks (Heavy Production Workloads)', () => {
       }
     }, 7, 1)
 
-    // AtomicProfileStore: 100x getProfile on 1,280-record profile (RAM cache vs raw disk JSON.parse)
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wuwa-bench-'))
-    tempDirs.push(tmp)
-    const store = new AtomicProfileStore(tmp)
-    const [cn] = createDemoProfiles()
-    const realProfile = { ...cn, uid: '109900001', isDemo: false }
-    store.saveProfile(realProfile, { createSnapshot: false })
-    const profileFile = path.join(tmp, 'profiles', '109900001', 'profile.json')
-
-    const diskRead100xMs = measureMedianMs(() => {
-      for (let i = 0; i < 100; i++) {
-        const p = JSON.parse(fs.readFileSync(profileFile, 'utf-8')) as typeof realProfile
-        sink += p.records.length
-      }
-    }, 5, 1)
-
-    const cacheRead100xMs = measureMedianMs(() => {
-      for (let i = 0; i < 100; i++) {
-        const p = store.getProfile('109900001')
-        sink += p?.records.length ?? 0
-      }
-    }, 7, 1)
-
-    // LocalGameConnector: 20MB Client.log tail-chunk scan vs naive full-file readFileSync
-    const logDir = path.join(tmp, 'Client', 'Saved', 'Logs')
-    fs.mkdirSync(logDir, { recursive: true })
-    const logPath = path.join(logDir, 'Client.log')
-    const fillerLine = '[2026-12-10 12:00:00][LogTemp] Normal frame tick diagnostic payload 0123456789abcdef\n'
-    const chunk = Buffer.from(fillerLine.repeat(12_000)) // ~1MB
-    const fd = fs.openSync(logPath, 'w')
-    for (let i = 0; i < 20; i++) fs.writeSync(fd, chunk)
-    const validUrl =
-      'https://aki-gm-resources.aki-game.com/aki/gacha/index.html#/record?svr_id=76402e5b20be2c39f095a152090afddc&player_id=108429301&lang=zh-Hans&record_id=benchrec99&resources_id=res1'
-    fs.writeSync(fd, Buffer.from(`[2026-12-10 15:00:00] open: "${validUrl}"\n`))
-    fs.closeSync(fd)
-
-    const fullLogScanMs = measureMedianMs(() => {
-      const full = fs.readFileSync(logPath, 'utf-8')
-      sink += full.includes('record_id=benchrec99') ? 1 : 0
-    }, 5, 1)
-
-    const connector = new LocalGameConnector()
-    const tailLogScanMs = measureMedianMs(() => {
-      const info = connector.inspectDirectory(tmp, 'cn', 'manual')
-      sink += info.detectedGachaUrl ? 1 : 0
-    }, 5, 1)
-
-    console.log(
-      `[BENCH] Catalog (150k): ${lookupMs.toFixed(3)}ms | ProfileStore 100x: disk=${diskRead100xMs.toFixed(3)}ms vs cache=${cacheRead100xMs.toFixed(3)}ms (${(diskRead100xMs / Math.max(cacheRead100xMs, 0.001)).toFixed(1)}x) | Client.log 20MB: full=${fullLogScanMs.toFixed(3)}ms vs tail=${tailLogScanMs.toFixed(3)}ms (${(fullLogScanMs / Math.max(tailLogScanMs, 0.001)).toFixed(1)}x) | sink=${sink}`
-    )
-    expect(cacheRead100xMs).toBeLessThan(diskRead100xMs / 20)
-    expect(tailLogScanMs).toBeLessThan(fullLogScanMs)
+    console.log(`[BENCH] Catalog Lookups (150k): ${lookupMs.toFixed(3)}ms | sink=${sink}`)
+    expect(lookupMs).toBeLessThan(20)
   })
 })

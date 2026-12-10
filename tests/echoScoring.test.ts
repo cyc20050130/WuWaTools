@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createDemoProfiles } from '../src/shared/data/demoProfiles'
+import { createDemoProfiles } from './fixtures/demoProfiles'
 import { getResonatorById } from '../src/shared/data/wuwaCatalog'
 import {
   compareEmbryoTryOn,

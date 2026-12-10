@@ -198,3 +198,99 @@ export interface ResonatorArtEntry {
 }
 
 export type ResonatorArtMap = Record<string, ResonatorArtEntry>
+
+export type ConnectorKind = 'local-game' | 'gacha-api' | 'kuro-bbs' | 'universal-io'
+export type ExportFormat = 'json' | 'wwgf' | 'uigf_v4' | 'csv'
+
+export interface ConnectorDescriptor {
+  id: string; kind: ConnectorKind; name: string; description: string
+  regions: ServerRegion[]; readOnly: boolean; capabilities: string[]
+}
+
+export interface KuroSyncResult {
+  success: boolean; message: string; uid?: string; roleName?: string
+  importedEchoes: EchoItem[]; importedBuilds: Record<string, ResonatorBuild>
+  syncedResonators?: SyncedResonatorSummary[]; rawRoleCount?: number
+}
+
+export interface GitHubReleaseInfo {
+  checked: boolean; hasUpdate: boolean; currentVersion: string; latestVersion: string
+  releaseName?: string; releaseUrl?: string; downloadUrl?: string; assetName?: string
+  assetSize?: number; publishedAt?: string; notes?: string; repoSlug: string; error?: string
+}
+
+export interface UpdateDownloadProgress {
+  percent: number; transferred: number; total: number
+  status: 'downloading' | 'launching' | 'error'; message?: string
+}
+
+export interface SolisFileResult { success: boolean; filePath?: string; message: string }
+export interface SolisArtResult { success: boolean; message: string; entry?: ResonatorArtEntry }
+
+export interface SolisApi {
+  windowMinimize: () => Promise<void>
+  windowMaximize: () => Promise<boolean>
+  windowClose: () => Promise<void>
+  listConnectors: () => Promise<ConnectorDescriptor[]>
+
+  listProfiles: () => Promise<{ activeUid: string; profiles: ProfileSummary[] }>
+  getProfile: (uid?: string) => Promise<UidProfile | null>
+  switchProfile: (uid: string) => Promise<UidProfile | null>
+  saveProfile: (profile: UidProfile, createSnapshot?: boolean, reason?: string) => Promise<{ profile: UidProfile | null; snapshot: SnapshotMeta | null }>
+  createProfile: (params: { uid: string; label: string; region: ServerRegion }) => Promise<UidProfile>
+  deleteProfile: (uid: string) => Promise<{ ok: boolean; activeUid: string }>
+  clearDemoProfiles: () => Promise<{ removed: number; activeUid: string; profiles: ProfileSummary[] }>
+
+  listSnapshots: (uid: string) => Promise<SnapshotMeta[]>
+  createSnapshot: (uid: string, reason: string) => Promise<SnapshotMeta | null>
+  restoreSnapshot: (uid: string, snapshotId: string) => Promise<UidProfile | null>
+
+  getAppearance: () => Promise<AppearanceSettings>
+  saveAppearance: (settings: AppearanceSettings) => Promise<AppearanceSettings>
+  pickWallpaper: () => Promise<string | null>
+
+  getHotRules: () => Promise<HotRulesBundle>
+  saveHotRules: (bundle: HotRulesBundle) => Promise<HotRulesBundle>
+  importHotRulesFile: () => Promise<HotRulesBundle | null>
+
+  discoverGameInstalls: () => Promise<GameInstallInfo[]>
+  pickGameDirectory: () => Promise<GameInstallInfo | null>
+  readGameEnvironment: (installPath: string, region?: ServerRegion) => Promise<GameEnvironmentSnapshot>
+  openFolder: (folderPath: string) => Promise<boolean>
+  fetchGachaByUrl: (rawUrl: string) => Promise<ImportResult>
+  onImportProgress: (callback: (ev: ImportProgressEvent) => void) => () => void
+
+  setClipboardWatch: (enabled: boolean) => Promise<boolean>
+  onClipboardUrlDetected: (cb: (data: { rawUrl: string; uid: string; region: ServerRegion }) => void) => () => void
+
+  importGachaText: (params: { text: string; fileName?: string; targetUid?: string }) => Promise<ImportResult>
+  openImportDialog: (targetUid?: string) => Promise<ImportResult>
+  exportGacha: (uid: string, format: ExportFormat) => Promise<SolisFileResult>
+  savePngDataUrl: (dataUrl: string, defaultName: string) => Promise<SolisFileResult>
+  copyPngToClipboard: (dataUrl: string) => Promise<boolean>
+
+  getKuroStatus: () => Promise<KuroBbsStatus>
+  saveKuroToken: (params: { token: string; devCode?: string; uid?: string }) => Promise<KuroBbsStatus>
+  clearKuroToken: () => Promise<KuroBbsStatus>
+  fetchKuroWidget: (uid?: string) => Promise<{ success: boolean; message: string; uid?: string; profileCreated?: boolean; widget?: KuroWidgetSummary }>
+  importKuroWidgetJson: (uid: string, jsonText: string) => Promise<{ success: boolean; uid?: string; message: string; widget?: KuroWidgetSummary }>
+  openKuroLoginWindow: (uid?: string) => Promise<{ success: boolean; message: string; hasToken?: boolean }>
+  syncKuroResonators: (uid?: string) => Promise<KuroSyncResult>
+  importKuroJsonPayload: (uid: string, jsonText: string) => Promise<KuroSyncResult>
+
+  getAllResonatorArt: () => Promise<ResonatorArtMap>
+  importArtFromPixivOrUrl: (params: { resonatorId: string; slot: 'avatar' | 'splash'; input: string }) => Promise<SolisArtResult>
+  pickLocalCharacterArt: (params: { resonatorId: string; slot: 'avatar' | 'splash' }) => Promise<SolisArtResult>
+  clearResonatorArt: (resonatorId: string, slot?: 'avatar' | 'splash') => Promise<ResonatorArtMap>
+
+  checkForUpdates: () => Promise<GitHubReleaseInfo>
+  downloadAndInstallUpdate: (downloadUrl: string, assetName: string) => Promise<SolisFileResult>
+  onUpdateProgress: (callback: (p: UpdateDownloadProgress) => void) => () => void
+  openExternalUrl: (url: string) => Promise<boolean>
+}
+
+declare global {
+  interface Window {
+    solisApi?: SolisApi
+  }
+}

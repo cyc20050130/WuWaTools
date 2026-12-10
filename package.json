@@ -1,76 +1,26 @@
 {
   "name": "wuwa-tools",
-  "version": "0.9.0-beta",
+  "version": "1.0.0-beta.1",
   "description": "WuWa Tools · 鸣潮本地频率终端",
   "author": "cyc20050130",
   "repository": {
     "type": "git",
     "url": "https://github.com/cyc20050130/WuWaTools.git"
   },
-  "main": "./out/main/index.js",
   "scripts": {
-    "dev": "electron-vite dev",
-    "build": "electron-vite build",
-    "preview": "electron-vite preview",
-    "pack:win": "electron-vite build && electron-builder --win --publish never",
-    "typecheck:node": "tsc --noEmit -p tsconfig.node.json --composite false",
-    "typecheck:web": "tsc --noEmit -p tsconfig.web.json --composite false",
-    "typecheck": "npm run typecheck:node && npm run typecheck:web",
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.web.json --composite false",
     "test": "vitest run",
-    "test:watch": "vitest"
-  },
-  "build": {
-    "appId": "com.solis.wuwatools",
-    "productName": "WuWa Tools",
-    "directories": {
-      "output": "dist"
-    },
-    "files": [
-      "out/**/*"
-    ],
-    "extraResources": [
-      {
-        "from": "build/icon.ico",
-        "to": "icon.ico"
-      },
-      {
-        "from": "build/icon.png",
-        "to": "app-icon.png"
-      }
-    ],
-    "asar": true,
-    "afterPack": "scripts/afterPackIcon.cjs",
-    "publish": [
-      {
-        "provider": "github",
-        "owner": "cyc20050130",
-        "repo": "WuWaTools"
-      }
-    ],
-    "win": {
-      "target": [
-        "nsis",
-        "dir"
-      ],
-      "executableName": "WuWa Tools",
-      "icon": "build/icon.ico",
-      "signAndEditExecutable": false
-    },
-    "nsis": {
-      "oneClick": false,
-      "perMachine": true,
-      "allowToChangeInstallationDirectory": true,
-      "runAfterFinish": false,
-      "createDesktopShortcut": true,
-      "createStartMenuShortcut": true,
-      "shortcutName": "WuWa Tools",
-      "installerIcon": "build/icon.ico",
-      "uninstallerIcon": "build/icon.ico",
-      "artifactName": "WuWa Tools Setup ${version}.${ext}"
-    }
+    "test:watch": "vitest",
+    "tauri": "tauri",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build --bundles nsis"
   },
   "dependencies": {
     "@tanstack/react-virtual": "^3.13.0",
+    "@tauri-apps/api": "^2.2.0",
     "echarts": "^5.6.0",
     "html-to-image": "^1.11.13",
     "lucide-react": "^0.475.0",
@@ -81,14 +31,11 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.0.0",
+    "@tauri-apps/cli": "^2.2.0",
     "@types/node": "^22.13.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^4.3.4",
-    "electron": "^35.0.0",
-    "electron-builder": "^26.18.0",
-    "electron-vite": "^3.1.0",
-    "rcedit": "^5.0.2",
     "tailwindcss": "^4.0.0",
     "typescript": "^5.7.0",
     "vite": "^6.2.0",

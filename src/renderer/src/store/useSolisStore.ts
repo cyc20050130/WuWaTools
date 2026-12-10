@@ -2,11 +2,10 @@ import { create } from 'zustand'
 import { DEFAULT_VERSION_WINDOWS } from '@shared/data/wuwaCatalog'
 import type {
   AppearanceSettings, EchoItem, EchoWeightConfig, GameEnvironmentSnapshot, GameInstallInfo,
-  HotRulesBundle, ImportProgressEvent, ImportResult, KuroBbsStatus, KuroWidgetSummary,
-  PlannerInput, ProfileSummary, ResonatorArtEntry, ResonatorArtMap, ResonatorBuild,
-  SnapshotMeta, UidProfile, ViewTab
+  GitHubReleaseInfo, HotRulesBundle, ImportProgressEvent, ImportResult, KuroBbsStatus,
+  KuroWidgetSummary, PlannerInput, ProfileSummary, ResonatorArtEntry, ResonatorArtMap,
+  ResonatorBuild, SnapshotMeta, UidProfile, UpdateDownloadProgress, ViewTab
 } from '@shared/types/domain'
-import type { GitHubReleaseInfo, UpdateDownloadProgress } from '../../../main/connectors/updateConnector'
 
 const FALLBACK_APPEARANCE: AppearanceSettings = {
   themeId: 'solis-obsidian', syncSystemTheme: false, cornerStyle: 'rounded', customAccent: null,

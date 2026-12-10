@@ -1,0 +1,588 @@
+use crate::http::{is_network_error, is_timeout_error, parse_json_field, strip_bom, HttpClients, CHROME_UA};
+use crate::models::{
+    EchoItem, EchoSubstat, KuroBbsStatus, KuroSyncResult, KuroWidgetResponse, KuroWidgetSummary,
+    ResonatorBuild, SyncedResonatorSummary, UidProfile,
+};
+use crate::storage::{now_iso, random_hex_20, CredentialVault};
+use chrono::{Datelike, DateTime, Duration as ChronoDuration, SecondsFormat, Utc};
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue, CONTENT_TYPE, ORIGIN, REFERER, USER_AGENT};
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
+use std::time::Duration;
+
+pub const KURO_API_BASE: &str = "https://api.kurobbs.com";
+const DEFAULT_CN_SERVER_ID: &str = "76402e5b20be2c39f095a152090afddc";
+const MAX_SAFE_TS_MS: f64 = 8.64e15;
+
+static FALLBACK_DEV_CODE: OnceLock<String> = OnceLock::new();
+
+// (id, name, element, default_set, signature_weapon)
+type CatEntry = (&'static str, &'static str, &'static str, &'static str, Option<&'static str>);
+const RESONATOR_CATALOG: &[CatEntry] = &[
+    ("cartethyia", "卡提希娅", "aero", "愿戴荣光之旅", Some("不屈命定之冠")),
+    ("camellya", "椿", "havoc", "沉日劫明", Some("裁春")),
+    ("carlotta", "珂莱塔", "glacio", "凌冽决断之心", Some("死与舞")),
+    ("jinhsi", "今汐", "spectro", "浮星祛暗", Some("时和岁稔")),
+    ("shorekeeper", "守岸人", "spectro", "隐世回光", Some("星序协响")),
+    ("changli", "长离", "fusion", "熔山裂谷", Some("赫奕流明")),
+    ("zani", "赞妮", "spectro", "此间永驻之光", Some("焰光裁定")),
+    ("phoebe", "菲比", "spectro", "此间永驻之光", Some("和光回唱")),
+    ("brant", "布兰特", "fusion", "无惧浪涛之勇", Some("不灭航路")),
+    ("ciaccona", "夏空", "aero", "流云逝尽之空", Some("林间的咏叹调")),
+    ("jiyan", "忌炎", "aero", "啸谷长风", Some("苍鳞千嶂")),
+    ("yinlin", "吟霖", "electro", "彻空冥雷", Some("掣傀之手")),
+    ("xiangliyao", "相里要", "electro", "彻空冥雷", Some("诸方玄枢")),
+    ("zhezhi", "折枝", "glacio", "轻云出月", Some("琼枝冰绡")),
+    ("cantarella", "坎特蕾拉", "havoc", "幽夜隐匿之帷", Some("海的呢喃")),
+    ("roccia", "洛可可", "havoc", "幽夜隐匿之帷", Some("悲喜剧")),
+    ("verina", "维里奈", "spectro", "隐世回光", None),
+    ("encore", "安可", "fusion", "熔山裂谷", None),
+    ("jianxin", "鉴心", "aero", "轻云出月", None),
+    ("calcharo", "卡卡罗", "electro", "彻空冥雷", None),
+    ("lingyang", "凌阳", "glacio", "凝夜白霜", None),
+    ("sanhua", "散华", "glacio", "轻云出月", None),
+    ("mortefi", "莫特斐", "fusion", "轻云出月", None),
+    ("danjin", "丹瑾", "havoc", "沉日劫明", None),
+    ("baizhi", "白芷", "glacio", "隐世回光", None),
+];
+
+fn map_substat(label: &str, has_pct: bool) -> Option<&'static str> {
+    if has_pct {
+        match label { "攻击" => return Some("atk_pct"), "生命" => return Some("hp_pct"), "防御" => return Some("def_pct"), _ => {} }
+    }
+    match label {
+        "暴击" | "暴击率" => Some("crit_rate"), "暴击伤害" => Some("crit_dmg"),
+        "攻击百分比" | "攻击%" => Some("atk_pct"), "攻击" => Some("atk_flat"),
+        "生命百分比" | "生命%" => Some("hp_pct"), "生命" => Some("hp_flat"),
+        "防御百分比" | "防御%" => Some("def_pct"), "防御" => Some("def_flat"),
+        "共鸣效率" => Some("energy_regen"), "普攻伤害加成" => Some("basic_dmg"),
+        "重击伤害加成" => Some("heavy_dmg"), "共鸣技能伤害加成" => Some("skill_dmg"),
+        "共鸣解放伤害加成" => Some("liberation_dmg"), _ => None,
+    }
+}
+
+fn map_mainstat(label: &str) -> &'static str {
+    match label {
+        "暴击" | "暴击率" => "crit_rate", "暴击伤害" => "crit_dmg", "攻击" => "atk_pct",
+        "生命" => "hp_pct", "防御" => "def_pct", "共鸣效率" => "energy_regen",
+        "治疗效果加成" => "healing_bonus", "气动伤害加成" => "aero_dmg", "衍射伤害加成" => "spectro_dmg",
+        "湮灭伤害加成" => "havoc_dmg", "热熔伤害加成" => "fusion_dmg", "冷凝伤害加成" => "glacio_dmg",
+        "导电伤害加成" => "electro_dmg", _ => "crit_rate",
+    }
+}
+
+fn norm_name(s: &str) -> String {
+    s.chars()
+        .filter(|c| !c.is_whitespace() && !matches!(c, '·' | '・' | '•' | '(' | ')' | '（' | '）' | '-' | '_'))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn match_resonator(role_name: &str) -> Option<&'static CatEntry> {
+    if let Some(exact) = RESONATOR_CATALOG.iter().find(|r| r.1 == role_name) {
+        return Some(exact);
+    }
+    let n = norm_name(role_name);
+    (!n.is_empty()).then(|| RESONATOR_CATALOG.iter().find(|r| norm_name(r.1) == n || norm_name(r.0) == n)).flatten()
+}
+
+fn to_f64(raw: Option<&Value>, fallback: f64) -> f64 {
+    match raw {
+        Some(Value::Number(n)) => n.as_f64(),
+        Some(Value::String(s)) => {
+            let clean: String = s.trim().chars().filter(|c| !matches!(c, '%' | ',' | '+')).collect();
+            clean.parse::<f64>().ok()
+        }
+        _ => None,
+    }
+    .filter(|x| x.is_finite())
+    .unwrap_or(fallback)
+}
+
+fn to_u32(raw: Option<&Value>, fallback: u32) -> u32 {
+    let v = to_f64(raw, fallback as f64);
+    if v.is_finite() && v >= 0.0 { v.round().min(u32::MAX as f64) as u32 } else { fallback }
+}
+
+fn val_str(v: Option<&Value>) -> Option<String> {
+    match v {
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(Value::Number(n)) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+/// Rejects sentinel/garbage tokens (`null`, `undefined`, `bearer null*`, `bearer undefined*`, `<16` chars).
+pub fn is_valid_captured_token(val: &str) -> bool {
+    let clean = val.trim();
+    if clean.chars().count() < 16 {
+        return false;
+    }
+    let l = clean.to_ascii_lowercase();
+    l != "null" && l != "undefined" && !l.starts_with("bearer null") && !l.starts_with("bearer undefined")
+}
+
+/// Idempotently merges KuroBBS synced echoes/builds, replacing only `kuro_*` echoes of synced resonators.
+pub fn apply_kuro_sync_to_profile(profile: &UidProfile, res: &KuroSyncResult) -> UidProfile {
+    let synced: HashSet<&str> = res.imported_builds.keys().map(String::as_str).collect();
+    let mut next = profile.clone();
+    let mut echoes = res.imported_echoes.clone();
+    echoes.extend(profile.echo_inventory.iter().filter(|e| {
+        !(e.id.starts_with("kuro_") && e.equipped_by.as_deref().map(|id| synced.contains(id)).unwrap_or(false))
+    }).cloned());
+    next.echo_inventory = echoes;
+    for (k, v) in &res.imported_builds {
+        next.builds.insert(k.clone(), v.clone());
+    }
+    if res.synced_resonators.is_some() {
+        next.synced_resonators = res.synced_resonators.clone();
+    }
+    next
+}
+
+fn classify_api_error(code: Option<i64>, msg: Option<&str>, http_status: Option<u16>) -> String {
+    let m = msg.unwrap_or("");
+    let ml = m.to_ascii_lowercase();
+    if matches!(http_status, Some(401 | 403)) || matches!(code, Some(220 | 221 | 401)) {
+        return "库街区登录凭证已过期，请点击「网页一键登录」重新获取 Token。".into();
+    }
+    if http_status == Some(429) || code == Some(429) || m.contains("频繁") || m.contains("限流") || ml.contains("rate") {
+        return "库街区请求过于频繁，请等待片刻后再重试。".into();
+    }
+    if !m.is_empty() && (["登录", "失效", "过期", "未认证"].iter().any(|k| m.contains(k)) || ml.contains("token")) {
+        return "库街区登录状态已失效，请重新登录后再试。".into();
+    }
+    if !m.is_empty() && (["风控", "验证", "安全"].iter().any(|k| m.contains(k)) || ml.contains("captcha")) {
+        return "触发库街区安全校验，建议稍后重试或使用离线 JSON 导入。".into();
+    }
+    if let Some(st) = http_status {
+        if st >= 500 { return format!("库街区服务器暂时不可用 (HTTP {st})，请稍后重试。"); }
+        if st >= 400 { return format!("库街区接口返回 HTTP {st}，请检查网络或重新登录。"); }
+    }
+    let cl = code.map(|c| c.to_string()).unwrap_or_else(|| "ERR".into());
+    if !m.is_empty() { format!("库街区返回 ({cl})：{m}") } else { format!("库街区接口返回异常 ({cl})，请重新登录后重试。") }
+}
+
+fn classify_fetch_err(err: &reqwest::Error, ctx: &str) -> String {
+    if is_timeout_error(err) { format!("{ctx}超时，请检查网络连接或关闭异常代理后重试。") }
+    else if is_network_error(err) { "无法连接库街区服务器，请检查网络连接后重试。".into() }
+    else { format!("{ctx}失败，请稍后重试或使用离线 JSON 导入。") }
+}
+
+fn fail_widget(uid: Option<String>, message: impl Into<String>) -> KuroWidgetResponse {
+    KuroWidgetResponse { success: false, message: message.into(), uid, profile_created: None, widget: None }
+}
+
+fn fail_sync(uid: Option<String>, role_name: Option<String>, message: impl Into<String>) -> KuroSyncResult {
+    KuroSyncResult {
+        success: false, message: message.into(), uid, role_name,
+        imported_echoes: Vec::new(), imported_builds: HashMap::new(), synced_resonators: None, raw_role_count: None,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KuroSource { H5, Ios, Android }
+impl KuroSource {
+    pub fn as_str(&self) -> &'static str {
+        match self { Self::H5 => "h5", Self::Ios => "ios", Self::Android => "android" }
+    }
+}
+
+struct ApiRes { ok: bool, http_status: u16, code: Option<i64>, msg: Option<String>, data: Option<Value> }
+struct BoundRole { role_id: String, server_id: String, role_name: Option<String> }
+
+fn resolve_dev_code(dev_code: Option<&str>) -> String {
+    if let Some(c) = dev_code.map(str::trim).filter(|s| !s.is_empty() && !s.to_ascii_uppercase().starts_with("SOLIS")) {
+        return c.to_string();
+    }
+    FALLBACK_DEV_CODE.get_or_init(random_hex_20).clone()
+}
+
+fn put_hdr(map: &mut HeaderMap, key: &'static str, val: &str) {
+    if let (Ok(k), Ok(v)) = (HeaderName::from_bytes(key.as_bytes()), HeaderValue::from_str(val)) {
+        map.insert(k, v);
+    }
+}
+
+const SRC_H5_FIRST: &[KuroSource] = &[KuroSource::H5, KuroSource::Ios, KuroSource::Android];
+const SRC_IOS_FIRST: &[KuroSource] = &[KuroSource::Ios, KuroSource::Android, KuroSource::H5];
+
+pub struct KuroBbsConnector;
+
+impl KuroBbsConnector {
+    pub fn get_status(&self, vault: &CredentialVault) -> KuroBbsStatus {
+        let c = vault.get_kuro_credentials();
+        let has_token = c.kuro_bbs_token.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false);
+        KuroBbsStatus {
+            has_token, bound_uid: c.kuro_bbs_uid, last_sync_at: c.last_sync_at, endpoint: KURO_API_BASE.into(),
+            note: if has_token { "Token 已通过 Windows DPAPI 加密保存于本地。" } else { "尚未绑定库街区 Token；可随时配置同步或使用本地声骸录入。" }.into(),
+        }
+    }
+
+    pub fn save_token(&self, vault: &CredentialVault, token: &str, dev_code: Option<&str>, uid: Option<&str>) -> KuroBbsStatus {
+        let _ = vault.save_kuro_credentials(token, dev_code, uid);
+        self.get_status(vault)
+    }
+
+    pub fn clear_token(&self, vault: &CredentialVault) -> KuroBbsStatus {
+        vault.clear_kuro_credentials();
+        self.get_status(vault)
+    }
+
+    /// Pure source-isolated headers: `ios`/`android` omit `Origin`/`Referer`; `devCode`/`did` are 40-char hex, never `SOLIS-*`.
+    pub fn build_headers(&self, token: &str, dev_code: Option<&str>, bat: Option<&str>, source: KuroSource) -> HeaderMap {
+        let dc = resolve_dev_code(dev_code);
+        let mut h = HeaderMap::new();
+        put_hdr(&mut h, "source", source.as_str());
+        put_hdr(&mut h, "token", token.trim());
+        put_hdr(&mut h, "devcode", &dc);
+        put_hdr(&mut h, "did", &dc);
+        if let Some(b) = bat.map(str::trim).filter(|s| !s.is_empty()) {
+            put_hdr(&mut h, "b-at", b);
+        }
+        h.insert(CONTENT_TYPE, HeaderValue::from_static("application/x-www-form-urlencoded;charset=UTF-8"));
+        match source {
+            KuroSource::Ios => {
+                put_hdr(&mut h, "version", "2.2.0");
+                h.insert(USER_AGENT, HeaderValue::from_static("KuroGameBox/2.2.0 (iPhone; iOS 17.5; Scale/3.00)"));
+            }
+            KuroSource::Android => {
+                put_hdr(&mut h, "version", "2.2.0");
+                h.insert(USER_AGENT, HeaderValue::from_static("okhttp/3.11.0"));
+            }
+            KuroSource::H5 => {
+                h.insert(ORIGIN, HeaderValue::from_static("https://www.kurobbs.com"));
+                h.insert(REFERER, HeaderValue::from_static("https://www.kurobbs.com/"));
+                h.insert(USER_AGENT, HeaderValue::from_static(CHROME_UA));
+            }
+        }
+        h
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn post_api(
+        &self, http: &HttpClients, api_base: &str, endpoint: &str, form: &[(&str, &str)],
+        token: &str, dev_code: Option<&str>, bat: Option<&str>, timeout_secs: u64, sources: &[KuroSource],
+    ) -> Result<ApiRes, reqwest::Error> {
+        let client = http.direct_client();
+        let url = format!("{}{}", api_base.trim_end_matches('/'), endpoint);
+        let body = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(form.iter().copied()).finish();
+        let mut last = ApiRes { ok: false, http_status: 0, code: None, msg: None, data: None };
+        for &src in sources {
+            let resp = client.post(&url).timeout(Duration::from_secs(timeout_secs))
+                .headers(self.build_headers(token, dev_code, bat, src)).body(body.clone()).send().await?;
+            let status = resp.status().as_u16();
+            if !resp.status().is_success() {
+                last = ApiRes { ok: false, http_status: status, code: None, msg: None, data: None };
+                if status >= 500 { continue; }
+                return Ok(last);
+            }
+            let text = resp.text().await.unwrap_or_default();
+            last = match serde_json::from_str::<Value>(strip_bom(&text).trim()) {
+                Ok(json) => {
+                    let code = json.get("code").and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse().ok())));
+                    let res = ApiRes {
+                        ok: true, http_status: status, code,
+                        msg: json.get("msg").and_then(Value::as_str).map(str::to_string),
+                        data: json.get("data").cloned(),
+                    };
+                    if code == Some(200) { return Ok(res); }
+                    res
+                }
+                Err(_) => ApiRes {
+                    ok: false, http_status: status, code: None, data: None,
+                    msg: Some("库街区返回非 JSON 响应（可能触发网关拦截或网络劫持）".into()),
+                },
+            };
+        }
+        Ok(last)
+    }
+
+    async fn resolve_bound_role(
+        &self, http: &HttpClients, api_base: &str, token: &str, dev_code: Option<&str>, preferred_uid: Option<&str>,
+    ) -> Result<BoundRole, String> {
+        let pref = preferred_uid.map(str::trim).filter(|s| !s.is_empty());
+        let fallback = || pref.map(|u| BoundRole { role_id: u.into(), server_id: DEFAULT_CN_SERVER_ID.into(), role_name: None });
+        let res = match self.post_api(http, api_base, "/user/role/findRoleList", &[("gameId", "3")], token, dev_code, None, 12, SRC_H5_FIRST).await {
+            Ok(r) => r,
+            Err(e) => return fallback().ok_or_else(|| classify_fetch_err(&e, "获取库街区绑定角色")),
+        };
+        if !res.ok {
+            return fallback().ok_or_else(|| classify_api_error(res.code, res.msg.as_deref(), Some(res.http_status)));
+        }
+        if res.code == Some(200) {
+            if let Some(list) = parse_json_field(res.data.as_ref()).and_then(|v| v.as_array().cloned()).filter(|a| !a.is_empty()) {
+                let wuwa: Vec<&Value> = list.iter().filter(|r| r.is_object() && match r.get("gameId") {
+                    None | Some(Value::Null) => true,
+                    Some(v) => val_str(Some(v)).as_deref() == Some("3"),
+                }).collect();
+                let pool: Vec<&Value> = if !wuwa.is_empty() { wuwa } else { list.iter().collect() };
+                let matched = pref.and_then(|pu| pool.iter().copied().find(|r| val_str(r.get("roleId")).as_deref() == Some(pu)))
+                    .or_else(|| pool.first().copied());
+                if let Some(role_id) = matched.and_then(|m| val_str(m.get("roleId"))).filter(|s| !s.is_empty()) {
+                    return Ok(BoundRole {
+                        role_id,
+                        server_id: matched.and_then(|m| val_str(m.get("serverId"))).filter(|s| !s.is_empty()).unwrap_or_else(|| DEFAULT_CN_SERVER_ID.into()),
+                        role_name: matched.and_then(|m| m.get("roleName")).and_then(Value::as_str).map(str::to_string),
+                    });
+                }
+            }
+        } else if let Some(code) = res.code {
+            if pref.is_none() || matches!(code, 220 | 221 | 401) {
+                return Err(classify_api_error(Some(code), res.msg.as_deref(), None));
+            }
+        }
+        fallback().ok_or_else(|| "未在库街区账号下检测到绑定的《鸣潮》角色，请先在库街区 App / 网页绑定游戏角色后重试。".into())
+    }
+
+    async fn request_box_token(&self, http: &HttpClients, api_base: &str, token: &str, dev_code: Option<&str>, uid: &str, server_id: &str) -> Option<String> {
+        let res = self.post_api(http, api_base, "/aki/roleBox/requestToken", &[("serverId", server_id), ("roleId", uid)], token, dev_code, None, 12, SRC_H5_FIRST).await.ok()?;
+        (res.ok && res.code == Some(200))
+            .then(|| parse_json_field(res.data.as_ref())?.get("accessToken")?.as_str().map(str::to_string))
+            .flatten()
+    }
+
+    pub async fn fetch_widget_summary(&self, http: &HttpClients, vault: &CredentialVault, target_uid: Option<&str>) -> KuroWidgetResponse {
+        self.fetch_widget_summary_with_base(http, vault, target_uid, KURO_API_BASE).await
+    }
+
+    pub async fn fetch_widget_summary_with_base(&self, http: &HttpClients, vault: &CredentialVault, target_uid: Option<&str>, api_base: &str) -> KuroWidgetResponse {
+        let creds = vault.get_kuro_credentials();
+        let Some(token) = creds.kuro_bbs_token.as_deref().filter(|s| !s.trim().is_empty()) else {
+            return fail_widget(None, "尚未绑定库街区 Token。请点击「网页一键登录」自动提取并加密保存。");
+        };
+        let role = match self.resolve_bound_role(http, api_base, token, creds.kuro_bbs_dev_code.as_deref(), target_uid.or(creds.kuro_bbs_uid.as_deref())).await {
+            Ok(r) => r,
+            Err(m) => return fail_widget(None, m),
+        };
+        let form = [("gameId", "3"), ("serverId", role.server_id.as_str()), ("roleId", role.role_id.as_str())];
+        let res = match self.post_api(http, api_base, "/gamer/widget/game3/getData", &form, token, creds.kuro_bbs_dev_code.as_deref(), None, 15, SRC_IOS_FIRST).await {
+            Ok(r) => r,
+            Err(e) => return fail_widget(Some(role.role_id), classify_fetch_err(&e, "库街区总览同步")),
+        };
+        let try_commit = |api_res: &ApiRes, msg: &str| -> Option<KuroWidgetResponse> {
+            if api_res.ok && api_res.code == Some(200) {
+                if let Some(Ok(widget)) = api_res.data.as_ref().map(|d| self.parse_widget_payload(d, &role.role_id, "kuro-live")) {
+                    let uid = if widget.uid.is_empty() { role.role_id.clone() } else { widget.uid.clone() };
+                    vault.mark_synced(Some(&uid));
+                    return Some(KuroWidgetResponse { success: true, uid: Some(uid), profile_created: None, message: msg.into(), widget: Some(widget) });
+                }
+            }
+            None
+        };
+        if let Some(ok) = try_commit(&res, "已同步库街区实时波片与账号总览") {
+            return ok;
+        }
+        // Fallback on 10901 / HTML WAF / widget failure -> requestToken + akiBox/baseData
+        let bat = self.request_box_token(http, api_base, token, creds.kuro_bbs_dev_code.as_deref(), &role.role_id, &role.server_id).await;
+        if let Ok(base_res) = self.post_api(http, api_base, "/aki/roleBox/akiBox/baseData", &form, token, creds.kuro_bbs_dev_code.as_deref(), bat.as_deref(), 15, SRC_H5_FIRST).await {
+            if let Some(ok) = try_commit(&base_res, "已通过战绩通道同步账号总览与波片") {
+                return ok;
+            }
+        }
+        let msg = if !res.ok { classify_api_error(None, res.msg.as_deref(), Some(res.http_status)) } else { classify_api_error(res.code, res.msg.as_deref(), None) };
+        fail_widget(Some(role.role_id), msg)
+    }
+
+    pub fn parse_widget_payload(&self, payload: &Value, fallback_uid: &str, source: &str) -> Result<KuroWidgetSummary, String> {
+        let top = parse_json_field(Some(payload)).filter(Value::is_object).ok_or_else(|| "无效的库街区总览 JSON 结构".to_string())?;
+        let unwrapped = top.get("data").and_then(|d| parse_json_field(Some(d))).filter(Value::is_object);
+        let d = unwrapped.as_ref().unwrap_or(&top);
+        let (e, se, lv, tw) = (
+            d.get("energyData").filter(|v| v.is_object()),
+            d.get("storeEnergyData").filter(|v| v.is_object()),
+            d.get("livenessData").filter(|v| v.is_object()),
+            d.get("towerData").filter(|v| v.is_object()),
+        );
+        let wp_cur = to_u32(e.and_then(|x| x.get("cur")).or_else(|| d.get("energy")).or_else(|| d.get("waveplatesCurrent")), 0);
+        let wp_max = to_u32(e.and_then(|x| x.get("total")).or_else(|| d.get("maxEnergy")).or_else(|| d.get("waveplatesMax")), 240);
+        let raw_ts = to_f64(e.and_then(|x| x.get("refreshTimeStamp")).or_else(|| d.get("energyRefreshTimeStamp")).or_else(|| d.get("refreshTimeStamp")), 0.0);
+        let ts_ms = if raw_ts > 0.0 && raw_ts.is_finite() { if raw_ts > 1e12 { raw_ts } else { raw_ts * 1000.0 } } else { 0.0 };
+        let refresh_at = (ts_ms > 0.0 && ts_ms.is_finite() && ts_ms.abs() <= MAX_SAFE_TS_MS)
+            .then(|| DateTime::<Utc>::from_timestamp_millis(ts_ms as i64).filter(|dt| (1970..=9999).contains(&dt.year())))
+            .flatten()
+            .unwrap_or_else(|| Utc::now() + ChronoDuration::minutes(wp_max.saturating_sub(wp_cur) as i64 * 6))
+            .to_rfc3339_opts(SecondsFormat::Millis, true);
+
+        Ok(KuroWidgetSummary {
+            uid: val_str(d.get("roleId").or_else(|| d.get("uid"))).unwrap_or_else(|| fallback_uid.into()),
+            role_name: val_str(d.get("roleName").or_else(|| d.get("name"))).unwrap_or_else(|| "漂泊者".into()),
+            server_name: val_str(d.get("serverName")).unwrap_or_else(|| "鸣潮国服".into()),
+            union_level: to_u32(d.get("level").or_else(|| d.get("unionLevel")), 0),
+            data_bank_level: to_u32(d.get("dataBankLevel").or_else(|| d.get("worldLevel")), 0),
+            waveplates_current: wp_cur, waveplates_max: wp_max, waveplates_refresh_at: Some(refresh_at),
+            crystal_solvent_current: to_u32(se.and_then(|x| x.get("cur")).or_else(|| d.get("storeEnergy")).or_else(|| d.get("crystalSolventCurrent")), 0),
+            crystal_solvent_max: to_u32(se.and_then(|x| x.get("total")).or_else(|| d.get("storeEnergyLimit")).or_else(|| d.get("crystalSolventMax")), 480),
+            daily_activity: to_u32(lv.and_then(|x| x.get("cur")).or_else(|| d.get("liveness")).or_else(|| d.get("dailyActivity")), 0),
+            daily_activity_max: to_u32(lv.and_then(|x| x.get("total")).or_else(|| d.get("livenessMaxCount")).or_else(|| d.get("dailyActivityMax")), 100),
+            tower_stars: to_u32(tw.and_then(|x| x.get("cur")).or_else(|| d.get("towerStars")), 0),
+            tower_stars_max: to_u32(tw.and_then(|x| x.get("total")).or_else(|| d.get("towerStarsMax")), 30),
+            source: source.into(), synced_at: now_iso(),
+        })
+    }
+
+    pub async fn sync_resonators(&self, http: &HttpClients, vault: &CredentialVault, target_uid: Option<&str>) -> KuroSyncResult {
+        self.sync_resonators_with_base(http, vault, target_uid, KURO_API_BASE).await
+    }
+
+    pub async fn sync_resonators_with_base(&self, http: &HttpClients, vault: &CredentialVault, target_uid: Option<&str>, api_base: &str) -> KuroSyncResult {
+        let creds = vault.get_kuro_credentials();
+        let Some(token) = creds.kuro_bbs_token.as_deref().filter(|s| !s.trim().is_empty()) else {
+            return fail_sync(None, None, "未配置库街区 Token。请点击「网页一键登录」自动提取并加密保存。");
+        };
+        let role = match self.resolve_bound_role(http, api_base, token, creds.kuro_bbs_dev_code.as_deref(), target_uid.or(creds.kuro_bbs_uid.as_deref())).await {
+            Ok(r) => r,
+            Err(m) => return fail_sync(None, None, m),
+        };
+        let dc = creds.kuro_bbs_dev_code.as_deref();
+        let bat = self.request_box_token(http, api_base, token, dc, &role.role_id, &role.server_id).await;
+        let form = [("gameId", "3"), ("serverId", role.server_id.as_str()), ("roleId", role.role_id.as_str())];
+        let _ = self.post_api(http, api_base, "/aki/roleBox/akiBox/refreshData", &form, token, dc, bat.as_deref(), 10, SRC_H5_FIRST).await;
+        let list_res = match self.post_api(http, api_base, "/aki/roleBox/akiBox/roleData", &form, token, dc, bat.as_deref(), 15, SRC_H5_FIRST).await {
+            Ok(r) => r,
+            Err(e) => return fail_sync(Some(role.role_id), role.role_name, classify_fetch_err(&e, "库街区面板同步")),
+        };
+        if !list_res.ok || list_res.code != Some(200) || list_res.data.is_none() {
+            let msg = if !list_res.ok { classify_api_error(None, list_res.msg.as_deref(), Some(list_res.http_status)) } else { classify_api_error(list_res.code, list_res.msg.as_deref(), None) };
+            return fail_sync(Some(role.role_id), role.role_name, msg);
+        }
+
+        let mut sorted = parse_json_field(list_res.data.as_ref())
+            .and_then(|v| v.get("roleList").and_then(Value::as_array).cloned())
+            .unwrap_or_default();
+        sorted.sort_by(|a, b| to_u32(b.get("level"), 0).cmp(&to_u32(a.get("level"), 0)));
+        let mut combined = Vec::with_capacity(sorted.len());
+        for (idx, item) in sorted.into_iter().enumerate() {
+            let char_id = val_str(item.get("roleId").or_else(|| item.get("id"))).unwrap_or_default();
+            if idx < 12 && !char_id.is_empty() {
+                let dform = [("gameId", "3"), ("serverId", role.server_id.as_str()), ("roleId", role.role_id.as_str()), ("id", char_id.as_str())];
+                if let Ok(d_res) = self.post_api(http, api_base, "/aki/roleBox/akiBox/getRoleDetail", &dform, token, dc, bat.as_deref(), 12, SRC_H5_FIRST).await {
+                    if d_res.ok && d_res.code == Some(200) {
+                        if let Some(Value::Object(d_map)) = parse_json_field(d_res.data.as_ref()) {
+                            let mut merged = item.as_object().cloned().unwrap_or_default();
+                            let nr = d_map.get("role").and_then(Value::as_object).cloned();
+                            merged.extend(d_map);
+                            if let Some(ref nr_obj) = nr {
+                                for f in ["roleName", "level", "chainUnlockNum"] {
+                                    if let Some(v) = nr_obj.get(f) { merged.insert(f.into(), v.clone()); }
+                                }
+                            }
+                            combined.push(Value::Object(merged));
+                            continue;
+                        }
+                    }
+                }
+            }
+            combined.push(item);
+        }
+
+        let mut parsed = self.parse_kuro_payload(&json!({ "roleList": combined }));
+        if parsed.success {
+            vault.mark_synced(Some(&role.role_id));
+        }
+        parsed.uid = Some(role.role_id);
+        parsed.role_name = role.role_name;
+        parsed
+    }
+
+    pub fn parse_kuro_payload(&self, payload: &Value) -> KuroSyncResult {
+        let (mut imported_echoes, mut imported_builds, mut synced_resonators) = (Vec::new(), HashMap::new(), Vec::new());
+        let parsed = parse_json_field(Some(payload)).unwrap_or_else(|| payload.clone());
+        let unwrapped = parsed.get("data").and_then(|d| parse_json_field(Some(d)))
+            .filter(|u| u.get("roleList").and_then(Value::as_array).is_some() || u.get("roles").and_then(Value::as_array).is_some());
+        let eff = unwrapped.as_ref().unwrap_or(&parsed);
+
+        let role_list: Vec<&Value> = if let Some(a) = eff.get("roleList").or_else(|| eff.get("roles")).and_then(Value::as_array) {
+            a.iter().collect()
+        } else if let Some(a) = parsed.as_array() {
+            a.iter().collect()
+        } else if eff.get("roleName").is_some() || eff.get("role").and_then(|r| r.get("roleName")).is_some() {
+            vec![eff]
+        } else {
+            Vec::new()
+        };
+        if role_list.is_empty() {
+            return KuroSyncResult {
+                success: false, message: "未在 JSON 中检测到有效的角色面板列表（需要 roleList / roles 或单角色结构）。".into(),
+                uid: None, role_name: None, imported_echoes, imported_builds, synced_resonators: Some(synced_resonators), raw_role_count: None,
+            };
+        }
+
+        let (stamp, mut seq) = (Utc::now().timestamp_millis(), 1usize);
+        for role in &role_list {
+            if !role.is_object() { continue; }
+            let nr = role.get("role").filter(|v| v.is_object());
+            let role_name = val_str(nr.and_then(|r| r.get("roleName")).or_else(|| role.get("roleName")).or_else(|| role.get("name")))
+                .unwrap_or_default().trim().to_string();
+            if role_name.is_empty() { continue; }
+            let level = to_u32(nr.and_then(|r| r.get("level")).or_else(|| role.get("level")), 90);
+            let chain = to_u32(nr.and_then(|r| r.get("chainUnlockNum")).or_else(|| role.get("chainUnlockNum")).or_else(|| role.get("resonanceChain")), 0);
+
+            let Some(&(res_id, res_name, element, default_set, sig_weapon)) = match_resonator(&role_name) else {
+                let norm = norm_name(&role_name);
+                let suffix = if norm.is_empty() { let s = seq.to_string(); seq += 1; s } else { norm };
+                synced_resonators.push(SyncedResonatorSummary { id: format!("kuro_unknown_{suffix}"), name: role_name, level, chain, element: "spectro".into() });
+                continue;
+            };
+
+            let pd = parse_json_field(role.get("phantomData"));
+            let echo_arr = pd.as_ref().and_then(|v| v.get("equipPhantomList").and_then(Value::as_array).cloned())
+                .or_else(|| role.get("echoes").and_then(Value::as_array).cloned()).unwrap_or_default();
+            let mut slot_ids = vec![None; 5];
+
+            for (idx, raw) in echo_arr.iter().take(5).enumerate() {
+                if !raw.is_object() { continue; }
+                let pp = raw.get("phantomProp").filter(|v| v.is_object()).unwrap_or(raw);
+                let def_cost = if idx == 0 { 4 } else if idx <= 2 { 3 } else { 1 };
+                let cost = match to_u32(pp.get("cost").or_else(|| raw.get("cost")), def_cost) { 4 => 4, 3 => 3, _ => 1 };
+                let first_main = raw.get("mainProps").and_then(Value::as_array).and_then(|a| a.first());
+                let substats: Vec<EchoSubstat> = raw.get("subProps").or_else(|| raw.get("substats")).and_then(Value::as_array)
+                    .into_iter().flatten().filter(|s| s.is_object()).filter_map(|s| {
+                        let val_raw = val_str(s.get("attributeValue").or_else(|| s.get("value")))?;
+                        let num = to_f64(Some(&Value::String(val_raw.clone())), 0.0);
+                        if num <= 0.0 { return None; }
+                        let key = s.get("key").and_then(Value::as_str).map(str::to_string).or_else(|| {
+                            let label = s.get("attributeName").and_then(Value::as_str).unwrap_or("").trim();
+                            map_substat(label, val_raw.contains('%')).map(str::to_string)
+                        })?;
+                        Some(EchoSubstat { key, value: num })
+                    }).take(5).collect();
+
+                let echo_id = format!("kuro_{res_id}_{stamp}_{seq}");
+                seq += 1;
+                imported_echoes.push(EchoItem {
+                    id: echo_id.clone(),
+                    name: val_str(pp.get("name").or_else(|| raw.get("name"))).unwrap_or_else(|| format!("声骸 #{}", idx + 1)).trim().into(),
+                    cost, level: to_u32(raw.get("level"), 25),
+                    sonata_set: raw.get("fetterDetail").and_then(|f| f.get("name")).and_then(Value::as_str)
+                        .or_else(|| raw.get("sonataSet").and_then(Value::as_str)).unwrap_or(default_set).trim().into(),
+                    main_stat_key: map_mainstat(first_main.and_then(|m| m.get("attributeName")).and_then(Value::as_str)
+                        .or_else(|| raw.get("mainStatName").and_then(Value::as_str)).unwrap_or("暴击").trim()).into(),
+                    main_stat_value: to_f64(first_main.and_then(|m| m.get("attributeValue")).or_else(|| raw.get("mainStatValue")), 22.0),
+                    substats, equipped_by: Some(res_id.into()), slot_index: Some(idx), locked: None, note: None,
+                });
+                slot_ids[idx] = Some(echo_id);
+            }
+
+            let wd = parse_json_field(role.get("weaponData"));
+            let weapon_name = wd.as_ref().and_then(|w| w.get("weapon")).and_then(|w| w.get("weaponName")).and_then(Value::as_str)
+                .or_else(|| role.get("weaponName").and_then(Value::as_str)).or(sig_weapon).unwrap_or("千古洑流").into();
+            imported_builds.insert(res_id.into(), ResonatorBuild {
+                resonator_id: res_id.into(), level, resonance_chain: chain, weapon_name,
+                weapon_level: to_u32(wd.as_ref().and_then(|w| w.get("level")), 90),
+                weapon_rank: to_u32(wd.as_ref().and_then(|w| w.get("resonLevel")), 1),
+                weapon_crit_rate_bonus: None, weapon_crit_dmg_bonus: None, weapon_er_bonus: None,
+                set_crit_rate_bonus: None, custom_weights: None, equipped_echo_ids: slot_ids,
+            });
+            synced_resonators.push(SyncedResonatorSummary { id: res_id.into(), name: res_name.into(), level, chain, element: element.into() });
+        }
+
+        KuroSyncResult {
+            success: true,
+            message: format!("成功同步 {} 位共鸣者与 {} 枚声骸数据。", imported_builds.len(), imported_echoes.len()),
+            uid: None, role_name: None, imported_echoes, imported_builds,
+            synced_resonators: Some(synced_resonators), raw_role_count: Some(role_list.len()),
+        }
+    }
+}

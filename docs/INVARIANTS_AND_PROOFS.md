@@ -1,15 +1,20 @@
 # WuWa Tools — Formal Invariants, Proofs, Counterexamples & Benchmarks
 
-> **Scope**: End-to-end performance engineering, formal verification of implicit invariants, concrete counterexample hunting, and property-based regression coverage across `src/shared/*`, `src/main/*`, and `src/renderer/*`.
-> **Baseline Commit**: `560fa0c` (`v0.8.6-beta`) · **Test Harness**: `tests/benchmarks.test.ts` & `tests/properties.test.ts` (19 property suites, ~3,000+ deterministic seeded trials).
+> **Scope**: End-to-end performance engineering, formal verification of implicit invariants, concrete counterexample hunting, and deterministic property-based regression coverage across the TypeScript pure engines (`src/shared/*`), the Tauri v2 native Rust backend (`src-tauri/src/*`), and the renderer/CSS/WebGL layer (`src/renderer/*`).
+> **Architecture Evolution**: Electron baseline `560fa0c` (`v0.8.6-beta`) → Optimized Electron (`v0.9.0-beta`) → **Tauri v2 Native Rust (`v1.0.0-beta.1`)**.
+> **Verification Harnesses**:
+> - **TypeScript** (`tests/properties.test.ts`, `tests/benchmarks.test.ts`, plus 4 unit/contract suites): 6 files, **25 tests** (5 Mulberry32 seeded property suites with shrinking + static CSS/Shader/Rust-contract verification).
+> - **Rust** (`src-tauri/src/proptests.rs`): **13 tests** (12 SplitMix64 seeded property suites — **3,700+ randomized trials** with shrinking, live local TCP HTTP/1.1 mock servers, real Windows DPAPI, same-ms snapshot pruning verification, and 20 MB UTF-8/UTF-16LE log scans + 1 native microbenchmark suite).
 
 ---
 
-## 1. Measured Before / After Benchmarks
+## 1. Measured Before / After Benchmarks & Codebase Reduction
 
-All timings are **median wall-clock milliseconds** measured via `performance.now()` on the same Windows / Node / Vitest (`v3.2.7`) environment with warmup passes (`tests/benchmarks.test.ts`). Both **0%-cache-hit cold algorithmic** and **warm interactive** paths are reported transparently.
+### 1.1 TypeScript Pure Engines (`src/shared/*`)
 
-| Subsystem & Workload | Baseline `560fa0c` | Optimized | Speedup | Throughput (After) | Primary Optimization |
+All timings are **median wall-clock milliseconds** measured via `performance.now()` on Windows / Node / Vitest (`v3.2.7`) with warmup passes (`tests/benchmarks.test.ts`). Both **0%-cache-hit cold algorithmic** and **warm interactive** paths are reported transparently.
+
+| Subsystem & Workload | Baseline `560fa0c` | Optimized (`v1.0.0-beta.1`) | Speedup | Throughput (After) | Primary Optimization |
 |---|---:|---:|---:|---:|---|
 | **DP Planner** — 200× slider sweep (`6+1`, 500 pulls) | `96.142 ms` | **`0.265 ms`** | **362.8×** | 754,717 q/s | Distribution cache keyed on `(c,w,g,pc,pw)` + `Float64Array` CDF |
 | **DP Planner** — 50× varied `6+1` (warm) | `22.500 ms` | **`0.061 ms`** | **368.9×** | 819,672 q/s | Algebraic kernel factoring + `DIST_CACHE` |
@@ -24,24 +29,44 @@ All timings are **median wall-clock milliseconds** measured via `performance.now
 | **Echo Scoring** — `compareEmbryoTryOn` (200×, 5k inv) | `95.966 ms` | **`1.535 ms`** | **62.5×** | 130,293 diffs/s | Incremental 1-slot rescore reusing 4 unchanged slots (zero inventory copy) |
 | **Echo Scoring** — `scoreEchoItem` (5,000 echoes) | `9.205 ms` | **`2.010 ms`** | **4.6×** | 2.49M echoes/s | Binary tier lookup + `WeakMap` `maxTheoretical` + numeric rounding |
 | **Catalog Lookups** — 150,000 `getResonator*`/`getWeapon*` | `3.528 ms` | **`2.029 ms`** | **1.7×** | 73.9M ops/s | Module-level $O(1)$ `Map` indices replacing `.find()` |
-| **ProfileStore** — 100× `getProfile` (1,280 pulls) | `58.172 ms` | **`0.011 ms`** | **5,193.9×** | 9.09M reads/s | Write-through RAM cache vs disk `readFileSync` + `JSON.parse` |
-| **Client.log Scanner** — 20 MB log tail vs full scan | `16.572 ms` | **`1.884 ms`** | **8.8×** | 531 scans/s | 2 MB tail-chunk `fs.readSync` (scales linearly: ~50× on 100 MB logs) |
 
-### `src/shared/` Codebase Reduction (Zero Broken Exports)
+### 1.2 Native Rust Backend (`src-tauri/src/*`) vs Electron Node/JS Baseline
 
-| File | Before (`560fa0c`) | After | Delta |
-|---|---:|---:|---:|
-| `src/shared/data/demoProfiles.ts` | 768 | 150 | **-80.5%** |
-| `src/shared/data/wuwaCatalog.ts` | 867 | 205 | **-76.4%** |
-| `src/shared/types/domain.ts` | 461 | 200 | **-56.6%** |
-| `src/shared/engines/echoScoring.ts` | 417 | 335 | **-19.7%** |
-| `src/shared/engines/gachaAnalytics.ts` | 320 | 302 | **-5.6%** |
-| `src/shared/engines/dpPlanner.ts` | 164 | 190 | +15.9% *(O(L) kernel)* |
-| **Total `src/shared/`** | **2,997** | **1,382** | **-1,615 LOC (-53.9%)** |
+Measured via `cargo test --release --manifest-path src-tauri/Cargo.toml --lib bench_native_rust_microbenchmarks -- --nocapture` (`src-tauri/src/proptests.rs`):
+
+| Native Backend Workload | Electron Baseline (`560fa0c`) | Rust Native (`--release`) | Speedup | Primary Optimization |
+|---|---:|---:|---:|---|
+| **ProfileStore** — 100× `get_profile_arc` (1,280 pulls) | `58.172 ms` *(Node disk)* | **`0.0098 ms`** *(zero-copy `Arc`)* / `22.880 ms` *(owned clone)* / `80.706 ms` *(Rust disk)* | **8,235×** *(vs Rust disk)* / **5,936×** *(vs Node disk)* / **2,335×** *(vs owned clone)* | Write-through `RwLock<HashMap<String, Arc<UidProfile>>>` zero-copy atomic refcount clone (**RCE-14**) |
+| **Client.log Scanner** — 20 MB log tail vs full scan | `16.572 ms` *(Node full)* | **`1.759 ms`** *(2 MB tail)* / `7.089 ms` *(Rust full)* | **9.4×** *(vs Node full)* / **4.0×** *(vs Rust full)* | Even-aligned 2 MB tail `SeekFrom::Start` + UTF-16LE BOM peek (scales ~45× on 100 MB logs) |
+| **Universal IO** — 20,000-row CSV parse + dedup | — *(Node regex/split)* | **`20.207 ms`** *(~990k rows/s)* | Native | Single-pass RFC-4180 state machine + $O(1)$ `HashSet` dedup |
+
+### 1.3 Architecture & Codebase Reduction (`560fa0c` Electron → `v1.0.0-beta.1` Tauri v2)
+
+| Metric / Subsystem | Electron Baseline (`560fa0c`) | Tauri v2 Pass 1 | Tauri v2 Final (`v1.0.0-beta.1`) | Delta vs Baseline / Pass 1 |
+|---|---:|---:|---:|---|
+| **Windows NSIS Installer (`.exe`)** | `105.69 MiB` | `8.44 MiB` | **`8.44 MiB`** *(standalone bin `12.27 MiB`)* | **-92.0% (12.5× smaller)** |
+| **`src/shared/` (TS Engines & Catalog, total lines)** | `2,997 LOC` | `1,328 LOC` | **`1,328 LOC`** | **-55.7% (-1,669 LOC)** |
+| **`src/` Total (`.ts`/`.tsx`/`.css`/`.html`, non-blank / total)** | `15,543` / `16,653` | `5,607` / `6,142` | **`5,607` / `6,142`** | **-63.9% non-blank (-63.1% total)** |
+| **`src-tauri/src/` Core Rust (`main..commands`, total lines)** | — | `3,716 LOC` | **`1,889 LOC`** | **-49.2% (-1,827 LOC vs Pass 1)** |
+| **`src-tauri/src/connectors/` Rust Connectors (total lines)** | — | `3,379 LOC` | **`1,668 LOC`** | **-50.6% (-1,711 LOC vs Pass 1)** |
+| **`src-tauri/src/` Total Prod Rust** *(excl. `proptests.rs`)* | — | `7,095 LOC` | **`3,557` total (`3,240` non-blank)** *(+ `1,940` proptests)* | **-49.9% (-3,538 LOC vs Pass 1)** |
+| **Total Prod Codebase (`src/` + `src-tauri/src/`, non-blank / total)** | `15,543` / `16,653` | `12,241` / `13,237` | **`8,847` / `9,699`** | **-43.1% non-blank (-41.8% total vs Electron)** |
+
+#### `src/shared/` Breakdown (Zero Broken Exports)
+
+| File | Baseline `560fa0c` | Current (`v1.0.0-beta.1`) | Delta | Notes |
+|---|---:|---:|---:|---|
+| `src/shared/data/demoProfiles.ts` | 768 | **0** *(deleted)* | **-100.0%** | Dead in production; moved to `tests/fixtures/demoProfiles.ts` |
+| `src/shared/data/wuwaCatalog.ts` | 867 | **205** | **-76.4%** | Compact tabular schema expanded into $O(1)$ `Map`s at load |
+| `src/shared/types/domain.ts` | 461 | **296** | **-35.8%** | Net reduction *even after* absorbing `SolisApi` & connector types from deleted `src/preload/` |
+| `src/shared/engines/echoScoring.ts` | 417 | **335** | **-19.7%** | Bound-and-prune Top-$K$ + incremental Try-On |
+| `src/shared/engines/gachaAnalytics.ts` | 320 | **302** | **-5.6%** | 3-pass stable radix sort + sort-free archive scan |
+| `src/shared/engines/dpPlanner.ts` | 164 | **190** | +15.9% | $O(L)$ shift-scale geometric recurrence kernel |
+| **Total `src/shared/`** | **2,997** | **1,328** | **-1,669 LOC (-55.7%)** | **100% public export compatibility preserved** |
 
 ---
 
-## 2. Formal Algorithmic Correctness Proofs
+## 2. Formal Algorithmic & Systems Correctness Proofs
 
 ### Theorem 2.1 — Algebraic Factoring & $O(L)$ Shift-Scale Recurrence (`dpPlanner.ts`)
 
@@ -64,7 +89,7 @@ where $G_p[j] = \sum_{m=1}^{p} K[j - m]\, r\, q^{m-1}$. Subtracting $q\, G_p[j -
 $$G_p[j] = q\, G_p[j - 1] + r\, K[j - 1] - (r q^p)\, K[j - 1 - p].$$
 *Stability*: Because $0 < q = 0.992 < 1$, rounding error $\eta_j$ at index $j$ decays geometrically as $q^{t - j}$, bounding cumulative recurrence error by $\frac{\epsilon_{\text{mach}}}{1 - q} = 125\,\epsilon_{\text{mach}} \approx 2.8 \times 10^{-14}$. Moreover $S_0(p) = 0.992^p \ge 0.992^{65} \approx 0.5933$, so division by $S_0(p)$ amplifies error by at most $\kappa < 1.69$, ensuring $< 10^{-13}$ absolute error against exact arithmetic. Similarly, for an arbitrary second factor $F_{p_2}$, splitting $F_{p_2}$ into its flat-rate prefix $k \in [1, \max(0, 65 - p_2)]$ (3-term recurrence) plus its soft/hard-pity tail $k \in [\max(1, 66 - p_2), 80 - p_2]$ ($\le 15$ taps) yields exact $O(L)$ time.
 
-*Verification*: Differentially verified across 250 randomized trials (`tests/properties.test.ts` Suite 5) against naive quadratic convolution across all $(c, w, g, p_c, p_w, \text{budget})$ with $\le 10^{-4}$ probability agreement and exact `p50/p80/p95` equality. $\blacksquare$
+*Verification*: Differentially verified across 250 randomized trials (`tests/properties.test.ts` Suite 1) against naive quadratic convolution across all $(c, w, g, p_c, p_w, \text{budget})$ with $\le 10^{-4}$ probability agreement and exact `p50/p80/p95` equality. $\blacksquare$
 
 ---
 
@@ -95,80 +120,162 @@ Hence bound-and-prune produces bit-for-bit identical Top-$K$ results to brute-fo
 
 ---
 
+### Theorem 2.4 — Win32 `RegQueryValueExW` Memory Safety (`src-tauri/src/http.rs`)
+
+Let `RegQueryValueExW` probe call 1 return `buf_size: u32` (byte length of registry value). Allocate `n_u16 = (buf_size as usize).div_ceil(2)` `u16` elements (`Vec<u16>` of byte capacity $B = 2 \cdot n_{\text{u16}}$) and pass `mut cap: u32 = (n_u16 * 2) as u32` to call 2.
+
+1. **No Under-Allocation on Odd Byte Counts**: For any $b \in \mathbb{N}$, $2 \lceil b / 2 \rceil \ge b$ (strictly fixing $2 \lfloor b / 2 \rfloor = b - 1 < b$ when $b$ is odd; see **RCE-1**).
+2. **No Buffer Overrun Under Concurrent Registry Growth**: Because call 2 receives `lpcbData = &mut cap` where `cap == buf.len() * 2`, Win32's contract guarantees that `RegQueryValueExW` writes at most `cap` bytes (returning `ERROR_MORE_DATA` if the value grew between calls).
+3. **Slice-Bound Decode Safety**: Post-call, slicing `valid_u16 = (cap as usize / 2).min(buf.len())` guarantees `buf[..valid_u16]` is initialized, within bounds, and safe to pass to `String::from_utf16_lossy`. $\blacksquare$
+
+---
+
+### Theorem 2.5 — Even-Aligned UTF-16LE Tail-Chunk Equivalence (`src-tauri/src/connectors/game_gacha.rs`)
+
+Let $F$ be a UTF-16LE file of byte length $S > L$ containing the BOM `0xFF 0xFE` at bytes $[0, 2)$, and let the tail reader peek `[0..2)` to detect `is_utf16_le`, then compute:
+$$\text{start} = \max(2,\, S - L) \mathbin{\&} \neg 1.$$
+
+1. **Code-Unit Alignment**: For any integer $x \ge 2$, $(x \mathbin{\&} \neg 1)$ is even and satisfies $x - 1 \le (x \mathbin{\&} \neg 1) \le x$. Since $2$ is even, $\max(2, S - L) \mathbin{\&} \neg 1 \ge 2$ and $\text{start} \equiv 0 \pmod 2$. Every UTF-16LE code unit in $F$ occupies bytes $[2k, 2k+2)$ ($k \ge 1$), so reading from `start` begins on an exact code-unit boundary.
+2. **Integral Pair Length**: Truncating the read buffer length to `even_len = buf.len() & !1` guarantees every pair `(buf[2j], buf[2j+1])` corresponds verbatim to the $(k + j)$-th `u16` code unit of $F$.
+3. **URL Extraction Equivalence**: Any gacha URL $U$ (pure ASCII, thus 2 bytes/char in UTF-16LE) whose byte span lies inside $[\text{start}, S)$ decodes to the exact same UTF-8 substring as decoding the entire file $F$, yielding identical `extract_latest_gacha_url_from_log` results in $O(L)$ I/O instead of $O(S)$. *(Fixes **RCE-10**; property-verified on randomized UTF-8 & UTF-16LE logs up to 20 MB in `prop_6_client_log_tail_scan_equivalence`.)* $\blacksquare$
+
+---
+
+### Theorem 2.6 — SemVer 2.0.0 Strict Weak Ordering (`src-tauri/src/connectors/updater.rs`)
+
+Strip leading `v`/`V` and `+build` metadata, splitting into `(core, pre)` where `core` is parsed into a non-negative integer sequence $c \in \mathbb{N}^*$ (zero-padded on the right) and `pre` is either $\top$ (stable release, ordered strictly above all pre-releases) or a sequence of dot-separated identifiers $p = (p_0, \dots, p_{k-1})$. Define per-identifier order $\succ_{\text{id}}$:
+- Numeric vs Numeric (`parse::<u64>()` succeeds for both): compare numerically (`an > bn` or `an < bn`); if `an == bn`, **declare equivalent and continue to the next identifier**!
+- Numeric vs Alphanumeric: alphanumeric $\succ_{\text{id}}$ numeric (per SemVer 2.0.0 §11.4.3).
+- Alphanumeric vs Alphanumeric: ASCII lexicographic comparison; if equal, continue.
+
+**Proof of Strict Weak Ordering**: Define the canonical key projection $\pi(v) = \big(\text{trim\_trailing\_zeros}(c),\; \mathbf{1}_{\text{pre}=\top},\; (\tilde{p}_0, \dots, \tilde{p}_{k-1})\big)$, where each identifier maps to $\tilde{p}_i = (0, \text{u64}(p_i))$ if numeric and $(1, p_i)$ if alphanumeric. The component-wise lexicographic order $>_{\text{lex}}$ on tuples over totally ordered components is a **strict total order** on $\text{Im}(\pi)$. Pulling back a strict total order along any function $\pi$ induces a **strict weak order** on the domain:
+1. **Irreflexivity**: $\pi(a) = \pi(a) \implies \neg(a \succ a)$.
+2. **Asymmetry**: $\pi(a) >_{\text{lex}} \pi(b) \implies \neg(\pi(b) >_{\text{lex}} \pi(a))$.
+3. **Transitivity**: $\pi(a) >_{\text{lex}} \pi(b) >_{\text{lex}} \pi(c) \implies \pi(a) >_{\text{lex}} \pi(c)$.
+4. **Transitivity of Incomparability**: $a \sim b \iff \pi(a) = \pi(b)$, which is an equivalence relation.
+
+*Why the prior Rust implementation failed (**RCE-8**)*: Returning `an > bn` unconditionally when `an == bn` short-circuited the loop with `false` instead of checking subsequent identifiers! On $A = \text{"1.0.0-1.2"}$, $B = \text{"1.0.0-01.1"}$, $C = \text{"1.0.0-1.0"}$: `A` vs `B` hit `a_id="1" != b_id="01"` yet `an=1 == bn=1`, returning `false` both ways ($A \sim B$); `B` vs `C` similarly returned `false` both ways ($B \sim C$); yet `A` vs `C` skipped `a_id == c_id` (`"1" == "1"`) and compared `2 > 0`, giving $A \succ C$ — violating transitivity of incomparability! Checking `if an != bn { return an > bn; }` restores the exact $\pi$-pullback property. *(Verified across 500 randomized triples including leading-zero identifiers in `prop_5_semver_ordering_and_updater_security`.)* $\blacksquare$
+
+---
+
+### Theorem 2.7 — Write-Serialized `Arc` Cache Linearizability, Snapshot Order & Merge Semilattice (`src-tauri/src/storage.rs`)
+
+Let `ProfileStore` protect disk+RAM mutations with `write_lock: Mutex<()>` and RAM reads with `inner: RwLock<StoreInner>` storing `profiles: HashMap<String, Arc<UidProfile>>`.
+
+1. **Linearizability & Zero-Copy Read Isolation**: Every mutating operation (`save_profile`, `merge_records`, `create_profile`, `delete_profile`, `restore_snapshot`) acquires `write_lock` *before* reading/merging state, writes atomically to `<target>.tmp.<pid>.<tid>` followed by `rename`/`replace`, and inserts a newly allocated `Arc::new(profile)` into `inner.write()` *before* releasing `write_lock`. Concurrent readers calling `get_profile_arc` perform a single atomic reference-count increment (`O(1)`, zero heap allocations, **8,235×** faster than disk; **RCE-14**) and observe an immutable, consistent snapshot even while concurrent writes replace the map entry. Lock poisoning is recovered via `.unwrap_or_else(|e| e.into_inner())`.
+2. **Total Chronological Snapshot Ordering**: Snapshot IDs have fixed-width format `snap_{ms}_{seq:06}` where `ms` is a 13-digit Unix epoch millisecond timestamp ($10^{12} \le \text{ms} < 10^{13}$ until year 2286) and `seq` is a monotonically increasing atomic sequence counter zero-padded to 6 digits (`000000..999999`). Because fixed-width decimal representation preserves integer order lexicographically, `snap_{ms_1}_{seq_1:06} <_{lex} snap_{ms_2}_{seq_2:06} \iff (ms_1, seq_1) < (ms_2, seq_2)`, guaranteeing rolling `MAX_SNAPSHOTS` pruning always retains the exact newest $K$ snapshots even under bursts of $>10$ snapshots within the same millisecond (**RCE-13**).
+3. **Merge Join-Semilattice**: For signature $s = (\text{pool}, \text{time}, \text{name}, q, \text{type})$, `merge_records(A, B)` keeps multiplicity $\max(\mu_A(s), \mu_B(s))$. Because $(\mathbb{N}, \max)$ is a commutative, associative, idempotent join-semilattice:
+   - **Idempotency**: $\text{merge}(A, A) = A$ (0 newly added records).
+   - **Commutativity / Order-Invariance**: $\text{merge}(A, B) \equiv \text{merge}(B, A)$ as multisets.
+   - **Associativity**: $\text{merge}(\text{merge}(A, B), C) \equiv \text{merge}(A, \text{merge}(B, C))$. $\blacksquare$
+
+---
+
 ## 3. Implicit Invariants Inventory & Proofs by Subsystem
 
 ### 3.1 DP Planner (`src/shared/engines/dpPlanner.ts`)
 
 | ID | Invariant | Mathematical Proof / Status |
 |---|---|---|
-| **DP-1** | **Probability Mass Conservation**: $\sum_{k=1}^{80-p} F_p(k) = 1$, $\sum_n \text{PMF}(n) = 1$, $\text{CDF}[N_{\max}] = 1$. | By induction on $k$: $\sum_{k=1}^{m} F_p(k) = 1 - \prod_{j=1}^{m}(1 - r_{p+j})$. At $m = 80 - p$, $r_{80} = 1 \implies 1 - r_{80} = 0 \implies \sum F_p = 1$. Discrete convolution of unit-mass distributions preserves $\sum (A * B) = (\sum A)(\sum B) = 1$. **Proved.** |
-| **DP-2** | **Budget Monotonicity**: $B_1 \le B_2 \implies P(X \le B_1) \le P(X \le B_2)$. | Since $\text{PMF}[n] \ge 0$ for all $n$, $\text{CDF}[n] = \sum_{k \le n} \text{PMF}[k]$ is non-decreasing. *(Prior Counterexample #2 on fractional `radiantTide` fixed by `nonNegInt` flooring.)* **Proved.** |
-| **DP-3** | **Pity Monotonicity (IFR Stochastic Dominance)**: $p_1 \le p_2 \implies P(X_{p_1} \le B) \le P(X_{p_2} \le B)$ and $E[X_{p_1}] \ge E[X_{p_2}]$. | Hazard rate $r_k$ is non-decreasing in $k$ (Increasing Failure Rate). Thus $\forall m \ge 0$, $P(X_{p_1} > m) = \prod_{j=1}^m (1 - r_{p_1+j}) \ge \prod_{j=1}^m (1 - r_{p_2+j}) = P(X_{p_2} > m)$, i.e. $X_{p_2} \preceq_{\text{st}} X_{p_1}$. Convolution with independent non-negative RVs preserves $\preceq_{\text{st}}$. **Proved.** |
-| **DP-4** | **Guarantee & Copy Monotonicity**: $P_{\text{guar}} \ge P_{50/50}$ and $P(c + 1, w) \le P(c, w)$. | $X_{50/50} = X_{\text{guar}} + Z$ with $Z \ge 0$ a.s.; adding a copy adds independent $Y \ge 1$ a.s. Pointwise dominance implies CDF dominance. **Proved.** |
-| **DP-5** | **Boundary Exactness**: $(c = w = 0) \implies P = 1$; $(p_c = 79, g = \text{true}, c = 1, w = 0, B = 1) \implies P = 1$; $(B = 0, c + w > 0) \implies P = 0$. | Direct evaluation: $F_{79} = [0, 1] \implies \text{CDF}[1] = 1, \text{CDF}[0] = 0$. For $c + w > 0$, every copy requires $\ge 1$ pull so $\text{PMF}[0] = 0$. **Proved.** |
-| **DP-6** | **Adversarial Numeric Resilience**: `NaN`, `±Infinity`, negative inputs never throw, hang, or emit `NaN`. | Every numeric input passes through `nonNegInt` / `nonNegNum` (`Number.isFinite(v) && v > 0`), and `cdfCurve` guards `p + step <= p`. *(Fixes Counterexamples #1, #2, #3.)* **Proved.** |
+| **DP-1** | **Probability Mass Conservation**: $\sum_{k=1}^{80-p} F_p(k) = 1$, $\sum_n \text{PMF}(n) = 1$, $\text{CDF}[N_{\max}] = 1$. | By induction on $k$: $\sum_{k=1}^{m} F_p(k) = 1 - \prod_{j=1}^{m}(1 - r_{p+j})$. At $m = 80 - p$, $r_{80} = 1 \implies \sum F_p = 1$. Convolution of unit-mass PMFs preserves $\sum(A*B) = (\sum A)(\sum B) = 1$. **Proved.** |
+| **DP-2** | **Budget Monotonicity**: $B_1 \le B_2 \implies P(X \le B_1) \le P(X \le B_2)$. | $\text{PMF}[n] \ge 0 \implies \text{CDF}$ is non-decreasing. *(Fixed CE-2 via `nonNegInt` flooring.)* **Proved.** |
+| **DP-3** | **Pity Monotonicity (IFR Stochastic Dominance)**: $p_1 \le p_2 \implies P(X_{p_1} \le B) \le P(X_{p_2} \le B)$ and $E[X_{p_1}] \ge E[X_{p_2}]$. | Hazard rate $r_k$ is non-decreasing (Increasing Failure Rate) $\implies X_{p_2} \preceq_{\text{st}} X_{p_1}$, preserved under independent convolution. **Proved.** |
+| **DP-4** | **Guarantee & Copy Monotonicity**: $P_{\text{guar}} \ge P_{50/50}$ and $P(c + 1, w) \le P(c, w)$. | $X_{50/50} = X_{\text{guar}} + Z$ ($Z \ge 0$ a.s.); extra copy adds independent $Y \ge 1$ a.s. **Proved.** |
+| **DP-5** | **Boundary Exactness**: $(c=w=0)\implies P=1$; $(p_c=79, g=\text{true}, c=1, w=0, B=1)\implies P=1$; $(B=0, c+w>0)\implies P=0$. | Direct evaluation: $F_{79} = [0, 1]$ and $\text{PMF}[0] = 0$ for $c + w > 0$. **Proved.** |
+| **DP-6** | **Adversarial Numeric Resilience**: `NaN`, `±Infinity`, negative inputs never throw, hang, or emit `NaN`. | `nonNegInt`/`nonNegNum` sanitization + `p + step <= p` guard. *(Fixed CE-1, CE-2, CE-3.)* **Proved.** |
 
 ### 3.2 Gacha Analytics (`src/shared/engines/gachaAnalytics.ts`)
 
 | ID | Invariant | Mathematical Proof / Status |
 |---|---|---|
-| **GA-1** | **Global Pull Conservation**: $\sum_{b=1}^{7} \text{banners}[b].\text{totalPulls} = \text{totalPulls} = N$. | Every record is routed to exactly one `bi ∈ 0..6` via `bannerIdx` (defaulting unknown types to `0`), incrementing `totals[bi]` once. **Proved.** |
-| **GA-2** | **Per-Banner Pity Conservation**: $\text{currentPity}_b + \sum_{f \in \text{fiveStars}_b} f.\text{pity} = \text{totalPulls}_b$. | Induction on pull index $t$ in banner $b$: initially $0 + 0 = 0$. On non-5★, `currentPity` increases by 1 and `totalPulls` by 1. On 5★, `currentPity + 1` is appended to `fiveStars`, `currentPity` resets to 0, net change to LHS is $+1$, matching `totalPulls`. **Proved.** |
-| **GA-3** | **Distribution Curve Conservation**: $\sum_{k=0}^{15} \text{actualCount}_k = \text{fiveStarTotal}$, and $\sum \text{actualRate}_k = 1$ when $\text{fiveStarTotal} > 0$. | Every 5★ increments exactly one bucket `pity >= 76 ? 15 : ((pity - 1) / 5) | 0`. *(Prior Counterexample #4 when incomplete imports produce `pity > 80` is fixed by clamping into bucket 15.)* **Proved.** |
-| **GA-4** | **50/50 State Machine & Null Safety**: `win5050Rate === null` iff `win + lose === 0`, else $\in [0, 1]$; Global EN/TC/JP standard 5★ characters trigger off-banner loss & next guarantee. | State `charGuar` transitions strictly via `charGuar' = isOffBanner`; only `!charGuar` pulls increment `win`/`lose`. `STANDARD_FIVE_STAR_CHARS` includes CN/TC/EN/JP names *(fixes Counterexample #5)*. **Proved.** |
-| **GA-5** | **Timestamp Tie Stability**: Equal timestamps retain exact input relative order. | Proved in Theorem 2.2 (3-pass LSB radix sort + stable fallback). **Proved.** |
-| **GA-6** | **Version Window Partitioning**: `DEFAULT_VERSION_WINDOWS` covers `2024-05-22 .. 2027-12-31` contiguously with zero gaps and zero overlaps. | Verified pairwise: $\text{end}_k + 1\text{ day} = \text{start}_{k+1}$ for all $k = 0 \dots 8$. Records outside `[2024-05-22, 2027-12-31]` are intentionally excluded from default windows (documented boundary). **Proved.** |
+| **GA-1** | **Global Pull Conservation**: $\sum_{b=1}^{7} \text{banners}[b].\text{totalPulls} = \text{totalPulls} = N$. | Every record maps to exactly one `bi ∈ 0..6`, incrementing `totals[bi]` once. **Proved.** |
+| **GA-2** | **Per-Banner Pity Conservation**: $\text{currentPity}_b + \sum_{f \in \text{fiveStars}_b} f.\text{pity} = \text{totalPulls}_b$. | Induction on banner pulls: non-5★ increments `currentPity` & `totalPulls` by 1; 5★ records `currentPity + 1` and resets `currentPity = 0`, preserving LHS = RHS. **Proved.** |
+| **GA-3** | **Distribution Curve Conservation**: $\sum_{k=0}^{15} \text{actualCount}_k = \text{fiveStarTotal}$, $\sum \text{actualRate}_k = 1$ when $> 0$. | Every 5★ maps to bucket `pity >= 76 ? 15 : ((pity - 1) / 5) | 0`. *(Fixed CE-4.)* **Proved.** |
+| **GA-4** | **50/50 State Machine & Global Accuracy**: `win5050Rate === null` iff `win + lose === 0`, else $\in [0, 1]$; CN/TC/EN/JP standard 5★ characters trigger off-banner loss. | Strict transition `charGuar' = isOffBanner`; `STANDARD_FIVE_STAR_CHARS` includes CN/TC/EN/JP names *(fixed CE-5)*. **Proved.** |
+| **GA-5** | **Timestamp Tie Stability**: Equal timestamps retain exact input relative order, independent of ICU locale. | Theorem 2.2 (3-pass LSB radix sort + ASCII stable fallback). *(Fixed CE-6.)* **Proved.** |
+| **GA-6** | **Version Window Partitioning**: `DEFAULT_VERSION_WINDOWS` partitions `2024-05-22 .. 2027-12-31` contiguously with zero gaps/overlaps. | Verified pairwise: $\text{end}_k + 1\text{ day} = \text{start}_{k+1}$ for all consecutive windows. **Proved.** |
 
 ### 3.3 Echo Scoring (`src/shared/engines/echoScoring.ts`)
 
 | ID | Invariant | Mathematical Proof / Status |
 |---|---|---|
-| **ES-1** | **Non-Negativity & Finiteness**: For any substat values/keys/weights (incl. negative/`NaN`/unknown), `score >= 0`, `maxTheoretical >= 0`, `percent >= 0`, no `NaN`. | `clampW` maps non-finite/negative weights to `0` and caps at `1.5`; `rollRatio` clamps into `[0, 1.05]`; unknown keys return 0-score object. *(Fixes Counterexamples #7, #8, #10.)* **Proved.** |
-| **ES-2** | **Substat & Weight Monotonicity**: $v_1 \le v_2 \implies \text{score}(v_1) \le \text{score}(v_2)$; $w_1 \le w_2 \implies \text{score}(w_1) \le \text{score}(w_2)$. | Composition of non-decreasing functions $\text{clip}_{[0, 1.05]}(\cdot / T^{\max})$, multiplication by non-negative factor, and `Math.round(· * 100) / 100`. **Proved.** |
-| **ES-3** | **Theoretical Ceiling**: For $\le 5$ distinct substats with in-range rolls $0 \le v_s \le T^{\max}_{k_s}$, $\text{score} \le \text{maxTheoretical} + 0.1$. | Each $u_s \le 12.2$, and the sum of any $\le 5$ clamped weights $\le$ sum of top-5 clamped weights (`computeMaxTheoretical`); rounding adds at most $0.1$. *(Fixed by Counterexample #10 clamping `maxTheoretical` weights to `[0, 1.5]`.)* **Proved.** |
-| **ES-4** | **Embryo Try-On Exactness**: `deltaX === round1(candidate.X - current.X)` for score, crit rate, crit dmg, ER, graduation %, and same-ID candidate updates always use `candidateEcho`'s stats. | Direct substitution of `nextEq[safeSlot] = candidateEcho` and `nextSc[safeSlot] = scoreEchoItem(candidateEcho, weights)` without falling back to stale `inventory` entries. *(Fixes Counterexample #9.)* **Proved.** |
-| **ES-5** | **Top-$K$ Ordering & Limit Safety**: Output is non-increasing in `score`, length $\le \max(0, \lfloor\text{limit}\rfloor)$, and matches brute-force scoring. | Proved in Theorem 2.3 + `Math.max(0, Math.floor(limit))` guard *(fixes Counterexample #11)*. **Proved.** |
+| **ES-1** | **Non-Negativity & Finiteness**: Any substat values/keys/weights (incl. negative/`NaN`/unknown) yield finite `score >= 0`, `maxTheoretical >= 0`, `percent >= 0`. | `clampW` maps non-finite/negative weights to `0` and caps at `1.5`; `rollRatio` clamps `[0, 1.05]`; unknown keys return 0. *(Fixed CE-7, CE-8, CE-10.)* **Proved.** |
+| **ES-2** | **Substat & Weight Monotonicity**: $v_1 \le v_2 \implies S(v_1) \le S(v_2)$; $w_1 \le w_2 \implies S(w_1) \le S(w_2)$. | Composition of non-decreasing clamping, non-negative multiplication, and monotone rounding. **Proved.** |
+| **ES-3** | **Theoretical Ceiling**: For $\le 5$ distinct substats with $0 \le v_s \le T^{\max}_{k_s}$, $\text{score} \le \text{maxTheoretical} + 0.1$. | Each $u_s \le 12.2$; sum of $\le 5$ clamped weights $\le$ top-5 clamped weights (`computeMaxTheoretical`). *(Fixed CE-10.)* **Proved.** |
+| **ES-4** | **Embryo Try-On Exactness**: `deltaX === round1(candidate.X - current.X)` and same-ID candidate updates always use `candidateEcho`. | Direct slot substitution `nextEq[safeSlot] = candidateEcho` without stale inventory lookup. *(Fixed CE-9.)* **Proved.** |
+| **ES-5** | **Top-$K$ Ordering & Limit Safety**: Non-increasing scores, length $\le \max(0, \lfloor\text{limit}\rfloor)$, exact match with brute force. | Theorem 2.3 + `Math.max(0, Math.floor(limit))` guard *(fixed CE-11)*. **Proved.** |
 
-### 3.4 Storage, Connectors, Updater & Security Invariants
+### 3.4 Rust Storage, DPAPI, ArtCache & HTTP (`src-tauri/src/{storage,http}.rs`)
 
 | ID | Subsystem | Invariant & Proof Summary |
 |---|---|---|
-| **ST-1** | `AtomicProfileStore` | **Path Confinement**: `cleanUid = uid.replace(/[^a-zA-Z0-9_-]/g, '')` and `safeSnapId` validation ensure neither `profiles/` root nor parent directories can ever be read or deleted. *(Fixes Counterexamples #19, #20.)* |
-| **ST-2** | `AtomicProfileStore` | **Merge Semilattice**: For signature $s = (\text{pool}, \text{time}, \text{name}, q, \text{type})$, `mergeRecords` produces multiplicity $\max(\mu_A(s), \mu_B(s))$. Since $(\mathbb{N}, \max)$ is a commutative, associative, idempotent join-semilattice, merging is **idempotent** ($A \cup A = A$) and **order-invariant** ($A \cup B = B \cup A$ as multisets). |
-| **ST-3** | `AtomicProfileStore` | **Zero Demo Leakage & Non-Destructive Ensure**: Startup auto-purges `isDemo: true` profiles; `ensureProfile` on an existing UID never wipes `records`/`echoInventory`/`builds`. |
-| **IO-1** | `UniversalIOConnector` & `GachaApiConnector` | **Lossless Round-Trip & Multilingual Classification**: WWGF/UIGF v4/JSON/CSV preserve record count, names (incl. commas & quotes), banners, rarities, and CN/EN/TC/JP `resourceType` (`角色`/`Resonator`/`Character`/`共鳴者`/`共鸣者` $\mapsto$ `'角色'`). *(Fixes Counterexamples #16, #17.)* |
-| **KB-1** | `KuroBbsConnector` & `src/main/index.ts` | **Header Hygiene, Fallback & Idempotency**: `devCode` never begins with `SOLIS`; `did === devCode`; `ios`/`android` omit `Origin`/`Referer`; `10901` degrades to `akiBox/baseData`; non-JSON HTML/WAF degrades across client profiles; uncataloged roles never overwrite `cartethyia`; both online sync and offline JSON import idempotently replace `kuro_*` echoes *(fixes Counterexample #21)*; extreme `refreshTimeStamp` clamped to `±8.64e15` ms *(fixes Counterexample #22)*. |
-| **UP-1** | `GitHubUpdateConnector` | **SemVer 2.0.0 Strict Weak Ordering**: Stripping `+build` metadata and comparing `(major, minor, patch, ... , isRelease, preIdentifiers)` lexicographically induces a strict weak order: **irreflexive** ($\neg(a \succ a)$), **asymmetric** ($a \succ b \implies \neg(b \succ a)$), **transitive** ($a \succ b \land b \succ c \implies a \succ c$). *(Fixes Counterexamples #13, #14.)* `downloadAndInstallUpdate` enforces `^https://` and sanitized `.exe` basename. |
-| **AR-1** | `themes.css`, Shader & Electron | **Architectural Invariants**: `.solis-card`/`.solis-btn` live strictly inside `@layer components` (verified via brace-depth parser); `ResonanceShaderCanvas` has zero concentric cursor rings, caps DPR $\le 1.5$, pauses on `document.hidden`; every `setWindowOpenHandler` enforces `/^https?:\/\//i` and returns `{ action: 'deny' }`. |
+| **ST-1** | `ProfileStore` | **Path Confinement & Windows Device Safety**: `sanitize_id_strict`/`sanitize_uid_input` restrict IDs to `[A-Za-z0-9_-]+`, reject `..`/slashes/empty, AND reject Windows reserved device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1..9`, `LPT1..9`, case-insensitive). Neither `profiles/` root nor arbitrary filesystem paths can ever be read/deleted. *(Fixed CE-12, CE-13, RCE-3.)* |
+| **ST-2** | `ProfileStore` | **Write Linearizability & Merge Semilattice**: Theorem 2.7 (`write_lock` + atomic temp-rename + poison-safe locks; idempotent/order-invariant `merge_records`). *(Fixed RCE-4.)* |
+| **ST-3** | `ProfileStore` | **Zero Demo Leakage & Non-Destructive Create**: Startup auto-purges `isDemo: true` profiles; `create_profile` on an existing UID never overwrites existing `records`/`echoInventory`/`builds`. |
+| **ST-4** | `CredentialVault` (DPAPI) | **Total Bijective Round-Trip**: For any byte slice `b: &[u8]` including `&[]` (empty), `dpapi_decrypt(&dpapi_encrypt(b)?)? == b`, with zero null-pointer Win32 FFI UB and guaranteed `LocalFree` cleanup. *(Fixed RCE-2.)* |
+| **ST-5** | `ArtCache` & `HttpClients` | **Pre-Read Memory Cap & FFI Bounds**: `ArtCache::save_local_file` enforces `fs::metadata()?.len() <= 12 MiB` *before* allocating file contents (**RCE-5**); Win32 proxy registry reader satisfies Theorem 2.4 (`div_ceil(2)` + `REG_SZ | REG_EXPAND_SZ`, **RCE-1**); `direct` client uses `.no_proxy()` for KuroBBS/CN endpoints. |
+
+### 3.5 Rust Connectors, Updater & Tauri v2 Security (`src-tauri/src/{commands,lib,connectors/*}.rs`)
+
+| ID | Subsystem | Invariant & Proof Summary |
+|---|---|---|
+| **IO-1** | `UniversalIOConnector` & `GachaApiConnector` | **Lossless Round-Trip & Multilingual Parity**: WWGF/UIGF v4/JSON/CSV preserve record counts, RFC-4180 quoted names/IDs, numeric or string JSON `uid` (**RCE-12**), and CN/EN/TC/JP `resourceType` (`角色`/`Resonator`/`Character`/`共鳴者`/`共鸣者` $\mapsto$ `'角色'`). *(Fixed CE-14, RCE-12.)* |
+| **IO-2** | `LocalGameConnector` | **Even-Aligned Tail-Chunk Equivalence**: Theorem 2.5 guarantees 2 MB tail scan of `Client.log` matches full-file decode across UTF-8 and UTF-16LE (with BOM) logs. *(Fixed RCE-10.)* |
+| **KB-1** | `KuroBbsConnector` & `commands.rs` | **Header Hygiene, Fallback, Token & Sync Safety**: Never mints legacy `SOLIS-*` `devCode`; `did == devCode`; `ios`/`android` omit `Origin`/`Referer`; `10901` degrades to `akiBox/baseData`; non-JSON HTML/WAF falls back across sources; uncataloged roles never overwrite `cartethyia`; online & offline JSON syncs idempotently replace `kuro_*` echoes (**CE-15**) and unwrap stringified `payload.data` (**RCE-7**); `is_valid_captured_token` rejects `null`/`undefined` and `< 16` Unicode scalar chars (**RCE-11**); `mark_synced` runs only when `parsed.success` (**RCE-11b**); cookie capture guards per-cookie `decodeURIComponent` (**RCE-7**). |
+| **UP-1** | `GitHubUpdateConnector` | **SemVer 2.0.0 Strict Weak Ordering & Installer Safety**: Theorem 2.6 guarantees irreflexive, asymmetric, transitive ordering including leading-zero pre-release identifiers (**CE-17**, **RCE-8**). `download_and_install_update` enforces `https://` URLs and rejects empty/`.`/Windows-reserved `.exe` stems (**RCE-9**). |
+| **AR-1** | `themes.css`, Shader & Tauri v2 Commands | **Architectural & Shell Security Invariants**: `.solis-card`/`.solis-btn` live strictly inside `@layer components` (brace-depth verified); `ResonanceShaderCanvas` has zero concentric cursor rings, caps DPR $\le 1.5$, pauses on `document.hidden`; `open_external_url` enforces `https?://`; `open_folder` enforces `Path::is_dir()` preventing arbitrary `.exe`/`.bat` execution (**RCE-6**); KuroBBS WebView2 uses `--no-proxy-server`; all 43 `invoke(...)` calls in `tauriSolisApi.ts` match `src-tauri/src/lib.rs` `generate_handler![]` 1-to-1. |
 
 ---
 
-## 4. Counterexamples Uncovered & Resolved
+## 4. Complete Counterexample Ledger (31 Uncovered & Resolved)
 
-Every counterexample below was discovered by probing the original `560fa0c` codebase against the formal invariants above, then fixed and locked behind deterministic property tests in `tests/properties.test.ts`:
+Every counterexample below was discovered by probing the codebase against our formal invariants, then fixed and locked behind deterministic property tests in `tests/properties.test.ts` and `src-tauri/src/proptests.rs`.
+
+### 4.1 Part A — TypeScript Engines & Electron Baseline (`560fa0c` → `v0.9.0-beta`, 17 Counterexamples)
 
 | # | File | Broken Invariant | Minimal Counterexample | Resolution & Owner |
 |---|---|---|---|---|
-| **CE-1** | `gachaAnalytics.ts` | PMF validity (`DP-1`) | `getTheoreticalFiveStarPmf(10.5)` / `NaN` threw `RangeError: Invalid array length`; `-10` returned length 91 (> 80 hard pity) | Sanitized `startPity` to integer `[0, 79]` (`perf-prover`) |
-| **CE-2** | `dpPlanner.ts` | Budget monotonicity (`DP-2`) | `radiantTide: 159.5` produced `cdf[159.5] === undefined => P = 0` (vs `P = 0.9999` at `159`)! `NaN` leaked into `totalBudgetPulls` | Floored & sanitized all inputs via `nonNegInt`/`nonNegNum` (`perf-prover`) |
-| **CE-3** | `dpPlanner.ts` | Termination (`DP-6`) | `astrite: Infinity` set `step = Infinity`, causing `for (p = 0; p <= Infinity; p += Infinity)` infinite loop hang | Finite input sanitization + `p + step <= p` loop guard (`perf-prover`) |
-| **CE-4** | `gachaAnalytics.ts` | Distribution conservation (`GA-3`) | Incomplete import with 85-pull gap before 5★ dropped the 5★ from `distributionCurve` (`sum(actualCount) < fiveStarTotal`) | Clamped `pity >= 76` into bucket 15 (`76+`), restoring exact conservation (`perf-prover`) |
-| **CE-5** | `wuwaCatalog.ts` | Global 50/50 accuracy (`GA-4`) | Global/EN `'Verina'`, `'Encore'`, `'Calcharo'` (and TC/JP names) missed CN-only `STANDARD_FIVE_STAR_CHARS`, giving Global players fake 100% 50/50 win rates | Added official EN / TC / JP standard 5★ names to `STANDARD_FIVE_STAR_CHARS` (`perf-prover`) |
-| **CE-6** | `gachaAnalytics.ts` | Locale-independent ordering (`GA-5`) | `localeCompare` ordering varies across ICU locales for `'T'` vs `' '` separators and costs 150× CPU | Replaced with deterministic numeric ISO timestamp keys & ASCII fallback (`perf-prover`) |
+| **CE-1** | `gachaAnalytics.ts` | PMF validity (`DP-1`) | `getTheoreticalFiveStarPmf(10.5)` / `NaN` threw `RangeError`; `-10` returned length 91 (> 80 hard pity) | Sanitized `startPity` to integer `[0, 79]` (`perf-prover`) |
+| **CE-2** | `dpPlanner.ts` | Budget monotonicity (`DP-2`) | `radiantTide: 159.5` produced `cdf[159.5] === undefined => P = 0` (vs `P = 0.9999` at `159`) | Floored & sanitized all inputs via `nonNegInt`/`nonNegNum` (`perf-prover`) |
+| **CE-3** | `dpPlanner.ts` | Termination (`DP-6`) | `astrite: Infinity` set `step = Infinity`, causing infinite loop hang in `cdfCurve` | Finite input sanitization + `p + step <= p` guard (`perf-prover`) |
+| **CE-4** | `gachaAnalytics.ts` | Distribution conservation (`GA-3`) | Incomplete import with 85-pull gap dropped 5★ from `distributionCurve` (`sum < fiveStarTotal`) | Clamped `pity >= 76` into bucket 15 (`76+`) (`perf-prover`) |
+| **CE-5** | `wuwaCatalog.ts` | Global 50/50 accuracy (`GA-4`) | Global/EN `'Verina'`, `'Encore'`, `'Calcharo'` missed CN-only `STANDARD_FIVE_STAR_CHARS` (fake 100% win rate) | Added EN / TC / JP standard 5★ names to `STANDARD_FIVE_STAR_CHARS` (`perf-prover`) |
+| **CE-6** | `gachaAnalytics.ts` | Locale-independent order (`GA-5`) | `localeCompare` ordering varied across ICU locales for `'T'` vs `' '` and cost 150× CPU | Replaced with deterministic uint32 ISO keys + ASCII fallback (`perf-prover`) |
 | **CE-7** | `echoScoring.ts` | Non-negativity (`ES-1`) | `sub.value = -10` yielded `score = -13.36 < 0`; `NaN` leaked into `totalScore` | Lower-clamped `rollRatio >= 0` & finite checks (`perf-prover`) |
-| **CE-8** | `echoScoring.ts` | Crash resilience (`ES-1`) | Unknown `sub.key` crashed with `TypeError: Cannot read properties of undefined (reading 'tiers')` | Safe 0-score fallback for unknown substat keys (`perf-prover`) |
-| **CE-9** | `echoScoring.ts` | Try-On exactness (`ES-4`) | Updating an existing echo with same `id` returned `deltaScore = 0` because `inventory.some(...)` kept the stale echo; negative `slotIndex` corrupted array | Direct slot substitution with `candidateEcho` + `safeSlot` clamping (`perf-prover`) |
-| **CE-10** | `echoScoring.ts` | Ceiling bound (`ES-3`) | `maxTheoretical` did not clamp weights to `[0, 1.5]` (unlike `evaluateSubstat`), yielding negative or inflated `maxTheoretical` on out-of-range `customWeights` | Clamped all 13 weights in `computeMaxTheoretical` to `[0, 1.5]` (`perf-prover`) |
-| **CE-11** | `echoScoring.ts` | Top-$K$ limit bound (`ES-5`) | `rankAccountTopEchoes(inv, { limit: -1 })` returned `inv.length - 1` items via `Array.slice(0, -1)` | Guarded `limit = Math.max(0, Math.floor(limit))` returning `[]` for `<= 0` (`perf-prover`) |
-| **CE-12** | `profileStore.ts` | Snapshot path confinement (`ST-1`) | `restoreSnapshot(uid, '../../other_uid/profile')` escaped `snapshots/` directory | Strict `snapshotId` sanitization & path check (`reliability-craft`) |
-| **CE-13** | `profileStore.ts` | UID consistency (`ST-1`) | `mergeRecords('../100234', ...)` stored unsanitized `uid` in JSON while writing to sanitized folder `100234/` | Sanitized `uid` upfront in `mergeRecords` (`reliability-craft`) |
-| **CE-14** | `universalIOConnector.ts` | CSV fidelity (`IO-1`) | `parseCsv` omitted `共鳴者|共鸣者` (misclassifying JP/TC chars as weapons); `serializeExport('csv')` left `r.id` unquoted | Routed CSV through unified `mapRecords` & quoted `r.id` (`reliability-craft`) |
-| **CE-15** | `src/main/index.ts` | Offline import idempotency (`KB-1`) | `kuro:importJsonPayload` prepended `importedEchoes` without filtering old `kuro_*` echoes, duplicating echoes on re-import | Enabled `idempotentReplace: true` in `persistKuroSync` (`reliability-craft`) |
-| **CE-16** | `kuroBbsConnector.ts` | Timestamp safety (`KB-1`) | `refreshTimeStamp > 8.64e15` threw `RangeError: Invalid time value` in `new Date(tsMs).toISOString()` | Guarded `Math.abs(tsMs) <= 8.64e15` with fallback (`reliability-craft`) |
-| **CE-17** | `updateConnector.ts` | Pre-release ordering (`UP-1`) | `isNewerVersion('0.8.6-beta.2', '0.8.6-beta.1')` returned `false`; `'1.0.0+build-1'` misclassified as pre-release due to `-` in build metadata | Stripped `+build` before `-` and implemented full SemVer 2.0.0 pre-release comparison (`reliability-craft`) |
+| **CE-8** | `echoScoring.ts` | Crash resilience (`ES-1`) | Unknown `sub.key` crashed with `TypeError` reading `.tiers` of `undefined` | Safe 0-score fallback for unknown substat keys (`perf-prover`) |
+| **CE-9** | `echoScoring.ts` | Try-On exactness (`ES-4`) | Updating an existing echo with same `id` returned `deltaScore = 0`; negative `slotIndex` corrupted slots | Direct slot substitution with `candidateEcho` + `safeSlot` clamp (`perf-prover`) |
+| **CE-10** | `echoScoring.ts` | Ceiling bound (`ES-3`) | `maxTheoretical` did not clamp weights to `[0, 1.5]`, producing negative/inflated ceilings | Clamped all 13 weights in `computeMaxTheoretical` to `[0, 1.5]` (`perf-prover`) |
+| **CE-11** | `echoScoring.ts` | Top-$K$ limit bound (`ES-5`) | `rankAccountTopEchoes(inv, { limit: -1 })` returned `inv.length - 1` via `.slice(0, -1)` | Guarded `limit = Math.max(0, Math.floor(limit))` returning `[]` (`perf-prover`) |
+| **CE-12** | `profileStore.ts` | Snapshot confinement (`ST-1`) | `restoreSnapshot(uid, '../../other_uid/profile')` escaped `snapshots/` directory | Strict `snapshotId` sanitization & path check (`reliability-craft`) |
+| **CE-13** | `profileStore.ts` | UID consistency (`ST-1`) | `mergeRecords('../100234', ...)` stored unsanitized `uid` in JSON while writing to `100234/` | Sanitized `uid` upfront in `mergeRecords` (`reliability-craft`) |
+| **CE-14** | `universalIOConnector.ts` | CSV fidelity (`IO-1`) | `parseCsv` omitted `共鳴者|共鸣者`; `serializeExport('csv')` left `r.id` unquoted | Unified `mapRecords` & RFC-4180 quoting on `r.id` (`reliability-craft`) |
+| **CE-15** | `src/main/index.ts` | Offline import idempotency (`KB-1`) | Offline JSON import prepended echoes without replacing old `kuro_*` echoes (duplicates on re-import) | Enabled idempotent `kuro_*` replacement (`reliability-craft`) |
+| **CE-16** | `kuroBbsConnector.ts` | Timestamp safety (`KB-1`) | `refreshTimeStamp > 8.64e15` threw `RangeError: Invalid time value` | Clamped `|tsMs| <= 8.64e15` with safe fallback (`reliability-craft`) |
+| **CE-17** | `updateConnector.ts` | Pre-release ordering (`UP-1`) | `isNewerVersion('0.8.6-beta.2', '0.8.6-beta.1')` returned `false`; `+build-1` misread as pre-release | Stripped `+build` before `-` & full SemVer 2.0.0 pre-release ordering (`reliability-craft`) |
 
-### Documented Domain Model Boundaries (Intentional Preconditions)
+### 4.2 Part B — Tauri v2 Native Rust Backend Audit (`v1.0.0-beta.1`, 14 Counterexamples)
 
-1. **DP Planner Currency Fungibility**: `computeExactDPPlanner` aggregates `astrite / 160 + radiantTide + forgingTide + coralPulls` into a single `totalBudgetPulls` pool (preserving backwards compatibility with existing UI and `tests/dpPlanner.test.ts`). Strictly speaking, in-game `forgingTide` cannot be spent on character banners; callers modelling strict single-currency budgets should pass only the relevant tide field.
+| # | Rust File | Broken Invariant | Minimal Counterexample | Resolution & Owner |
+|---|---|---|---|---|
+| **RCE-1** | `src-tauri/src/http.rs` | Win32 FFI memory safety (`ST-5`, Thm 2.4) | `RegQueryValueExW` returning odd `buf_size` allocated `buf_size / 2` `u16`s (1 byte too small → heap buffer overflow!); also dropped `REG_EXPAND_SZ` | Allocated `div_ceil(2)`, passed explicit `cap = (n_u16 * 2) as u32`, sliced `valid_u16`, accepted `REG_SZ \| REG_EXPAND_SZ` (`rust-core`) |
+| **RCE-2** | `src-tauri/src/storage.rs` | DPAPI empty-slice safety (`ST-4`) | `dpapi_encrypt(&[])` passed `pbData = null_mut()` to Win32 `CryptProtectData` (risking `ERROR_INVALID_PARAMETER`, breaking symmetry with `dpapi_decrypt(&[]) -> Ok(vec![])`) | Added `if plaintext.is_empty() { return Ok(Vec::new()); }` short-circuit (`rust-core`) |
+| **RCE-3** | `src-tauri/src/storage.rs` | Windows device name safety (`ST-1`) | `sanitize_id_strict("CON")` / `sanitize_uid_input("NUL")` accepted Windows reserved device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1..9`, `LPT1..9`), breaking folder/file I/O | Added `is_windows_reserved_device_name` rejection in both sanitizers (`rust-core`) |
+| **RCE-4** | `src-tauri/src/storage.rs` | Write linearizability (`ST-2`, Thm 2.7) | `save_profile` & `merge_records` performed disk I/O outside `self.inner.write()`, allowing concurrent calls to diverge RAM vs disk or drop merge batches; `.unwrap()` risked poison panics | Added `write_lock: Mutex<()>` serializing disk+RAM writes and poison-safe lock recovery (`rust-core`) |
+| **RCE-5** | `src-tauri/src/storage.rs` | Pre-read memory cap (`ST-5`) | `ArtCache::save_local_file` called `fs::read(src)` before checking the 12 MiB cap, enabling OOM on huge files | Checked `fs::metadata(src)?.len() > 12 * 1024 * 1024` before reading (`rust-core`) |
+| **RCE-6** | `src-tauri/src/commands.rs` | Folder-only shell safety (`AR-1`) | `open_folder` checked `Path::exists()` instead of `Path::is_dir()`, allowing `ShellExecuteW("open", ...)` to execute arbitrary `.exe`/`.bat` files | Changed validation strictly to `Path::is_dir()` (`rust-core`) |
+| **RCE-7** | `src-tauri/src/commands.rs` | Cookie resilience & JSON unwrap (`KB-1`) | `KURO_CAPTURE_INIT_SCRIPT` ran `decodeURIComponent` on every cookie before matching key (malformed `%` in unrelated cookie aborted token scan) and missed `bearer undefined`; `import_kuro_json_payload` skipped `parse_json_field` on stringified `data` | Per-cookie `try/catch` decode, `bearer undefined` rejection, and `parse_json_field` unwrapping (`rust-core`) |
+| **RCE-8** | `src-tauri/src/connectors/updater.rs` | SemVer strict weak ordering (`UP-1`, Thm 2.6) | `(A="1.0.0-1.2", B="1.0.0-01.1", C="1.0.0-1.0")` gave $A \sim B$ and $B \sim C$ yet $A \succ C$ because `(Some(an), Some(bn)) => return an > bn` exited early on `an == bn` | Changed to `if an != bn { return an > bn; }` continuing to subsequent identifiers (`rust-connectors`) |
+| **RCE-9** | `src-tauri/src/connectors/updater.rs` | Installer filename safety (`UP-1`) | `sanitize_exe_filename(".exe")` and `sanitize_exe_filename("CON.exe")` produced invalid or reserved Windows device filenames | Added `is_windows_reserved_stem` & empty-stem rejection (`rust-connectors`) |
+| **RCE-10** | `src-tauri/src/connectors/game_gacha.rs` | UTF-16LE tail alignment (`IO-2`, Thm 2.5) | `read_tail_chunk` on `>2 MB` UTF-16LE `Client.log` missed the `0xFF 0xFE` BOM at offset 0 and could seek to an odd byte offset, garbling every character | Peeked `[0..2)` BOM and aligned `start = size.saturating_sub(len).max(2) & !1` (`rust-connectors`) |
+| **RCE-11** | `src-tauri/src/connectors/kuro_bbs.rs` | Token char-length & sync status (`KB-1`) | `is_valid_captured_token` checked `clean.len() < 16` (UTF-8 bytes, passing 6-char CJK text as a valid token!); `sync_resonators_with_base` called `vault.mark_synced` even when `parsed.success == false` | Switched to `clean.chars().count() < 16` and gated `mark_synced` on `if parsed.success` (`rust-connectors`) |
+| **RCE-12** | `src-tauri/src/connectors/game_gacha.rs` | Numeric JSON `uid` import (`IO-1`) | Native Solis JSON import used `obj.get("uid").and_then(Value::as_str)`, silently dropping integer `"uid": 108429301` | Switched to `value_as_string(obj.get("uid"))` supporting both string and numeric JSON UIDs (`rust-connectors`) |
+| **RCE-13** | `src-tauri/src/storage.rs` | Snapshot retention order (`ST-1`, Thm 2.7) | Multiple snapshots in the same millisecond produced `snap_{ms}_9` and `snap_{ms}_10`; lexicographic `b.id.cmp(&a.id)` ordered `_9 > _10`, causing `MAX_SNAPSHOTS` pruning to evict the newer `_10` before `_9` | Zero-padded `snap_{}_{:06}` (`rust-core`); locked via `prop_1d_snapshot_same_ms_pruning_order` (`rust-connectors`) & Suite 5 (`perf-prover`) |
+| **RCE-14** | `src-tauri/src/storage.rs` | Zero-copy read scaling (`ST-2`, Thm 2.7) | `ProfileStore::get_profile` deep-cloned all 1,280 `GachaRecord` strings on every read (~640k `malloc`s / `22.9–25.7 ms` per 100 reads), capping RAM-cache speedup at only 3.2× vs disk | Upgraded RAM cache to `HashMap<String, Arc<UidProfile>>` + `get_profile_arc()` (with `serde` `rc` feature), slashing 100× reads to **`0.0098 ms`** (**8,235×** vs disk, **2,335×** vs clone) (`rust-core` & `rust-connectors`) |
+
+---
+
+## 5. Documented Domain Model Boundaries (Intentional Preconditions)
+
+1. **DP Planner Currency Fungibility**: `computeExactDPPlanner` aggregates `astrite / 160 + radiantTide + forgingTide + coralPulls` into a single `totalBudgetPulls` pool (preserving backwards compatibility with existing UI and `tests/dpPlanner.test.ts`). Callers modelling strict single-currency budgets should pass only the relevant tide field.
 2. **Distinct Equipped Echo IDs**: `evaluateResonatorBuild` assumes `build.equippedEchoIds` contains distinct non-null echo IDs across the 5 slots; duplicating an ID across two slots intentionally sums both slots' stats.
-3. **Same-Second Split Batch Merges**: Because WuWa's official API does not expose stable per-pull server IDs, `mergeRecords` uses signature multiplicity $\max(\mu_A, \mu_B)$. Two identical 3★ items occurring within the exact same second are preserved faithfully when imported together in one batch, whereas splitting that single second across two partial exports merges them under $\max(1, 1) = 1$ to guarantee idempotency across re-fetches.
+3. **Same-Second Split Batch Merges**: Because WuWa's official API does not expose stable per-pull server IDs, `mergeRecords` / `merge_records` uses signature multiplicity $\max(\mu_A, \mu_B)$. Two identical 3★ items within the same second are preserved when imported together in one batch, whereas splitting that single second across two partial exports merges them under $\max(1, 1) = 1$ to guarantee idempotency across re-fetches.

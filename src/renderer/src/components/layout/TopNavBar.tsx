@@ -56,11 +56,11 @@ export function TopNavBar() {
   }
 
   return (
-    <header className="solis-drag-region relative z-40 flex h-14 w-full shrink-0 items-center justify-between gap-2 border-b border-[var(--solis-border-subtle)] bg-[var(--solis-surface-strong)] px-3.5 backdrop-blur-2xl">
+    <header data-tauri-drag-region className="solis-drag-region relative z-40 flex h-14 w-full shrink-0 items-center justify-between gap-2 border-b border-[var(--solis-border-subtle)] bg-[var(--solis-surface-strong)] px-3.5 backdrop-blur-2xl">
       <div className="solis-no-drag flex items-center gap-2.5">
-        <div className="flex items-center gap-2">
-          <img src="./app-icon.png" alt="鸣潮工坊" draggable={false} className="h-7 w-7 rounded-lg object-cover ring-1 ring-[var(--solis-border)] shadow-[0_0_14px_-2px_var(--solis-glow)]" />
-          <span className="whitespace-nowrap text-sm font-bold tracking-wider">鸣潮工坊</span>
+        <div data-tauri-drag-region className="flex items-center gap-2">
+          <img src="./app-icon.png" alt="鸣潮工坊" draggable={false} className="pointer-events-none h-7 w-7 rounded-lg object-cover ring-1 ring-[var(--solis-border)] shadow-[0_0_14px_-2px_var(--solis-glow)]" />
+          <span data-tauri-drag-region className="whitespace-nowrap text-sm font-bold tracking-wider">鸣潮工坊</span>
         </div>
 
         <button onClick={() => setUidMenuOpen((v) => !v)} className="flex items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--solis-border-subtle)] bg-white/[0.04] px-2.5 py-1 text-xs text-[var(--solis-text-muted)] transition hover:border-[var(--solis-border)] hover:text-[var(--solis-text)]">

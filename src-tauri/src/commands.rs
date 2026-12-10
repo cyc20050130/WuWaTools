@@ -1,0 +1,555 @@
+use crate::connectors::game_gacha::{
+    parse_gacha_record_url, GachaApiConnector, LocalGameConnector, UniversalIOConnector,
+};
+use crate::connectors::kuro_bbs::{apply_kuro_sync_to_profile, is_valid_captured_token, KuroBbsConnector};
+use crate::connectors::list_connector_descriptors;
+use crate::connectors::updater::GitHubUpdateConnector;
+use crate::http::{parse_json_field, strip_bom, HttpClients, CHROME_UA};
+use crate::models::{
+    AppearanceSettings, ArtResult, ArtSlot, ClearDemoProfilesResponse, ClipboardUrlEvent,
+    ConnectorDescriptor, DeleteProfileResponse, ExportFormat, FileResult, GameEnvironmentSnapshot,
+    GameInstallInfo, GitHubReleaseInfo, HotRulesBundle, ImportProgressEvent, ImportResult,
+    KuroBbsStatus, KuroLoginResult, KuroSyncResult, KuroWidgetResponse, ListProfilesResponse,
+    ResonatorArtMap, SaveProfileResponse, ServerRegion, SnapshotMeta, UidProfile,
+    UpdateDownloadProgress,
+};
+use crate::storage::{sanitize_uid_input, ArtCache, CredentialVault, ProfileStore};
+use base64::Engine;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use tauri::async_runtime::JoinHandle;
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tokio::sync::oneshot;
+
+pub const EVENT_IMPORT_PROGRESS: &str = "import:progress";
+pub const EVENT_CLIPBOARD_URL: &str = "clipboard:urlDetected";
+pub const EVENT_UPDATER_PROGRESS: &str = "updater:progress";
+
+const MAX_WALLPAPER_BYTES: u64 = 15 * 1024 * 1024;
+const KURO_LOGIN_URL: &str = "https://www.kurobbs.com/mc/home/9";
+const KURO_TITLE_PREFIX: &str = "__SOLIS_AUTH__:";
+
+pub struct AppState {
+    pub store: Arc<ProfileStore>,
+    pub vault: Arc<CredentialVault>,
+    pub art_cache: Arc<ArtCache>,
+    pub http: Arc<HttpClients>,
+    pub data_dir: PathBuf,
+    pub clipboard_task: Mutex<Option<JoinHandle<()>>>,
+    pub app_version: String,
+    pub repo_slug: String,
+}
+
+/// Strictly allows only `http://` or `https://` URLs (rejects `file://`, `javascript:`, `ms-msdt:`, etc.).
+pub fn is_allowed_external_url(raw: &str) -> bool {
+    let t = raw.trim();
+    let l = t.to_ascii_lowercase();
+    (l.starts_with("https://") || l.starts_with("http://"))
+        && matches!(url::Url::parse(t).map(|u| u.scheme().to_ascii_lowercase()), Ok(ref s) if s == "https" || s == "http")
+}
+
+#[cfg(windows)]
+fn shell_open_wide(target: &str) -> bool {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let verb: Vec<u16> = "open\0".encode_utf16().collect();
+    let file: Vec<u16> = target.encode_utf16().chain(std::iter::once(0)).collect();
+    let res = unsafe { ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), file.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) };
+    (res as isize) > 32
+}
+#[cfg(not(windows))]
+fn shell_open_wide(_: &str) -> bool { false }
+
+fn import_records_text_impl(store: &ProfileStore, text: &str, file_name: Option<&str>, target_uid: Option<&str>, reason: Option<&str>) -> ImportResult {
+    let parsed = match UniversalIOConnector.parse_import_text(text, file_name) { Ok(p) => p, Err(m) => return ImportResult::err(m) };
+    let uid = parsed.uid.clone().filter(|s| !s.trim().is_empty())
+        .or_else(|| target_uid.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string))
+        .unwrap_or_else(|| store.get_active_uid());
+    if uid.trim().is_empty() { return ImportResult::err("该文件不含 UID 信息，请先在左上角新建你的 UID 档案后再导入。"); }
+    if parsed.uid.is_some() { store.clear_demo_profiles(); }
+    let fmt = parsed.format.as_str().to_ascii_uppercase();
+    let def_reason = format!("导入 {fmt} 文件前快照");
+    match store.merge_records(&uid, &parsed.records, parsed.region, None, Some(reason.unwrap_or(&def_reason))) {
+        Ok(m) => {
+            store.set_active_uid(&m.profile.uid);
+            let total = m.profile.records.len();
+            ImportResult {
+                success: true, uid: Some(m.profile.uid), added_count: m.added_count, total_count: total, snapshot_id: m.snapshot_id,
+                message: format!("已从 {fmt} 导入 {} 条新记录（总计 {total} 条）", m.added_count),
+            }
+        }
+        Err(msg) => ImportResult::err(msg),
+    }
+}
+
+fn persist_kuro_sync(store: &ProfileStore, uid: &str, res: &KuroSyncResult, reason: &str) {
+    let Ok((profile, created)) = store.ensure_profile(uid, res.role_name.as_deref(), ServerRegion::Cn) else { return; };
+    let has_data = !res.imported_echoes.is_empty() || !res.imported_builds.is_empty()
+        || res.synced_resonators.as_ref().map(|v| !v.is_empty()).unwrap_or(false);
+    if has_data {
+        if !created && (!profile.echo_inventory.is_empty() || !profile.builds.is_empty()) { let _ = store.create_snapshot(uid, reason); }
+        let _ = store.save_profile(apply_kuro_sync_to_profile(&profile, res), false, None);
+    }
+    store.set_active_uid(uid);
+}
+
+// --- Connectors & Profiles ---
+
+#[tauri::command]
+pub fn list_connectors() -> Vec<ConnectorDescriptor> { list_connector_descriptors() }
+
+#[tauri::command]
+pub fn list_profiles(state: State<'_, AppState>) -> ListProfilesResponse {
+    ListProfilesResponse { active_uid: state.store.get_active_uid(), profiles: state.store.list_profiles() }
+}
+
+#[tauri::command]
+pub fn get_profile(state: State<'_, AppState>, uid: Option<String>) -> Option<Arc<UidProfile>> {
+    let target = uid.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| state.store.get_active_uid());
+    (!target.is_empty()).then(|| state.store.get_profile_arc(&target)).flatten()
+}
+
+#[tauri::command]
+pub fn switch_profile(state: State<'_, AppState>, uid: String) -> Option<Arc<UidProfile>> {
+    let clean = sanitize_uid_input(&uid)?;
+    state.store.set_active_uid(&clean);
+    state.store.get_profile_arc(&clean)
+}
+
+#[tauri::command]
+pub fn save_profile(state: State<'_, AppState>, profile: UidProfile, create_snapshot: Option<bool>, reason: Option<String>) -> SaveProfileResponse {
+    let uid = profile.uid.clone();
+    match state.store.save_profile(profile, create_snapshot.unwrap_or(false), reason.as_deref()) {
+        Ok((saved, snapshot)) => SaveProfileResponse { profile: Some(saved), snapshot },
+        Err(_) => SaveProfileResponse { profile: state.store.get_profile(&uid), snapshot: None },
+    }
+}
+
+#[tauri::command]
+pub fn create_profile(state: State<'_, AppState>, uid: String, label: String, region: ServerRegion) -> Result<UidProfile, String> {
+    let clean = sanitize_uid_input(&uid).ok_or_else(|| "请输入有效的数字 UID".to_string())?;
+    let trimmed = label.trim();
+    let (mut p, _) = state.store.ensure_profile(&clean, Some(trimmed), region)?;
+    if !trimmed.is_empty() && trimmed != p.label {
+        p.label = trimmed.into();
+        p = state.store.save_profile(p, false, None)?.0;
+    }
+    state.store.set_active_uid(&clean);
+    Ok(p)
+}
+
+#[tauri::command]
+pub fn delete_profile(state: State<'_, AppState>, uid: String) -> DeleteProfileResponse {
+    let ok = state.store.delete_profile(&uid);
+    let rem = state.store.list_profiles();
+    if !rem.is_empty() && state.store.get_active_uid() == uid { state.store.set_active_uid(&rem[0].uid); }
+    DeleteProfileResponse { ok, active_uid: if rem.is_empty() { String::new() } else { state.store.get_active_uid() } }
+}
+
+#[tauri::command]
+pub fn clear_demo_profiles(state: State<'_, AppState>) -> ClearDemoProfilesResponse {
+    let removed = state.store.clear_demo_profiles();
+    let profiles = state.store.list_profiles();
+    let active_uid = profiles.first().map(|p| p.uid.clone()).unwrap_or_default();
+    if !active_uid.is_empty() { state.store.set_active_uid(&active_uid); }
+    ClearDemoProfilesResponse { removed, active_uid, profiles }
+}
+
+// --- Snapshots, Appearance & Hot Rules ---
+
+#[tauri::command]
+pub fn list_snapshots(state: State<'_, AppState>, uid: String) -> Vec<SnapshotMeta> { state.store.list_snapshots(&uid) }
+
+#[tauri::command]
+pub fn create_snapshot(state: State<'_, AppState>, uid: String, reason: String) -> Option<SnapshotMeta> { state.store.create_snapshot(&uid, &reason) }
+
+#[tauri::command]
+pub fn restore_snapshot(state: State<'_, AppState>, uid: String, snapshot_id: String) -> Option<UidProfile> { state.store.restore_snapshot(&uid, &snapshot_id) }
+
+#[tauri::command]
+pub fn get_appearance(state: State<'_, AppState>) -> AppearanceSettings { state.store.get_appearance() }
+
+#[tauri::command]
+pub fn save_appearance(state: State<'_, AppState>, settings: AppearanceSettings) -> AppearanceSettings { state.store.save_appearance(settings) }
+
+#[tauri::command]
+pub async fn pick_wallpaper() -> Option<String> {
+    let path = rfd::AsyncFileDialog::new().set_title("选择终端背景壁纸")
+        .add_filter("图片文件", &["png", "jpg", "jpeg", "webp"]).pick_file().await?.path().to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        if fs::metadata(&path).ok()?.len() > MAX_WALLPAPER_BYTES { return None; }
+        let bytes = fs::read(&path).ok()?;
+        let mime = match path.extension().and_then(|e| e.to_str()).unwrap_or("png").to_ascii_lowercase().as_str() {
+            "jpg" | "jpeg" => "image/jpeg", "webp" => "image/webp", _ => "image/png",
+        };
+        Some(format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
+    }).await.ok().flatten()
+}
+
+#[tauri::command]
+pub fn get_hot_rules(state: State<'_, AppState>) -> HotRulesBundle { state.store.get_hot_rules() }
+
+#[tauri::command]
+pub fn save_hot_rules(state: State<'_, AppState>, bundle: HotRulesBundle) -> HotRulesBundle { state.store.save_hot_rules(bundle) }
+
+#[tauri::command]
+pub async fn import_hot_rules_file(state: State<'_, AppState>) -> Result<Option<HotRulesBundle>, String> {
+    let Some(h) = rfd::AsyncFileDialog::new().set_title("导入热更新评分/版本规则 JSON")
+        .add_filter("JSON 规则包", &["json"]).pick_file().await else { return Ok(None); };
+    let Ok(raw) = fs::read_to_string(h.path()) else { return Ok(None); };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(strip_bom(&raw)) else { return Ok(None); };
+    let mut cur = state.store.get_hot_rules();
+    if let Some(rv) = val["rulesVersion"].as_str() { cur.rules_version = rv.into(); }
+    if let Ok(vers) = serde_json::from_value(val["versions"].clone()) { cur.versions = vers; }
+    if let Ok(ov) = serde_json::from_value::<std::collections::HashMap<String, std::collections::HashMap<String, f64>>>(val["customWeightsOverride"].clone()) {
+        cur.custom_weights_override.extend(ov);
+    }
+    Ok(Some(state.store.save_hot_rules(cur)))
+}
+
+// --- Local Game, Gacha API & Clipboard Watcher ---
+
+#[tauri::command]
+pub async fn discover_game_installs() -> Vec<GameInstallInfo> {
+    tokio::task::spawn_blocking(|| LocalGameConnector.discover_installations()).await.unwrap_or_default()
+}
+
+#[tauri::command]
+pub async fn pick_game_directory() -> Option<GameInstallInfo> {
+    let dir = rfd::AsyncFileDialog::new().set_title("选择鸣潮游戏目录或 Client.log 所在目录")
+        .pick_folder().await?.path().to_string_lossy().to_string();
+    tokio::task::spawn_blocking(move || LocalGameConnector.inspect_directory(&dir, ServerRegion::Cn, "manual")).await.ok()
+}
+
+#[tauri::command]
+pub async fn read_game_environment(install_path: String, region: Option<ServerRegion>) -> GameEnvironmentSnapshot {
+    let reg = region.unwrap_or(ServerRegion::Cn);
+    tokio::task::spawn_blocking(move || LocalGameConnector.read_game_environment(&install_path, reg))
+        .await.unwrap_or_else(|_| GameEnvironmentSnapshot {
+            install_path: String::new(), region: reg, log_path: String::new(), log_size_bytes: 0,
+            log_updated_at: None, has_gacha_url: false, graphics: None,
+            screenshot_dir: String::new(), screenshot_count: 0, recent_screenshots: Vec::new(),
+        })
+}
+
+#[tauri::command]
+pub fn open_folder(folder_path: String) -> bool {
+    let t = folder_path.trim();
+    !t.is_empty() && Path::new(t).is_dir() && shell_open_wide(t)
+}
+
+#[tauri::command]
+pub async fn fetch_gacha_by_url(app: AppHandle, state: State<'_, AppState>, raw_url: String) -> Result<ImportResult, String> {
+    let emit_err = |msg: String| {
+        let _ = app.emit(EVENT_IMPORT_PROGRESS, ImportProgressEvent { stage: "error".into(), banner_name: None, fetched_count: 0, message: msg.clone() });
+        ImportResult::err(msg)
+    };
+    let app_ev = app.clone();
+    let (uid, region, records) = match GachaApiConnector.fetch_by_url(&state.http, &raw_url, move |ev| { let _ = app_ev.emit(EVENT_IMPORT_PROGRESS, ev); }).await {
+        Ok(v) => v,
+        Err(m) => return Ok(emit_err(m)),
+    };
+    state.store.clear_demo_profiles();
+    match state.store.merge_records(&uid, &records, Some(region), None, Some("官方唤取接口拉取前快照")) {
+        Ok(m) => {
+            state.store.set_active_uid(&m.profile.uid);
+            let total = m.profile.records.len();
+            let _ = app.emit(EVENT_IMPORT_PROGRESS, ImportProgressEvent {
+                stage: "done".into(), banner_name: None, fetched_count: records.len(),
+                message: format!("导入完成：新增 {} 条，共 {total} 条。", m.added_count),
+            });
+            Ok(ImportResult {
+                success: true, uid: Some(m.profile.uid.clone()), added_count: m.added_count, total_count: total,
+                snapshot_id: m.snapshot_id, message: format!("成功同步 UID {}（新增 {} 条）", m.profile.uid, m.added_count),
+            })
+        }
+        Err(msg) => Ok(emit_err(msg)),
+    }
+}
+
+#[tauri::command]
+pub fn set_clipboard_watch(app: AppHandle, state: State<'_, AppState>, enabled: bool) -> bool {
+    let mut slot = state.clipboard_task.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(h) = slot.take() { h.abort(); }
+    if enabled {
+        let app_c = app.clone();
+        *slot = Some(tauri::async_runtime::spawn(async move {
+            let (mut last, mut tick) = (String::new(), tokio::time::interval(std::time::Duration::from_millis(1200)));
+            loop {
+                tick.tick().await;
+                let txt = tokio::task::spawn_blocking(|| arboard::Clipboard::new().ok().and_then(|mut c| c.get_text().ok()).unwrap_or_default()).await.unwrap_or_default();
+                let t = txt.trim();
+                if t.is_empty() || t == last { continue; }
+                if let Some(p) = parse_gacha_record_url(t) {
+                    last = t.into();
+                    let _ = app_c.emit(EVENT_CLIPBOARD_URL, ClipboardUrlEvent { raw_url: last.clone(), uid: p.player_id, region: p.region });
+                }
+            }
+        }));
+    }
+    enabled
+}
+
+// --- Universal I/O & PNG Export / Clipboard ---
+
+#[tauri::command]
+pub fn import_gacha_text(state: State<'_, AppState>, text: String, file_name: Option<String>, target_uid: Option<String>) -> ImportResult {
+    import_records_text_impl(&state.store, &text, file_name.as_deref(), target_uid.as_deref(), None)
+}
+
+#[tauri::command]
+pub async fn open_import_dialog(state: State<'_, AppState>, target_uid: Option<String>) -> Result<ImportResult, String> {
+    let Some(h) = rfd::AsyncFileDialog::new().set_title("选择抽卡记录文件 (JSON / WWGF / UIGF v4 / CSV)")
+        .add_filter("抽卡记录文件", &["json", "csv"]).pick_file().await else { return Ok(ImportResult::err("已取消选择文件。")); };
+    let path = h.path().to_path_buf();
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("import.json").to_string();
+    Ok(match fs::read_to_string(&path) {
+        Ok(text) => import_records_text_impl(&state.store, &text, Some(&name), target_uid.as_deref(), Some(&format!("文件导入 ({name})"))),
+        Err(e) => ImportResult::err(format!("读取文件失败：{e}")),
+    })
+}
+
+#[tauri::command]
+pub async fn export_gacha(state: State<'_, AppState>, uid: String, format: ExportFormat) -> Result<FileResult, String> {
+    let Some(profile) = state.store.get_profile_arc(&uid) else { return Ok(FileResult::err("未找到对应 UID 档案。")); };
+    let (content, ext) = UniversalIOConnector.serialize_export(&profile, format);
+    let fmt = format.as_str().to_ascii_uppercase();
+    let def_name = format!("WuWa_{uid}_{}_{}.{ext}", format.as_str(), chrono::Utc::now().timestamp_millis());
+    let Some(h) = rfd::AsyncFileDialog::new().set_title(format!("导出 {fmt} 记录"))
+        .set_file_name(&def_name).add_filter(&fmt, &[ext]).save_file().await else { return Ok(FileResult::err("已取消导出。")); };
+    let p_str = h.path().to_string_lossy().to_string();
+    Ok(match fs::write(h.path(), content.as_bytes()) {
+        Ok(()) => FileResult::ok(p_str.clone(), format!("已导出至 {p_str}")),
+        Err(e) => FileResult::err(format!("导出失败：{e}")),
+    })
+}
+
+#[tauri::command]
+pub async fn save_png_data_url(data_url: String, default_name: String) -> FileResult {
+    let Some(h) = rfd::AsyncFileDialog::new().set_title("保存 2× 高清分享长图")
+        .set_file_name(&default_name).add_filter("PNG 图像", &["png"]).save_file().await else { return FileResult::err("已取消保存。"); };
+    let b64 = data_url.strip_prefix("data:image/png;base64,").unwrap_or(&data_url).trim();
+    let bytes = match base64::engine::general_purpose::STANDARD.decode(b64) { Ok(b) => b, Err(e) => return FileResult::err(format!("PNG 解码失败：{e}")) };
+    let p_str = h.path().to_string_lossy().to_string();
+    match fs::write(h.path(), &bytes) {
+        Ok(()) => FileResult::ok(p_str.clone(), format!("已保存高清长图至 {p_str}")),
+        Err(e) => FileResult::err(format!("保存失败：{e}")),
+    }
+}
+
+#[tauri::command]
+pub async fn copy_png_to_clipboard(data_url: String) -> bool {
+    tokio::task::spawn_blocking(move || {
+        let b64 = data_url.strip_prefix("data:image/png;base64,").unwrap_or(&data_url).trim();
+        let bytes = base64::engine::general_purpose::STANDARD.decode(b64).ok()?;
+        let rgba = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png).ok()?.to_rgba8();
+        let (w, h) = rgba.dimensions();
+        arboard::Clipboard::new().ok()?.set_image(arboard::ImageData {
+            width: w as usize, height: h as usize, bytes: std::borrow::Cow::Owned(rgba.into_raw()),
+        }).ok()
+    }).await.ok().flatten().is_some()
+}
+
+// --- KuroBBS Sync & Isolated WebView2 Login Capture ---
+
+const KURO_CAPTURE_INIT_SCRIPT: &str = r#"(function(){
+if(window.__solisAuthHooked)return;window.__solisAuthHooked=true;let sent=false,lastDev='';
+const valid=v=>{if(typeof v!=='string')return false;const c=v.trim();if(c.length<16)return false;const l=c.toLowerCase();return l!=='null'&&l!=='undefined'&&!l.startsWith('bearer null')&&!l.startsWith('bearer undefined');};
+const emit=(t,d)=>{if(sent||!valid(t))return;sent=true;try{document.title='__SOLIS_AUTH__:'+JSON.stringify({token:t.trim(),devCode:(typeof d==='string'&&d.trim())||lastDev||''});}catch(_){}};
+const pick=(k,v,acc)=>{if(!k||typeof v!=='string')return;const kl=String(k).toLowerCase();if(kl==='token')acc.t=v;else if(kl==='devcode'||kl==='did'){acc.d=v;if(v.trim())lastDev=v.trim();}};
+const inspect=h=>{if(!h)return;const a={t:'',d:''};if(typeof Headers!=='undefined'&&h instanceof Headers)h.forEach((v,k)=>pick(k,v,a));else if(Array.isArray(h))h.forEach(p=>Array.isArray(p)&&p.length>=2&&pick(p[0],p[1],a));else if(typeof h==='object')Object.keys(h).forEach(k=>pick(k,h[k],a));if(valid(a.t))emit(a.t,a.d);};
+const oFetch=window.fetch;if(typeof oFetch==='function')window.fetch=function(i,n){try{n&&n.headers&&inspect(n.headers);i&&typeof i==='object'&&i.headers&&inspect(i.headers);}catch(_){}return oFetch.apply(this,arguments);};
+const oHdr=XMLHttpRequest.prototype.setRequestHeader;XMLHttpRequest.prototype.setRequestHeader=function(k,v){try{const kl=String(k||'').toLowerCase();if((kl==='devcode'||kl==='did')&&typeof v==='string'&&v.trim())lastDev=v.trim();else if(kl==='token'&&valid(v))emit(v,lastDev);}catch(_){}return oHdr.apply(this,arguments);};
+const scan=()=>{if(sent)return;try{const ls=window.localStorage,dev=ls.getItem('devCode')||ls.getItem('did')||ls.getItem('kuro_devCode')||lastDev||'';if(dev)lastDev=dev;let tok=ls.getItem('token')||ls.getItem('kuro_token')||ls.getItem('user_token')||'';if(!valid(tok)&&document.cookie){for(const seg of document.cookie.split(';')){const i=seg.indexOf('=');if(i<=0)continue;const k=seg.slice(0,i).trim();if(k!=='token'&&k!=='user_token')continue;let v=seg.slice(i+1).trim();try{v=decodeURIComponent(v);}catch(_){}if(valid(v)){tok=v;break;}}}if(valid(tok))emit(tok,dev);}catch(_){}};
+setInterval(scan,800);window.addEventListener('load',scan);
+})();"#;
+
+#[tauri::command]
+pub fn get_kuro_status(state: State<'_, AppState>) -> KuroBbsStatus { KuroBbsConnector.get_status(&state.vault) }
+
+#[tauri::command]
+pub fn save_kuro_token(state: State<'_, AppState>, token: String, dev_code: Option<String>, uid: Option<String>) -> KuroBbsStatus {
+    KuroBbsConnector.save_token(&state.vault, &token, dev_code.as_deref(), uid.as_deref())
+}
+
+#[tauri::command]
+pub fn clear_kuro_token(state: State<'_, AppState>) -> KuroBbsStatus { KuroBbsConnector.clear_token(&state.vault) }
+
+#[tauri::command]
+pub async fn open_kuro_login_window(app: AppHandle, state: State<'_, AppState>, uid: Option<String>) -> Result<KuroLoginResult, String> {
+    if let Some(w) = app.get_webview_window("kuro-login") {
+        let _ = w.close();
+        tokio::time::sleep(std::time::Duration::from_millis(180)).await;
+    }
+    let webview_dir = state.data_dir.join("kuro-auth-webview");
+    let _ = fs::remove_dir_all(&webview_dir);
+    let _ = fs::create_dir_all(&webview_dir);
+
+    let target_url = match url::Url::parse(KURO_LOGIN_URL) { Ok(u) => u, Err(e) => return Ok(KuroLoginResult::err(format!("登录地址解析失败：{e}"))) };
+    let (tx, rx) = oneshot::channel::<KuroLoginResult>();
+    let tx_slot = Arc::new(Mutex::new(Some(tx)));
+    let (vault, uid_cb, tx_title, tx_close) = (Arc::clone(&state.vault), uid, Arc::clone(&tx_slot), Arc::clone(&tx_slot));
+
+    let win = match WebviewWindowBuilder::new(&app, "kuro-login", WebviewUrl::External(target_url))
+        .title("库街区安全登录 · 登录完成后将自动加密提取 Token").inner_size(1080.0, 760.0).center()
+        .user_agent(CHROME_UA).additional_browser_args("--no-proxy-server").data_directory(webview_dir)
+        .initialization_script(KURO_CAPTURE_INIT_SCRIPT)
+        .on_navigation(|u| matches!(u.scheme(), "https" | "http" | "about" | "data"))
+        .on_document_title_changed(move |w, title| {
+            let Some(p) = title.strip_prefix(KURO_TITLE_PREFIX).and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok()) else { return; };
+            let token = p["token"].as_str().unwrap_or("").trim();
+            if !is_valid_captured_token(token) { return; }
+            let dev_code = p["devCode"].as_str().map(str::trim).filter(|s| !s.is_empty());
+            if let Some(sender) = tx_title.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                let _ = vault.save_kuro_credentials(token, dev_code, uid_cb.as_deref());
+                let _ = w.close();
+                let _ = sender.send(KuroLoginResult {
+                    success: true, has_token: Some(true),
+                    message: "已自动捕获库街区登录 Token 并通过 Windows DPAPI 加密保存，正在自动同步数据...".into(),
+                });
+            }
+        }).build()
+    {
+        Ok(w) => w,
+        Err(e) => return Ok(KuroLoginResult::err(format!("无法打开库街区登录窗口：{e}"))),
+    };
+
+    win.on_window_event(move |ev| {
+        if matches!(ev, WindowEvent::Destroyed) {
+            if let Some(s) = tx_close.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                let _ = s.send(KuroLoginResult::err("登录窗口已关闭，未检测到有效库街区 Token（如已登录可重新打开或手动粘贴）。"));
+            }
+        }
+    });
+    Ok(rx.await.unwrap_or_else(|_| KuroLoginResult::err("登录流程已中止，请重试。")))
+}
+
+#[tauri::command]
+pub async fn fetch_kuro_widget(state: State<'_, AppState>, uid: Option<String>) -> Result<KuroWidgetResponse, String> {
+    let mut res = KuroBbsConnector.fetch_widget_summary(&state.http, &state.vault, uid.as_deref()).await;
+    if res.success {
+        if let Some(ref w) = res.widget {
+            let cand = if !w.uid.trim().is_empty() { w.uid.as_str() } else { res.uid.as_deref().or(uid.as_deref()).unwrap_or("") };
+            if let Some(resolved) = sanitize_uid_input(cand) {
+                let lbl = (!w.role_name.trim().is_empty()).then_some(w.role_name.as_str());
+                if let Ok((mut p, created)) = state.store.ensure_profile(&resolved, lbl, ServerRegion::Cn) {
+                    p.kuro_widget = Some(w.clone());
+                    let _ = state.store.save_profile(p, false, None);
+                    state.store.set_active_uid(&resolved);
+                    res.uid = Some(resolved);
+                    res.profile_created = Some(created);
+                }
+            }
+        }
+    }
+    Ok(res)
+}
+
+#[tauri::command]
+pub fn import_kuro_widget_json(state: State<'_, AppState>, uid: String, json_text: String) -> KuroWidgetResponse {
+    let payload: serde_json::Value = match serde_json::from_str(strip_bom(&json_text)) {
+        Ok(v) => v, Err(e) => return KuroWidgetResponse::err(format!("总览 JSON 解析失败：{e}")),
+    };
+    let widget = match KuroBbsConnector.parse_widget_payload(&payload, &uid, "kuro-json") {
+        Ok(w) => w, Err(e) => return KuroWidgetResponse::err(format!("总览 JSON 解析失败：{e}")),
+    };
+    let cand = if !widget.uid.trim().is_empty() { widget.uid.clone() } else if !uid.trim().is_empty() { uid } else { state.store.get_active_uid() };
+    let resolved = sanitize_uid_input(&cand);
+    if let Some(ref r_uid) = resolved {
+        let lbl = (!widget.role_name.trim().is_empty()).then_some(widget.role_name.as_str());
+        if let Ok((mut p, _)) = state.store.ensure_profile(r_uid, lbl, ServerRegion::Cn) {
+            p.kuro_widget = Some(widget.clone());
+            let _ = state.store.save_profile(p, false, None);
+            state.store.set_active_uid(r_uid);
+        }
+    }
+    KuroWidgetResponse { success: true, uid: resolved, profile_created: None, widget: Some(widget), message: "已解析并保存库街区总览 JSON".into() }
+}
+
+#[tauri::command]
+pub async fn sync_kuro_resonators(state: State<'_, AppState>, uid: Option<String>) -> Result<KuroSyncResult, String> {
+    let mut res = KuroBbsConnector.sync_resonators(&state.http, &state.vault, uid.as_deref()).await;
+    let cand = res.uid.clone().or(uid).filter(|s| !s.trim().is_empty()).unwrap_or_else(|| state.store.get_active_uid());
+    if res.success {
+        if let Some(r_uid) = sanitize_uid_input(&cand) {
+            persist_kuro_sync(&state.store, &r_uid, &res, "库街区声骸同步前快照");
+            res.uid = Some(r_uid);
+        }
+    }
+    Ok(res)
+}
+
+#[tauri::command]
+pub fn import_kuro_json_payload(state: State<'_, AppState>, uid: String, json_text: String) -> KuroSyncResult {
+    let payload: serde_json::Value = match serde_json::from_str(strip_bom(&json_text)) {
+        Ok(v) => v, Err(e) => return KuroSyncResult::err(format!("JSON 解析失败：{e}")),
+    };
+    let mut res = KuroBbsConnector.parse_kuro_payload(&payload);
+    let as_id = |v: &serde_json::Value| v.as_str().map(str::to_string).or_else(|| v.as_i64().map(|n| n.to_string())).or_else(|| v.as_u64().map(|n| n.to_string()));
+    let data = parse_json_field(payload.get("data"));
+    let p_uid = payload.get("roleId").and_then(as_id).or_else(|| payload.get("uid").and_then(as_id))
+        .or_else(|| data.as_ref().and_then(|d| d.get("roleId").and_then(as_id).or_else(|| d.get("uid").and_then(as_id))))
+        .unwrap_or_default();
+    let cand = if !uid.trim().is_empty() { uid } else if !p_uid.trim().is_empty() { p_uid } else { state.store.get_active_uid() };
+    let resolved = sanitize_uid_input(&cand);
+    if res.success && resolved.is_none() { return KuroSyncResult::err("该 JSON 不含 UID 信息，请先在左上角新建 UID 档案后再导入。"); }
+    if res.success {
+        if let Some(r_uid) = resolved {
+            persist_kuro_sync(&state.store, &r_uid, &res, "导入库街区/声骸 JSON 前快照");
+            res.uid = Some(r_uid);
+        }
+    }
+    res
+}
+
+// --- Resonator Art Cache, GitHub Releases Updater & Shell ---
+
+#[tauri::command]
+pub fn get_all_resonator_art(state: State<'_, AppState>) -> ResonatorArtMap { state.art_cache.get_all_art() }
+
+#[tauri::command]
+pub async fn import_art_from_pixiv_or_url(state: State<'_, AppState>, resonator_id: String, slot: ArtSlot, input: String) -> Result<ArtResult, String> {
+    Ok(state.art_cache.import_from_pixiv_or_url(&state.http, &resonator_id, slot, &input).await)
+}
+
+#[tauri::command]
+pub async fn pick_local_character_art(state: State<'_, AppState>, resonator_id: String, slot: ArtSlot) -> Result<ArtResult, String> {
+    let title = if slot == ArtSlot::Splash { "选择角色全身立绘/美图图片" } else { "选择角色头像图片" };
+    let Some(h) = rfd::AsyncFileDialog::new().set_title(title)
+        .add_filter("图片文件", &["png", "jpg", "jpeg", "webp"]).pick_file().await else { return Ok(ArtResult::err("已取消选择图片。")); };
+    Ok(match state.art_cache.save_local_file(&resonator_id, slot, h.path(), None) {
+        Ok(entry) => ArtResult::ok("已成功保存至本机离线立绘缓存！", entry),
+        Err(m) => ArtResult::err(m),
+    })
+}
+
+#[tauri::command]
+pub fn clear_resonator_art(state: State<'_, AppState>, resonator_id: String, slot: Option<ArtSlot>) -> ResonatorArtMap {
+    state.art_cache.clear_art(&resonator_id, slot)
+}
+
+#[tauri::command]
+pub async fn check_for_updates(state: State<'_, AppState>) -> Result<GitHubReleaseInfo, String> {
+    Ok(GitHubUpdateConnector::new(state.app_version.clone(), state.repo_slug.clone()).check_for_updates(&state.http).await)
+}
+
+#[tauri::command]
+pub async fn download_and_install_update(app: AppHandle, state: State<'_, AppState>, download_url: String, asset_name: String) -> Result<FileResult, String> {
+    let updater = GitHubUpdateConnector::new(state.app_version.clone(), state.repo_slug.clone());
+    let app_ev = app.clone();
+    let res = updater.download_and_install_update(&state.http, &download_url, &asset_name, &std::env::temp_dir(), move |p: UpdateDownloadProgress| {
+        let _ = app_ev.emit(EVENT_UPDATER_PROGRESS, p);
+    }).await;
+    if res.success {
+        let app_exit = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(450)).await;
+            app_exit.exit(0);
+        });
+    }
+    Ok(res)
+}
+
+#[tauri::command]
+pub fn open_external_url(url: String) -> bool { is_allowed_external_url(&url) && shell_open_wide(url.trim()) }

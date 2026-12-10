@@ -7,7 +7,7 @@ import type {
   ResonatorBuild,
   SubstatKey,
   UidProfile
-} from '../types/domain'
+} from '../../src/shared/types/domain'
 
 const FOUR_STARS: [string, '角色' | '武器', number][] = [
   ['散华', '角色', 1102], ['莫特斐', '角色', 1204], ['丹瑾', '角色', 1602], ['白芷', '角色', 1103],
