@@ -216,7 +216,7 @@ export function SharePosterModal() {
             )}
 
             <div className="mt-5 flex items-center justify-between border-t pt-3 font-mono-num text-[10px] opacity-55" style={{ borderColor: cardSubtleBorder }}>
-              <span>WUWATOOLS · 纯本地频率终端 · ZERO CLOUD UPLOAD</span><span>v1.0.0-beta.2</span>
+              <span>WUWATOOLS · 纯本地频率终端 · ZERO CLOUD UPLOAD</span><span>v1.0.0-beta.3</span>
             </div>
           </div>
         </div>

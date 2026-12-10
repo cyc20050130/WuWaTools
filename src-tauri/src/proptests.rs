@@ -1480,6 +1480,176 @@ async fn prop_4b_kuro_live_10901_and_waf_html_fallbacks() {
     }
 }
 
+#[tokio::test]
+async fn prop_4c_kuro_rolebox_userid_origin_and_diagnostics() {
+    // 1. Verify endpoint-aware H5 Origin/Referer & app version 2.5.0
+    let h5_rolebox = KuroBbsConnector.build_headers_for_endpoint(
+        "tok_1234567890abcdef",
+        None,
+        Some("bat_val"),
+        KuroSource::H5,
+        "/aki/roleBox/akiBox/baseData",
+    );
+    assert_eq!(
+        h5_rolebox.get("origin").and_then(|v| v.to_str().ok()),
+        Some("https://web-static.kurobbs.com")
+    );
+    assert_eq!(
+        h5_rolebox.get("referer").and_then(|v| v.to_str().ok()),
+        Some("https://web-static.kurobbs.com/")
+    );
+    let h5_user = KuroBbsConnector.build_headers_for_endpoint(
+        "tok_1234567890abcdef",
+        None,
+        None,
+        KuroSource::H5,
+        "/user/role/findRoleList",
+    );
+    assert_eq!(
+        h5_user.get("origin").and_then(|v| v.to_str().ok()),
+        Some("https://www.kurobbs.com")
+    );
+    let ios_hdrs = KuroBbsConnector.build_headers_for_endpoint(
+        "tok_1234567890abcdef",
+        None,
+        None,
+        KuroSource::Ios,
+        "/aki/roleBox/akiBox/baseData",
+    );
+    assert_eq!(ios_hdrs.get("version").and_then(|v| v.to_str().ok()), Some("2.5.0"));
+    assert!(!ios_hdrs.contains_key("origin") && !ios_hdrs.contains_key("referer"));
+
+    let http = HttpClients::new();
+    let tmp = TempDirGuard::new("kuro_rolebox_diag");
+    let vault = CredentialVault::new(tmp.path().to_path_buf());
+    vault
+        .save_kuro_credentials("valid-kuro-jwt-token-1234567890", None, None)
+        .expect("save cred");
+
+    // 2. Verify userId from findRoleList is forwarded to requestToken, baseData, refreshData, roleData, getRoleDetail
+    //    AND all /aki/roleBox/* H5 calls send Origin: https://web-static.kurobbs.com
+    let seen_endpoints = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let seen_c = Arc::clone(&seen_endpoints);
+    let (base_url, handle) = spawn_mock_server(move |req| {
+        let params: HashMap<String, String> = url::form_urlencoded::parse(req.body.as_bytes())
+            .into_owned()
+            .collect();
+        if req.path.starts_with("/aki/roleBox/") {
+            assert_eq!(
+                params.get("userId").map(String::as_str),
+                Some("98765432"),
+                "missing userId on {}",
+                req.path
+            );
+            if req.headers.get("source").map(String::as_str) == Some("h5") {
+                assert_eq!(
+                    req.headers.get("origin").map(String::as_str),
+                    Some("https://web-static.kurobbs.com"),
+                    "wrong H5 origin on {}",
+                    req.path
+                );
+            }
+            seen_c.lock().unwrap().push(req.path.clone());
+        }
+        if req.path.contains("/user/role/findRoleList") {
+            return MockHttpResponse::json(
+                200,
+                &json!({
+                    "code": 200,
+                    "data": [{ "gameId": 3, "roleId": "108880001", "userId": "98765432", "serverId": "76402e5b20be2c39f095a152090afddc", "roleName": "漂泊者" }]
+                }),
+            );
+        }
+        if req.path.contains("/gamer/widget/game3/getData") {
+            return MockHttpResponse::json(200, &json!({ "code": 10901, "msg": "禁止访问" }));
+        }
+        if req.path.contains("/aki/roleBox/requestToken") {
+            return MockHttpResponse::json(200, &json!({ "code": 200, "data": { "accessToken": "bat-ok-999" } }));
+        }
+        if req.path.contains("/aki/roleBox/akiBox/baseData") {
+            return MockHttpResponse::json(
+                200,
+                &json!({ "code": 200, "data": { "roleId": "108880001", "level": 75, "energy": 180, "maxEnergy": 240 } }),
+            );
+        }
+        if req.path.contains("/aki/roleBox/akiBox/refreshData") {
+            return MockHttpResponse::json(200, &json!({ "code": 200, "data": true }));
+        }
+        if req.path.contains("/aki/roleBox/akiBox/roleData") {
+            return MockHttpResponse::json(
+                200,
+                &json!({ "code": 200, "data": { "roleList": [{ "roleId": 1304, "roleName": "今汐", "level": 90 }] } }),
+            );
+        }
+        if req.path.contains("/aki/roleBox/akiBox/getRoleDetail") {
+            return MockHttpResponse::json(
+                200,
+                &json!({ "code": 200, "data": { "role": { "roleName": "今汐", "level": 90, "chainUnlockNum": 2 }, "phantomData": { "equipPhantomList": [] } } }),
+            );
+        }
+        MockHttpResponse::json(404, &json!({}))
+    })
+    .await;
+
+    let w_res = KuroBbsConnector
+        .fetch_widget_summary_with_base(&http, &vault, None, &base_url)
+        .await;
+    assert!(w_res.success, "widget fallback failed: {}", w_res.message);
+
+    let s_res = KuroBbsConnector
+        .sync_resonators_with_base(&http, &vault, None, &base_url)
+        .await;
+    handle.abort();
+    assert!(s_res.success, "sync_resonators failed: {}", s_res.message);
+
+    let seen = seen_endpoints.lock().unwrap().clone();
+    for required in [
+        "/aki/roleBox/requestToken",
+        "/aki/roleBox/akiBox/baseData",
+        "/aki/roleBox/akiBox/refreshData",
+        "/aki/roleBox/akiBox/roleData",
+        "/aki/roleBox/akiBox/getRoleDetail",
+    ] {
+        assert!(seen.iter().any(|p| p == required), "never saw {required} in {seen:?}");
+    }
+
+    // 3. Verify diagnostic surfacing when BOTH widget (10901) AND fallback (requestToken + baseData) fail
+    let (fail_url, fail_handle) = spawn_mock_server(|req| {
+        if req.path.contains("/user/role/findRoleList") {
+            return MockHttpResponse::json(
+                200,
+                &json!({ "code": 200, "data": [{ "gameId": 3, "roleId": "108880001", "serverId": "76402e5b20be2c39f095a152090afddc" }] }),
+            );
+        }
+        if req.path.contains("/user/mineV2") {
+            return MockHttpResponse::json(200, &json!({ "code": 200, "data": { "mine": { "userId": "55667788" } } }));
+        }
+        if req.path.contains("/gamer/widget/game3/getData") {
+            return MockHttpResponse::json(200, &json!({ "code": 10901, "msg": "禁止访问" }));
+        }
+        if req.path.contains("/aki/roleBox/requestToken") {
+            let params: HashMap<String, String> = url::form_urlencoded::parse(req.body.as_bytes()).into_owned().collect();
+            assert_eq!(params.get("userId").map(String::as_str), Some("55667788"));
+            return MockHttpResponse::json(200, &json!({ "code": 10901, "msg": "设备校验失败" }));
+        }
+        if req.path.contains("/aki/roleBox/akiBox/baseData") {
+            return MockHttpResponse::json(200, &json!({ "code": 220, "msg": "登录已过期" }));
+        }
+        MockHttpResponse::json(404, &json!({}))
+    })
+    .await;
+
+    let fail_res = KuroBbsConnector
+        .fetch_widget_summary_with_base(&http, &vault, None, &fail_url)
+        .await;
+    fail_handle.abort();
+    assert!(!fail_res.success);
+    assert!(fail_res.message.contains("widget:10901"), "missing widget diag: {}", fail_res.message);
+    assert!(fail_res.message.contains("requestToken:10901"), "missing requestToken diag: {}", fail_res.message);
+    assert!(fail_res.message.contains("baseData:220"), "missing baseData diag: {}", fail_res.message);
+    assert!(fail_res.message.contains("网页一键登录"), "missing actionable 10901 hint: {}", fail_res.message);
+}
+
 // ============================================================================
 // Suite 5: SemVer 2.0.0 Strict Weak Ordering & Updater Security + Fallback
 // ============================================================================

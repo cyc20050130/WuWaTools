@@ -525,16 +525,27 @@ impl CredentialVault {
     }
 
     pub fn save_kuro_credentials(&self, token: &str, dev_code: Option<&str>, uid: Option<&str>) -> Result<(), String> {
+        self.save_kuro_session(token, dev_code, uid, None, None)
+    }
+
+    pub fn save_kuro_session(
+        &self, token: &str, dev_code: Option<&str>, uid: Option<&str>, user_id: Option<&str>, bat: Option<&str>,
+    ) -> Result<(), String> {
         let _g = self.lock.write().unwrap_or_else(|e| e.into_inner());
         let mut cur = self.read_unlocked();
+        let clean_tok = token.trim().to_string();
+        let token_changed = cur.kuro_bbs_token.as_deref() != Some(clean_tok.as_str());
         let valid_dc = |s: &str| !s.trim().is_empty() && !s.trim().to_ascii_uppercase().starts_with("SOLIS");
-        cur.kuro_bbs_token = Some(token.trim().into());
+        cur.kuro_bbs_token = Some(clean_tok);
         cur.kuro_bbs_dev_code = Some(
             dev_code.map(str::trim).filter(|s| valid_dc(s)).map(str::to_string)
                 .or_else(|| cur.kuro_bbs_dev_code.clone().filter(|s| valid_dc(s)))
                 .unwrap_or_else(random_hex_20),
         );
         if let Some(u) = uid.map(str::trim).filter(|s| !s.is_empty()) { cur.kuro_bbs_uid = Some(u.into()); }
+        let clean_opt = |v: Option<&str>| v.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+        if let Some(id) = clean_opt(user_id) { cur.kuro_bbs_user_id = Some(id); } else if token_changed { cur.kuro_bbs_user_id = None; }
+        if let Some(b) = clean_opt(bat) { cur.kuro_bbs_bat = Some(b); } else if token_changed { cur.kuro_bbs_bat = None; }
         self.write_unlocked(&cur)
     }
 

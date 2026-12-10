@@ -364,6 +364,8 @@ pub struct VaultCredentials {
     #[serde(skip_serializing_if = "Option::is_none")] pub kuro_bbs_token: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")] pub kuro_bbs_dev_code: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")] pub kuro_bbs_uid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub kuro_bbs_user_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub kuro_bbs_bat: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")] pub last_sync_at: Option<String>,
 }
 

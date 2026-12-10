@@ -354,14 +354,71 @@ pub async fn copy_png_to_clipboard(data_url: String) -> bool {
 // --- KuroBBS Sync & Isolated WebView2 Login Capture ---
 
 const KURO_CAPTURE_INIT_SCRIPT: &str = r#"(function(){
-if(window.__solisAuthHooked)return;window.__solisAuthHooked=true;let sent=false,lastDev='';
+if(window.__solisAuthHooked)return;window.__solisAuthHooked=true;
+let sent=false,timer=null;
+const state={token:'',devCode:'',did:'',bat:'',userId:''};
+const xhrMap=new WeakMap();
 const valid=v=>{if(typeof v!=='string')return false;const c=v.trim();if(c.length<16)return false;const l=c.toLowerCase();return l!=='null'&&l!=='undefined'&&!l.startsWith('bearer null')&&!l.startsWith('bearer undefined');};
-const emit=(t,d)=>{if(sent||!valid(t))return;sent=true;try{document.title='__SOLIS_AUTH__:'+JSON.stringify({token:t.trim(),devCode:(typeof d==='string'&&d.trim())||lastDev||''});}catch(_){}};
-const pick=(k,v,acc)=>{if(!k||typeof v!=='string')return;const kl=String(k).toLowerCase();if(kl==='token')acc.t=v;else if(kl==='devcode'||kl==='did'){acc.d=v;if(v.trim())lastDev=v.trim();}};
-const inspect=h=>{if(!h)return;const a={t:'',d:''};if(typeof Headers!=='undefined'&&h instanceof Headers)h.forEach((v,k)=>pick(k,v,a));else if(Array.isArray(h))h.forEach(p=>Array.isArray(p)&&p.length>=2&&pick(p[0],p[1],a));else if(typeof h==='object')Object.keys(h).forEach(k=>pick(k,h[k],a));if(valid(a.t))emit(a.t,a.d);};
-const oFetch=window.fetch;if(typeof oFetch==='function')window.fetch=function(i,n){try{n&&n.headers&&inspect(n.headers);i&&typeof i==='object'&&i.headers&&inspect(i.headers);}catch(_){}return oFetch.apply(this,arguments);};
-const oHdr=XMLHttpRequest.prototype.setRequestHeader;XMLHttpRequest.prototype.setRequestHeader=function(k,v){try{const kl=String(k||'').toLowerCase();if((kl==='devcode'||kl==='did')&&typeof v==='string'&&v.trim())lastDev=v.trim();else if(kl==='token'&&valid(v))emit(v,lastDev);}catch(_){}return oHdr.apply(this,arguments);};
-const scan=()=>{if(sent)return;try{const ls=window.localStorage,dev=ls.getItem('devCode')||ls.getItem('did')||ls.getItem('kuro_devCode')||lastDev||'';if(dev)lastDev=dev;let tok=ls.getItem('token')||ls.getItem('kuro_token')||ls.getItem('user_token')||'';if(!valid(tok)&&document.cookie){for(const seg of document.cookie.split(';')){const i=seg.indexOf('=');if(i<=0)continue;const k=seg.slice(0,i).trim();if(k!=='token'&&k!=='user_token')continue;let v=seg.slice(i+1).trim();try{v=decodeURIComponent(v);}catch(_){}if(valid(v)){tok=v;break;}}}if(valid(tok))emit(tok,dev);}catch(_){}};
+const nonEmpty=v=>typeof v==='string'&&v.trim()&&v.trim().toLowerCase()!=='null'&&v.trim().toLowerCase()!=='undefined'?v.trim():'';
+const flush=()=>{
+  if(sent||!valid(state.token))return;
+  sent=true;if(timer){clearTimeout(timer);timer=null;}
+  try{document.title='__SOLIS_AUTH__:'+JSON.stringify({token:state.token,devCode:state.devCode||state.did||'',did:state.did||state.devCode||'',bat:state.bat||'',userId:state.userId||''});}catch(_){}
+};
+const merge=p=>{
+  if(sent||!p)return;
+  if(valid(p.token))state.token=p.token.trim();
+  const dc=nonEmpty(p.devCode),di=nonEmpty(p.did),bt=nonEmpty(p.bat),ui=nonEmpty(p.userId);
+  if(dc)state.devCode=dc;if(di)state.did=di;if(bt)state.bat=bt;if(ui)state.userId=ui;
+  if(!valid(state.token))return;
+  if(state.devCode||state.did){flush();}
+  else if(!timer){timer=setTimeout(flush,2500);}
+};
+const pick=(k,v,a)=>{
+  if(!k||typeof v!=='string')return;
+  const kl=String(k).toLowerCase();
+  if(kl==='token')a.token=v;
+  else if(kl==='devcode')a.devCode=v;
+  else if(kl==='did')a.did=v;
+  else if(kl==='b-at'||kl==='bat')a.bat=v;
+};
+const inspect=h=>{
+  if(!h)return;
+  const a={token:'',devCode:'',did:'',bat:'',userId:''};
+  if(typeof Headers!=='undefined'&&h instanceof Headers)h.forEach((v,k)=>pick(k,v,a));
+  else if(Array.isArray(h))h.forEach(p=>Array.isArray(p)&&p.length>=2&&pick(p[0],p[1],a));
+  else if(typeof h==='object')Object.keys(h).forEach(k=>pick(k,h[k],a));
+  if(a.token||a.devCode||a.did||a.bat)merge(a);
+};
+const oFetch=window.fetch;
+if(typeof oFetch==='function')window.fetch=function(i,n){try{n&&n.headers&&inspect(n.headers);i&&typeof i==='object'&&i.headers&&inspect(i.headers);}catch(_){}return oFetch.apply(this,arguments);};
+const oOpen=XMLHttpRequest.prototype.open;
+XMLHttpRequest.prototype.open=function(){try{xhrMap.set(this,{});}catch(_){}return oOpen.apply(this,arguments);};
+const oHdr=XMLHttpRequest.prototype.setRequestHeader;
+XMLHttpRequest.prototype.setRequestHeader=function(k,v){try{let m=xhrMap.get(this);if(!m){m={};xhrMap.set(this,m);}if(k&&typeof v==='string')m[String(k).toLowerCase()]=v;}catch(_){}return oHdr.apply(this,arguments);};
+const oSend=XMLHttpRequest.prototype.send;
+XMLHttpRequest.prototype.send=function(){try{const m=xhrMap.get(this);if(m)inspect(m);}catch(_){}return oSend.apply(this,arguments);};
+const scan=()=>{
+  if(sent)return;
+  try{
+    const ls=window.localStorage;
+    let tok=ls.getItem('token')||ls.getItem('kuro_token')||ls.getItem('user_token')||'';
+    const dc=ls.getItem('devCode')||ls.getItem('kuro_devCode')||'';
+    let di=ls.getItem('did')||ls.getItem('kuro_did')||'';
+    const bat=ls.getItem('b-at')||ls.getItem('bat')||'';
+    let uid=ls.getItem('userId')||ls.getItem('user_id')||'';
+    if(!di){try{const sd=JSON.parse(ls.getItem('sensorsdata2015jssdkcross')||'{}');if(sd&&typeof sd.distinct_id==='string')di=sd.distinct_id;}catch(_){}}
+    if(!valid(tok)&&document.cookie){
+      for(const seg of document.cookie.split(';')){
+        const i=seg.indexOf('=');if(i<=0)continue;
+        const k=seg.slice(0,i).trim();if(k!=='token'&&k!=='user_token')continue;
+        let v=seg.slice(i+1).trim();try{v=decodeURIComponent(v);}catch(_){}
+        if(valid(v)){tok=v;break;}
+      }
+    }
+    if(valid(tok)||dc||di||bat||uid)merge({token:tok,devCode:dc,did:di,bat:bat,userId:uid});
+  }catch(_){}
+};
 setInterval(scan,800);window.addEventListener('load',scan);
 })();"#;
 
@@ -400,13 +457,16 @@ pub async fn open_kuro_login_window(app: AppHandle, state: State<'_, AppState>, 
             let Some(p) = title.strip_prefix(KURO_TITLE_PREFIX).and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok()) else { return; };
             let token = p["token"].as_str().unwrap_or("").trim();
             if !is_valid_captured_token(token) { return; }
-            let dev_code = p["devCode"].as_str().map(str::trim).filter(|s| !s.is_empty());
+            let pick_str = |k: &str| p[k].as_str().map(str::trim).filter(|s| !s.is_empty());
+            let dev_code = pick_str("devCode").or_else(|| pick_str("did"));
+            let user_id = pick_str("userId");
+            let bat = pick_str("bat");
             if let Some(sender) = tx_title.lock().unwrap_or_else(|e| e.into_inner()).take() {
-                let _ = vault.save_kuro_credentials(token, dev_code, uid_cb.as_deref());
+                let _ = vault.save_kuro_session(token, dev_code, uid_cb.as_deref(), user_id, bat);
                 let _ = w.close();
                 let _ = sender.send(KuroLoginResult {
                     success: true, has_token: Some(true),
-                    message: "已自动捕获库街区登录 Token 并通过 Windows DPAPI 加密保存，正在自动同步数据...".into(),
+                    message: "已自动捕获库街区登录 Token 与设备指纹并通过 Windows DPAPI 加密保存，正在自动同步数据...".into(),
                 });
             }
         }).build()

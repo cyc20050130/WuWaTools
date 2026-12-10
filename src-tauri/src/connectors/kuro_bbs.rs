@@ -141,6 +141,32 @@ pub fn apply_kuro_sync_to_profile(profile: &UidProfile, res: &KuroSyncResult) ->
     next
 }
 
+const HINT_10901: &str = "（建议点击「网页一键登录」重新捕获与设备指纹匹配的会话，或关闭第三方加速器后重试）";
+
+fn with_10901_hint(msg: String, is_10901: bool) -> String {
+    if (is_10901 || msg.contains("10901")) && !msg.contains("设备指纹") {
+        format!("{msg}{HINT_10901}")
+    } else {
+        msg
+    }
+}
+
+fn format_short_err(res: &ApiRes) -> String {
+    if res.ok {
+        match (res.code, res.msg.as_deref().map(str::trim).filter(|s| !s.is_empty())) {
+            (Some(c), Some(m)) => format!("{c}:{m}"),
+            (Some(c), None) => c.to_string(),
+            (None, Some(m)) => m.to_string(),
+            (None, None) => format!("HTTP {}", res.http_status),
+        }
+    } else {
+        match res.msg.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(m) => format!("HTTP {}:{m}", res.http_status),
+            None => format!("HTTP {}", res.http_status),
+        }
+    }
+}
+
 fn classify_api_error(code: Option<i64>, msg: Option<&str>, http_status: Option<u16>) -> String {
     let m = msg.unwrap_or("");
     let ml = m.to_ascii_lowercase();
@@ -161,7 +187,8 @@ fn classify_api_error(code: Option<i64>, msg: Option<&str>, http_status: Option<
         if st >= 400 { return format!("库街区接口返回 HTTP {st}，请检查网络或重新登录。"); }
     }
     let cl = code.map(|c| c.to_string()).unwrap_or_else(|| "ERR".into());
-    if !m.is_empty() { format!("库街区返回 ({cl})：{m}") } else { format!("库街区接口返回异常 ({cl})，请重新登录后重试。") }
+    let base = if !m.is_empty() { format!("库街区返回 ({cl})：{m}") } else { format!("库街区接口返回异常 ({cl})，请重新登录后重试。") };
+    with_10901_hint(base, code == Some(10901))
 }
 
 fn classify_fetch_err(err: &reqwest::Error, ctx: &str) -> String {
@@ -190,7 +217,19 @@ impl KuroSource {
 }
 
 struct ApiRes { ok: bool, http_status: u16, code: Option<i64>, msg: Option<String>, data: Option<Value> }
-struct BoundRole { role_id: String, server_id: String, role_name: Option<String> }
+struct BoundRole { role_id: String, server_id: String, role_name: Option<String>, user_id: Option<String> }
+
+fn build_rolebox_form<'a>(role: &'a BoundRole, extra: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
+    let mut form = Vec::with_capacity(4 + extra.len());
+    form.push(("gameId", "3"));
+    form.push(("serverId", role.server_id.as_str()));
+    form.push(("roleId", role.role_id.as_str()));
+    if let Some(uid) = role.user_id.as_deref().filter(|s| !s.is_empty()) {
+        form.push(("userId", uid));
+    }
+    form.extend_from_slice(extra);
+    form
+}
 
 fn resolve_dev_code(dev_code: Option<&str>) -> String {
     if let Some(c) = dev_code.map(str::trim).filter(|s| !s.is_empty() && !s.to_ascii_uppercase().starts_with("SOLIS")) {
@@ -232,6 +271,14 @@ impl KuroBbsConnector {
 
     /// Pure source-isolated headers: `ios`/`android` omit `Origin`/`Referer`; `devCode`/`did` are 40-char hex, never `SOLIS-*`.
     pub fn build_headers(&self, token: &str, dev_code: Option<&str>, bat: Option<&str>, source: KuroSource) -> HeaderMap {
+        self.build_headers_for_endpoint(token, dev_code, bat, source, "/user/role/findRoleList")
+    }
+
+    /// Endpoint-aware source headers: `/aki/roleBox/*` H5 requests use `https://web-static.kurobbs.com`,
+    /// `/user/*` H5 requests use `https://www.kurobbs.com`, and `ios`/`android` use app version `2.5.0` with no web Origin/Referer.
+    pub fn build_headers_for_endpoint(
+        &self, token: &str, dev_code: Option<&str>, bat: Option<&str>, source: KuroSource, endpoint: &str,
+    ) -> HeaderMap {
         let dc = resolve_dev_code(dev_code);
         let mut h = HeaderMap::new();
         put_hdr(&mut h, "source", source.as_str());
@@ -244,16 +291,21 @@ impl KuroBbsConnector {
         h.insert(CONTENT_TYPE, HeaderValue::from_static("application/x-www-form-urlencoded;charset=UTF-8"));
         match source {
             KuroSource::Ios => {
-                put_hdr(&mut h, "version", "2.2.0");
-                h.insert(USER_AGENT, HeaderValue::from_static("KuroGameBox/2.2.0 (iPhone; iOS 17.5; Scale/3.00)"));
+                put_hdr(&mut h, "version", "2.5.0");
+                h.insert(USER_AGENT, HeaderValue::from_static("KuroGameBox/2.5.0 (iPhone; iOS 18.0; Scale/3.00)"));
             }
             KuroSource::Android => {
-                put_hdr(&mut h, "version", "2.2.0");
+                put_hdr(&mut h, "version", "2.5.0");
                 h.insert(USER_AGENT, HeaderValue::from_static("okhttp/3.11.0"));
             }
             KuroSource::H5 => {
-                h.insert(ORIGIN, HeaderValue::from_static("https://www.kurobbs.com"));
-                h.insert(REFERER, HeaderValue::from_static("https://www.kurobbs.com/"));
+                let (orig, refr) = if endpoint.starts_with("/aki/roleBox/") {
+                    ("https://web-static.kurobbs.com", "https://web-static.kurobbs.com/")
+                } else {
+                    ("https://www.kurobbs.com", "https://www.kurobbs.com/")
+                };
+                h.insert(ORIGIN, HeaderValue::from_static(orig));
+                h.insert(REFERER, HeaderValue::from_static(refr));
                 h.insert(USER_AGENT, HeaderValue::from_static(CHROME_UA));
             }
         }
@@ -271,7 +323,7 @@ impl KuroBbsConnector {
         let mut last = ApiRes { ok: false, http_status: 0, code: None, msg: None, data: None };
         for &src in sources {
             let resp = client.post(&url).timeout(Duration::from_secs(timeout_secs))
-                .headers(self.build_headers(token, dev_code, bat, src)).body(body.clone()).send().await?;
+                .headers(self.build_headers_for_endpoint(token, dev_code, bat, src, endpoint)).body(body.clone()).send().await?;
             let status = resp.status().as_u16();
             if !resp.status().is_success() {
                 last = ApiRes { ok: false, http_status: status, code: None, msg: None, data: None };
@@ -299,48 +351,89 @@ impl KuroBbsConnector {
         Ok(last)
     }
 
-    async fn resolve_bound_role(
-        &self, http: &HttpClients, api_base: &str, token: &str, dev_code: Option<&str>, preferred_uid: Option<&str>,
-    ) -> Result<BoundRole, String> {
-        let pref = preferred_uid.map(str::trim).filter(|s| !s.is_empty());
-        let fallback = || pref.map(|u| BoundRole { role_id: u.into(), server_id: DEFAULT_CN_SERVER_ID.into(), role_name: None });
-        let res = match self.post_api(http, api_base, "/user/role/findRoleList", &[("gameId", "3")], token, dev_code, None, 12, SRC_H5_FIRST).await {
-            Ok(r) => r,
-            Err(e) => return fallback().ok_or_else(|| classify_fetch_err(&e, "获取库街区绑定角色")),
-        };
-        if !res.ok {
-            return fallback().ok_or_else(|| classify_api_error(res.code, res.msg.as_deref(), Some(res.http_status)));
+    async fn fetch_mine_user_id(&self, http: &HttpClients, api_base: &str, token: &str, dev_code: Option<&str>) -> Option<String> {
+        let res = self.post_api(http, api_base, "/user/mineV2", &[], token, dev_code, None, 10, SRC_H5_FIRST).await.ok()?;
+        if !res.ok || res.code != Some(200) {
+            return None;
         }
-        if res.code == Some(200) {
-            if let Some(list) = parse_json_field(res.data.as_ref()).and_then(|v| v.as_array().cloned()).filter(|a| !a.is_empty()) {
-                let wuwa: Vec<&Value> = list.iter().filter(|r| r.is_object() && match r.get("gameId") {
-                    None | Some(Value::Null) => true,
-                    Some(v) => val_str(Some(v)).as_deref() == Some("3"),
-                }).collect();
-                let pool: Vec<&Value> = if !wuwa.is_empty() { wuwa } else { list.iter().collect() };
-                let matched = pref.and_then(|pu| pool.iter().copied().find(|r| val_str(r.get("roleId")).as_deref() == Some(pu)))
-                    .or_else(|| pool.first().copied());
-                if let Some(role_id) = matched.and_then(|m| val_str(m.get("roleId"))).filter(|s| !s.is_empty()) {
-                    return Ok(BoundRole {
-                        role_id,
-                        server_id: matched.and_then(|m| val_str(m.get("serverId"))).filter(|s| !s.is_empty()).unwrap_or_else(|| DEFAULT_CN_SERVER_ID.into()),
-                        role_name: matched.and_then(|m| m.get("roleName")).and_then(Value::as_str).map(str::to_string),
-                    });
-                }
-            }
-        } else if let Some(code) = res.code {
-            if pref.is_none() || matches!(code, 220 | 221 | 401) {
-                return Err(classify_api_error(Some(code), res.msg.as_deref(), None));
-            }
-        }
-        fallback().ok_or_else(|| "未在库街区账号下检测到绑定的《鸣潮》角色，请先在库街区 App / 网页绑定游戏角色后重试。".into())
+        let d = parse_json_field(res.data.as_ref())?;
+        val_str(d.get("mine").and_then(|m| m.get("userId")).or_else(|| d.get("userId")))
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
     }
 
-    async fn request_box_token(&self, http: &HttpClients, api_base: &str, token: &str, dev_code: Option<&str>, uid: &str, server_id: &str) -> Option<String> {
-        let res = self.post_api(http, api_base, "/aki/roleBox/requestToken", &[("serverId", server_id), ("roleId", uid)], token, dev_code, None, 12, SRC_H5_FIRST).await.ok()?;
-        (res.ok && res.code == Some(200))
-            .then(|| parse_json_field(res.data.as_ref())?.get("accessToken")?.as_str().map(str::to_string))
-            .flatten()
+    async fn resolve_bound_role(
+        &self, http: &HttpClients, api_base: &str, token: &str, dev_code: Option<&str>,
+        preferred_uid: Option<&str>, saved_user_id: Option<&str>,
+    ) -> Result<BoundRole, String> {
+        let pref = preferred_uid.map(str::trim).filter(|s| !s.is_empty());
+        let saved_uid = saved_user_id.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+        let fallback = || pref.map(|u| BoundRole {
+            role_id: u.into(), server_id: DEFAULT_CN_SERVER_ID.into(), role_name: None, user_id: saved_uid.clone(),
+        });
+
+        let mut resolved = match self.post_api(http, api_base, "/user/role/findRoleList", &[("gameId", "3")], token, dev_code, None, 12, SRC_H5_FIRST).await {
+            Err(e) => fallback().ok_or_else(|| format!("[findRoleList] {}", classify_fetch_err(&e, "获取库街区绑定角色")))?,
+            Ok(res) if !res.ok => fallback().ok_or_else(|| format!("[findRoleList] {}", classify_api_error(res.code, res.msg.as_deref(), Some(res.http_status))))?,
+            Ok(res) if res.code == Some(200) => {
+                let mut found = None;
+                if let Some(list) = parse_json_field(res.data.as_ref()).and_then(|v| v.as_array().cloned()).filter(|a| !a.is_empty()) {
+                    let wuwa: Vec<&Value> = list.iter().filter(|r| r.is_object() && match r.get("gameId") {
+                        None | Some(Value::Null) => true,
+                        Some(v) => val_str(Some(v)).as_deref() == Some("3"),
+                    }).collect();
+                    let pool: Vec<&Value> = if !wuwa.is_empty() { wuwa } else { list.iter().collect() };
+                    let matched = pref.and_then(|pu| pool.iter().copied().find(|r| val_str(r.get("roleId")).as_deref() == Some(pu)))
+                        .or_else(|| pool.first().copied());
+                    if let Some(m) = matched {
+                        if let Some(role_id) = val_str(m.get("roleId")).filter(|s| !s.is_empty()) {
+                            found = Some(BoundRole {
+                                role_id,
+                                server_id: val_str(m.get("serverId")).filter(|s| !s.is_empty()).unwrap_or_else(|| DEFAULT_CN_SERVER_ID.into()),
+                                role_name: m.get("roleName").and_then(Value::as_str).map(str::to_string),
+                                user_id: val_str(m.get("userId")).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).or_else(|| saved_uid.clone()),
+                            });
+                        }
+                    }
+                }
+                found.or_else(fallback).ok_or_else(|| "[findRoleList] 未在库街区账号下检测到绑定的《鸣潮》角色，请先在库街区 App / 网页绑定游戏角色后重试。".to_string())?
+            }
+            Ok(res) => {
+                if let Some(code) = res.code {
+                    if pref.is_none() || matches!(code, 220 | 221 | 401) {
+                        return Err(format!("[findRoleList] {}", classify_api_error(Some(code), res.msg.as_deref(), None)));
+                    }
+                }
+                fallback().ok_or_else(|| "[findRoleList] 未在库街区账号下检测到绑定的《鸣潮》角色，请先在库街区 App / 网页绑定游戏角色后重试。".to_string())?
+            }
+        };
+
+        if resolved.user_id.is_none() {
+            resolved.user_id = self.fetch_mine_user_id(http, api_base, token, dev_code).await;
+        }
+        Ok(resolved)
+    }
+
+    async fn request_box_token(
+        &self, http: &HttpClients, api_base: &str, token: &str, dev_code: Option<&str>, role: &BoundRole,
+    ) -> Result<String, String> {
+        let mut form = vec![("serverId", role.server_id.as_str()), ("roleId", role.role_id.as_str())];
+        if let Some(uid) = role.user_id.as_deref().filter(|s| !s.is_empty()) {
+            form.push(("userId", uid));
+        }
+        let res = self.post_api(http, api_base, "/aki/roleBox/requestToken", &form, token, dev_code, None, 12, SRC_H5_FIRST)
+            .await
+            .map_err(|e| format!("network:{e}"))?;
+        if res.ok && res.code == Some(200) {
+            if let Some(tok) = parse_json_field(res.data.as_ref())
+                .and_then(|d| d.get("accessToken").and_then(Value::as_str).map(str::trim).map(str::to_string))
+                .filter(|s| !s.is_empty())
+            {
+                return Ok(tok);
+            }
+            return Err("200:empty_accessToken".into());
+        }
+        Err(format_short_err(&res))
     }
 
     pub async fn fetch_widget_summary(&self, http: &HttpClients, vault: &CredentialVault, target_uid: Option<&str>) -> KuroWidgetResponse {
@@ -352,12 +445,13 @@ impl KuroBbsConnector {
         let Some(token) = creds.kuro_bbs_token.as_deref().filter(|s| !s.trim().is_empty()) else {
             return fail_widget(None, "尚未绑定库街区 Token。请点击「网页一键登录」自动提取并加密保存。");
         };
-        let role = match self.resolve_bound_role(http, api_base, token, creds.kuro_bbs_dev_code.as_deref(), target_uid.or(creds.kuro_bbs_uid.as_deref())).await {
+        let dc = creds.kuro_bbs_dev_code.as_deref();
+        let role = match self.resolve_bound_role(http, api_base, token, dc, target_uid.or(creds.kuro_bbs_uid.as_deref()), creds.kuro_bbs_user_id.as_deref()).await {
             Ok(r) => r,
             Err(m) => return fail_widget(None, m),
         };
-        let form = [("gameId", "3"), ("serverId", role.server_id.as_str()), ("roleId", role.role_id.as_str())];
-        let res = match self.post_api(http, api_base, "/gamer/widget/game3/getData", &form, token, creds.kuro_bbs_dev_code.as_deref(), None, 15, SRC_IOS_FIRST).await {
+        let widget_form = [("gameId", "3"), ("serverId", role.server_id.as_str()), ("roleId", role.role_id.as_str())];
+        let res = match self.post_api(http, api_base, "/gamer/widget/game3/getData", &widget_form, token, dc, None, 15, SRC_IOS_FIRST).await {
             Ok(r) => r,
             Err(e) => return fail_widget(Some(role.role_id), classify_fetch_err(&e, "库街区总览同步")),
         };
@@ -374,15 +468,34 @@ impl KuroBbsConnector {
         if let Some(ok) = try_commit(&res, "已同步库街区实时波片与账号总览") {
             return ok;
         }
-        // Fallback on 10901 / HTML WAF / widget failure -> requestToken + akiBox/baseData
-        let bat = self.request_box_token(http, api_base, token, creds.kuro_bbs_dev_code.as_deref(), &role.role_id, &role.server_id).await;
-        if let Ok(base_res) = self.post_api(http, api_base, "/aki/roleBox/akiBox/baseData", &form, token, creds.kuro_bbs_dev_code.as_deref(), bat.as_deref(), 15, SRC_H5_FIRST).await {
-            if let Some(ok) = try_commit(&base_res, "已通过战绩通道同步账号总览与波片") {
+        // Fallback on 10901 / HTML WAF / widget failure -> requestToken (or saved bat) + akiBox/baseData
+        let (bat, rt_err) = match self.request_box_token(http, api_base, token, dc, &role).await {
+            Ok(t) => (Some(t), None),
+            Err(e) => (creds.kuro_bbs_bat.clone().filter(|s| !s.trim().is_empty()), Some(e)),
+        };
+        let box_form = build_rolebox_form(&role, &[]);
+        let base_res = self.post_api(http, api_base, "/aki/roleBox/akiBox/baseData", &box_form, token, dc, bat.as_deref(), 15, SRC_H5_FIRST).await;
+        if let Ok(ref br) = base_res {
+            if let Some(ok) = try_commit(br, "已通过战绩通道同步账号总览与波片") {
                 return ok;
             }
         }
-        let msg = if !res.ok { classify_api_error(None, res.msg.as_deref(), Some(res.http_status)) } else { classify_api_error(res.code, res.msg.as_deref(), None) };
-        fail_widget(Some(role.role_id), msg)
+        let widget_tag = format!("widget:{}", format_short_err(&res));
+        let rt_tag = rt_err.as_deref().map(|e| format!(" / requestToken:{e}")).unwrap_or_default();
+        let base_tag = match &base_res {
+            Ok(br) => format!(" / baseData:{}", format_short_err(br)),
+            Err(e) => format!(" / baseData:network:{e}"),
+        };
+        let primary = match &base_res {
+            Ok(br) if br.ok => classify_api_error(br.code, br.msg.as_deref(), None),
+            Ok(br) => classify_api_error(None, br.msg.as_deref(), Some(br.http_status)),
+            Err(_) if !res.ok => classify_api_error(None, res.msg.as_deref(), Some(res.http_status)),
+            Err(_) => classify_api_error(res.code, res.msg.as_deref(), None),
+        };
+        let has_10901 = res.code == Some(10901)
+            || base_res.as_ref().ok().and_then(|b| b.code) == Some(10901)
+            || rt_err.as_deref().map(|e| e.contains("10901")).unwrap_or(false);
+        fail_widget(Some(role.role_id), with_10901_hint(format!("{primary} [{widget_tag}{rt_tag}{base_tag}]"), has_10901))
     }
 
     pub fn parse_widget_payload(&self, payload: &Value, fallback_uid: &str, source: &str) -> Result<KuroWidgetSummary, String> {
@@ -431,21 +544,30 @@ impl KuroBbsConnector {
         let Some(token) = creds.kuro_bbs_token.as_deref().filter(|s| !s.trim().is_empty()) else {
             return fail_sync(None, None, "未配置库街区 Token。请点击「网页一键登录」自动提取并加密保存。");
         };
-        let role = match self.resolve_bound_role(http, api_base, token, creds.kuro_bbs_dev_code.as_deref(), target_uid.or(creds.kuro_bbs_uid.as_deref())).await {
+        let dc = creds.kuro_bbs_dev_code.as_deref();
+        let role = match self.resolve_bound_role(http, api_base, token, dc, target_uid.or(creds.kuro_bbs_uid.as_deref()), creds.kuro_bbs_user_id.as_deref()).await {
             Ok(r) => r,
             Err(m) => return fail_sync(None, None, m),
         };
-        let dc = creds.kuro_bbs_dev_code.as_deref();
-        let bat = self.request_box_token(http, api_base, token, dc, &role.role_id, &role.server_id).await;
-        let form = [("gameId", "3"), ("serverId", role.server_id.as_str()), ("roleId", role.role_id.as_str())];
+        let (bat, rt_err) = match self.request_box_token(http, api_base, token, dc, &role).await {
+            Ok(t) => (Some(t), None),
+            Err(e) => (creds.kuro_bbs_bat.clone().filter(|s| !s.trim().is_empty()), Some(e)),
+        };
+        let form = build_rolebox_form(&role, &[]);
         let _ = self.post_api(http, api_base, "/aki/roleBox/akiBox/refreshData", &form, token, dc, bat.as_deref(), 10, SRC_H5_FIRST).await;
         let list_res = match self.post_api(http, api_base, "/aki/roleBox/akiBox/roleData", &form, token, dc, bat.as_deref(), 15, SRC_H5_FIRST).await {
             Ok(r) => r,
-            Err(e) => return fail_sync(Some(role.role_id), role.role_name, classify_fetch_err(&e, "库街区面板同步")),
+            Err(e) => return fail_sync(Some(role.role_id), role.role_name, format!("[roleData] {}", classify_fetch_err(&e, "库街区面板同步"))),
         };
         if !list_res.ok || list_res.code != Some(200) || list_res.data.is_none() {
-            let msg = if !list_res.ok { classify_api_error(None, list_res.msg.as_deref(), Some(list_res.http_status)) } else { classify_api_error(list_res.code, list_res.msg.as_deref(), None) };
-            return fail_sync(Some(role.role_id), role.role_name, msg);
+            let primary = if !list_res.ok { classify_api_error(None, list_res.msg.as_deref(), Some(list_res.http_status)) } else { classify_api_error(list_res.code, list_res.msg.as_deref(), None) };
+            let rt_tag = rt_err.as_deref().map(|e| format!("requestToken:{e} / ")).unwrap_or_default();
+            let has_10901 = list_res.code == Some(10901) || rt_err.as_deref().map(|e| e.contains("10901")).unwrap_or(false);
+            return fail_sync(
+                Some(role.role_id),
+                role.role_name,
+                with_10901_hint(format!("{primary} [{rt_tag}roleData:{}]", format_short_err(&list_res)), has_10901),
+            );
         }
 
         let mut sorted = parse_json_field(list_res.data.as_ref())
@@ -456,7 +578,7 @@ impl KuroBbsConnector {
         for (idx, item) in sorted.into_iter().enumerate() {
             let char_id = val_str(item.get("roleId").or_else(|| item.get("id"))).unwrap_or_default();
             if idx < 12 && !char_id.is_empty() {
-                let dform = [("gameId", "3"), ("serverId", role.server_id.as_str()), ("roleId", role.role_id.as_str()), ("id", char_id.as_str())];
+                let dform = build_rolebox_form(&role, &[("id", char_id.as_str())]);
                 if let Ok(d_res) = self.post_api(http, api_base, "/aki/roleBox/akiBox/getRoleDetail", &dform, token, dc, bat.as_deref(), 12, SRC_H5_FIRST).await {
                     if d_res.ok && d_res.code == Some(200) {
                         if let Some(Value::Object(d_map)) = parse_json_field(d_res.data.as_ref()) {
