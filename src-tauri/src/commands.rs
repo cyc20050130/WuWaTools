@@ -1,3 +1,4 @@
+use crate::connectors::catalog::CatalogStore;
 use crate::connectors::game_gacha::{
     parse_gacha_record_url, GachaApiConnector, LocalGameConnector, UniversalIOConnector,
 };
@@ -10,8 +11,8 @@ use crate::models::{
     ConnectorDescriptor, DeleteProfileResponse, ExportFormat, FileResult, GameEnvironmentSnapshot,
     GameInstallInfo, GitHubReleaseInfo, HotRulesBundle, ImportProgressEvent, ImportResult,
     KuroBbsStatus, KuroLoginResult, KuroSyncResult, KuroWidgetResponse, ListProfilesResponse,
-    ResonatorArtMap, SaveProfileResponse, ServerRegion, SnapshotMeta, UidProfile,
-    UpdateDownloadProgress,
+    RemoteCatalogSyncResult, ResonatorArtMap, SaveProfileResponse, ServerRegion, SnapshotMeta,
+    UidProfile, UpdateDownloadProgress,
 };
 use crate::storage::{sanitize_uid_input, ArtCache, CredentialVault, ProfileStore};
 use base64::Engine;
@@ -34,6 +35,7 @@ pub struct AppState {
     pub store: Arc<ProfileStore>,
     pub vault: Arc<CredentialVault>,
     pub art_cache: Arc<ArtCache>,
+    pub catalog: Arc<CatalogStore>,
     pub http: Arc<HttpClients>,
     pub data_dir: PathBuf,
     pub clipboard_task: Mutex<Option<JoinHandle<()>>>,
@@ -206,6 +208,19 @@ pub async fn import_hot_rules_file(state: State<'_, AppState>) -> Result<Option<
         cur.custom_weights_override.extend(ov);
     }
     Ok(Some(state.store.save_hot_rules(cur)))
+}
+
+#[tauri::command]
+pub fn get_catalog_override(state: State<'_, AppState>) -> Option<serde_json::Value> {
+    state.catalog.get_override_json()
+}
+
+#[tauri::command]
+pub async fn sync_remote_catalog(
+    state: State<'_, AppState>,
+    custom_url: Option<String>,
+) -> Result<RemoteCatalogSyncResult, String> {
+    Ok(state.catalog.sync_remote(&state.http, custom_url.as_deref()).await)
 }
 
 // --- Local Game, Gacha API & Clipboard Watcher ---

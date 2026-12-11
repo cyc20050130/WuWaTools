@@ -2,6 +2,7 @@ import {
   AlertCircle,
   Check,
   CheckCircle2,
+  Database,
   Download,
   ExternalLink,
   Image,
@@ -14,7 +15,7 @@ import {
 } from 'lucide-react'
 import { ModalShell } from './ModalShell'
 import { useSolisStore } from '@renderer/store/useSolisStore'
-import { THEME_PRESETS } from '@shared/data/wuwaCatalog'
+import { RESONATOR_CATALOG, THEME_PRESETS } from '@shared/data/wuwaCatalog'
 import type { MotionQuality } from '@shared/types/domain'
 
 const ACCENTS = ['#e8c77b', '#38bdf8', '#34d399', '#c084fc', '#fb7185', '#60a5fa', '#fb923c']
@@ -36,6 +37,10 @@ export function AppearanceDrawer() {
   const checkingUpdate = useSolisStore((s) => s.checkingUpdate)
   const checkForUpdates = useSolisStore((s) => s.checkForUpdates)
   const downloadAndInstallUpdate = useSolisStore((s) => s.downloadAndInstallUpdate)
+  const catalogVersion = useSolisStore((s) => s.catalogVersion)
+  const catalogRevision = useSolisStore((s) => s.catalogRevision)
+  const catalogSyncing = useSolisStore((s) => s.catalogSyncing)
+  const syncRemoteCatalog = useSolisStore((s) => s.syncRemoteCatalog)
 
   const busy = updateProgress?.status === 'downloading' || updateProgress?.status === 'launching'
   const glassOpacityPct = Math.round((ap.glassOpacity ?? 0.44) * 100)
@@ -148,6 +153,16 @@ export function AppearanceDrawer() {
           <span>全局默认打码 UID</span>
           <input type="checkbox" checked={ap.maskUidByDefault} onChange={(e) => void updateAppearance({ maskUidByDefault: e.target.checked })} className="accent-[var(--solis-accent)]" />
         </label>
+      </div>
+
+      <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--solis-border-subtle)] bg-[var(--solis-bg)]/55 p-3.5" data-catalog-rev={catalogRevision}>
+        <div>
+          <div className="flex items-center gap-1.5 font-semibold"><Database className="h-3.5 w-3.5 text-[var(--solis-secondary)]" />数据目录热更新</div>
+          <div className="font-mono-num text-[10px] text-[var(--solis-text-dim)]">v{catalogVersion} · {RESONATOR_CATALOG.length} 位共鸣者</div>
+        </div>
+        <button disabled={catalogSyncing} onClick={() => void syncRemoteCatalog()} className="flex items-center gap-1.5 rounded-lg border border-[var(--solis-border)] bg-[var(--solis-accent-soft)] px-3 py-1.5 text-[11px] font-semibold text-[var(--solis-accent)] disabled:opacity-50">
+          <RefreshCw className={`h-3 w-3 ${catalogSyncing ? 'animate-spin' : ''}`} />{catalogSyncing ? '拉取中...' : '拉取最新目录'}
+        </button>
       </div>
 
       <div className="space-y-2.5 rounded-xl border border-[var(--solis-border-subtle)] bg-[var(--solis-bg)]/55 p-3.5">

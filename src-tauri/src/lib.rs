@@ -7,6 +7,7 @@ pub mod storage;
 mod proptests;
 
 use commands::AppState;
+use connectors::catalog::CatalogStore;
 use http::HttpClients;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -20,10 +21,13 @@ pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
             let base_dir = app.path().app_data_dir().unwrap_or_else(|_| PathBuf::from(".")).join("solis-data");
+            let catalog = Arc::new(CatalogStore::new(base_dir.clone()));
+            CatalogStore::register_global(&catalog);
             app.manage(AppState {
                 store: Arc::new(ProfileStore::new_with_migration(base_dir.clone(), true)),
                 vault: Arc::new(CredentialVault::new(base_dir.clone())),
                 art_cache: Arc::new(ArtCache::new(base_dir.clone())),
+                catalog,
                 http: Arc::new(HttpClients::new()),
                 data_dir: base_dir,
                 clipboard_task: Mutex::new(None),
@@ -39,6 +43,7 @@ pub fn run() {
             commands::list_snapshots, commands::create_snapshot, commands::restore_snapshot,
             commands::get_appearance, commands::save_appearance, commands::pick_wallpaper,
             commands::get_hot_rules, commands::save_hot_rules, commands::import_hot_rules_file,
+            commands::get_catalog_override, commands::sync_remote_catalog,
             commands::discover_game_installs, commands::pick_game_directory, commands::read_game_environment,
             commands::open_folder, commands::fetch_gacha_by_url, commands::set_clipboard_watch,
             commands::import_gacha_text, commands::open_import_dialog, commands::export_gacha,

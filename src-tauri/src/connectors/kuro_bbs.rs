@@ -1,3 +1,4 @@
+use crate::connectors::catalog::{match_resonator_global, norm_resonator_name, CatalogEntry, CatalogStore};
 use crate::http::{is_network_error, is_timeout_error, parse_json_field, strip_bom, HttpClients, CHROME_UA};
 use crate::models::{
     EchoItem, EchoSubstat, KuroBbsStatus, KuroSyncResult, KuroWidgetResponse, KuroWidgetSummary,
@@ -16,36 +17,6 @@ const DEFAULT_CN_SERVER_ID: &str = "76402e5b20be2c39f095a152090afddc";
 const MAX_SAFE_TS_MS: f64 = 8.64e15;
 
 static FALLBACK_DEV_CODE: OnceLock<String> = OnceLock::new();
-
-// (id, name, element, default_set, signature_weapon)
-type CatEntry = (&'static str, &'static str, &'static str, &'static str, Option<&'static str>);
-const RESONATOR_CATALOG: &[CatEntry] = &[
-    ("cartethyia", "卡提希娅", "aero", "愿戴荣光之旅", Some("不屈命定之冠")),
-    ("camellya", "椿", "havoc", "沉日劫明", Some("裁春")),
-    ("carlotta", "珂莱塔", "glacio", "凌冽决断之心", Some("死与舞")),
-    ("jinhsi", "今汐", "spectro", "浮星祛暗", Some("时和岁稔")),
-    ("shorekeeper", "守岸人", "spectro", "隐世回光", Some("星序协响")),
-    ("changli", "长离", "fusion", "熔山裂谷", Some("赫奕流明")),
-    ("zani", "赞妮", "spectro", "此间永驻之光", Some("焰光裁定")),
-    ("phoebe", "菲比", "spectro", "此间永驻之光", Some("和光回唱")),
-    ("brant", "布兰特", "fusion", "无惧浪涛之勇", Some("不灭航路")),
-    ("ciaccona", "夏空", "aero", "流云逝尽之空", Some("林间的咏叹调")),
-    ("jiyan", "忌炎", "aero", "啸谷长风", Some("苍鳞千嶂")),
-    ("yinlin", "吟霖", "electro", "彻空冥雷", Some("掣傀之手")),
-    ("xiangliyao", "相里要", "electro", "彻空冥雷", Some("诸方玄枢")),
-    ("zhezhi", "折枝", "glacio", "轻云出月", Some("琼枝冰绡")),
-    ("cantarella", "坎特蕾拉", "havoc", "幽夜隐匿之帷", Some("海的呢喃")),
-    ("roccia", "洛可可", "havoc", "幽夜隐匿之帷", Some("悲喜剧")),
-    ("verina", "维里奈", "spectro", "隐世回光", None),
-    ("encore", "安可", "fusion", "熔山裂谷", None),
-    ("jianxin", "鉴心", "aero", "轻云出月", None),
-    ("calcharo", "卡卡罗", "electro", "彻空冥雷", None),
-    ("lingyang", "凌阳", "glacio", "凝夜白霜", None),
-    ("sanhua", "散华", "glacio", "轻云出月", None),
-    ("mortefi", "莫特斐", "fusion", "轻云出月", None),
-    ("danjin", "丹瑾", "havoc", "沉日劫明", None),
-    ("baizhi", "白芷", "glacio", "隐世回光", None),
-];
 
 fn map_substat(label: &str, has_pct: bool) -> Option<&'static str> {
     if has_pct {
@@ -70,21 +41,6 @@ fn map_mainstat(label: &str) -> &'static str {
         "湮灭伤害加成" => "havoc_dmg", "热熔伤害加成" => "fusion_dmg", "冷凝伤害加成" => "glacio_dmg",
         "导电伤害加成" => "electro_dmg", _ => "crit_rate",
     }
-}
-
-fn norm_name(s: &str) -> String {
-    s.chars()
-        .filter(|c| !c.is_whitespace() && !matches!(c, '·' | '・' | '•' | '(' | ')' | '（' | '）' | '-' | '_'))
-        .flat_map(char::to_lowercase)
-        .collect()
-}
-
-fn match_resonator(role_name: &str) -> Option<&'static CatEntry> {
-    if let Some(exact) = RESONATOR_CATALOG.iter().find(|r| r.1 == role_name) {
-        return Some(exact);
-    }
-    let n = norm_name(role_name);
-    (!n.is_empty()).then(|| RESONATOR_CATALOG.iter().find(|r| norm_name(r.1) == n || norm_name(r.0) == n)).flatten()
 }
 
 fn to_f64(raw: Option<&Value>, fallback: f64) -> f64 {
@@ -840,6 +796,17 @@ impl KuroBbsConnector {
     }
 
     pub fn parse_kuro_payload(&self, payload: &Value) -> KuroSyncResult {
+        self.parse_kuro_payload_with_matcher(payload, match_resonator_global)
+    }
+
+    pub fn parse_kuro_payload_with_catalog(&self, payload: &Value, catalog: &CatalogStore) -> KuroSyncResult {
+        self.parse_kuro_payload_with_matcher(payload, |name| catalog.match_resonator(name))
+    }
+
+    fn parse_kuro_payload_with_matcher<F>(&self, payload: &Value, matcher: F) -> KuroSyncResult
+    where
+        F: Fn(&str) -> Option<CatalogEntry>,
+    {
         let (mut imported_echoes, mut imported_builds, mut synced_resonators) = (Vec::new(), HashMap::new(), Vec::new());
         let parsed = parse_json_field(Some(payload)).unwrap_or_else(|| payload.clone());
         let unwrapped = parsed.get("data").and_then(|d| parse_json_field(Some(d)))
@@ -872,12 +839,17 @@ impl KuroBbsConnector {
             let level = to_u32(nr.and_then(|r| r.get("level")).or_else(|| role.get("level")), 90);
             let chain = to_u32(nr.and_then(|r| r.get("chainUnlockNum")).or_else(|| role.get("chainUnlockNum")).or_else(|| role.get("resonanceChain")), 0);
 
-            let Some(&(res_id, res_name, element, default_set, sig_weapon)) = match_resonator(&role_name) else {
-                let norm = norm_name(&role_name);
+            let Some(cat) = matcher(&role_name) else {
+                let norm = norm_resonator_name(&role_name);
                 let suffix = if norm.is_empty() { let s = seq.to_string(); seq += 1; s } else { norm };
                 synced_resonators.push(SyncedResonatorSummary { id: format!("kuro_unknown_{suffix}"), name: role_name, level, chain, element: "spectro".into() });
                 continue;
             };
+            let res_id = cat.id.as_str();
+            let res_name = cat.name.as_str();
+            let element = cat.element.as_str();
+            let default_set = cat.default_sonata_set.as_str();
+            let sig_weapon = cat.signature_weapon.as_deref();
 
             let pd = parse_json_field(role.get("phantomData"));
             let echo_arr = pd.as_ref().and_then(|v| v.get("equipPhantomList").and_then(Value::as_array).cloned())

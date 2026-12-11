@@ -74,8 +74,25 @@ export interface ResonatorMeta {
   id: string; name: string; rarity: 4 | 5; element: WuWaElement; weaponType: WeaponCategory
   isStandard?: boolean; scalingStat: 'atk' | 'hp' | 'def'
   primaryDmgType: 'basic_dmg' | 'heavy_dmg' | 'skill_dmg' | 'liberation_dmg'
-  recommendedEr: number; baseCritRate: number; baseCritDmg: number; signatureWeapon?: string
-  recommendedSets: string[]; defaultWeights: EchoWeightConfig; accentColor: string
+  recommendedEr: number; erTarget?: number; critTarget?: { critRate: number; critDmg: number }
+  baseCritRate: number; baseCritDmg: number; signatureWeapon?: string
+  optimalCostPattern?: '43311' | '44111'; mainStat4?: MainStatKey; mainStat3?: MainStatKey
+  defaultSonataSet?: string; recommendedSets: string[]; defaultWeights: EchoWeightConfig; accentColor: string
+}
+
+export interface CatalogResonatorEntry extends Omit<ResonatorMeta, 'defaultWeights'> {
+  subStatWeights?: Partial<EchoWeightConfig>
+  defaultWeights?: EchoWeightConfig
+}
+
+export interface CatalogBundle {
+  schemaVersion: number; catalogVersion: string; updatedAt: string
+  resonators: CatalogResonatorEntry[]; weapons: WeaponMeta[]; sonataSets: string[]; versions: VersionWindow[]
+}
+
+export interface RemoteCatalogSyncResult {
+  success: boolean; message: string; catalogVersion?: string
+  resonatorCount?: number; weaponCount?: number; sonataCount?: number; bundle?: CatalogBundle
 }
 
 export interface WeaponMeta {
@@ -252,6 +269,9 @@ export interface SolisApi {
   getHotRules: () => Promise<HotRulesBundle>
   saveHotRules: (bundle: HotRulesBundle) => Promise<HotRulesBundle>
   importHotRulesFile: () => Promise<HotRulesBundle | null>
+
+  getCatalogOverride: () => Promise<CatalogBundle | null>
+  syncRemoteCatalog: (customUrl?: string) => Promise<RemoteCatalogSyncResult>
 
   discoverGameInstalls: () => Promise<GameInstallInfo[]>
   pickGameDirectory: () => Promise<GameInstallInfo | null>

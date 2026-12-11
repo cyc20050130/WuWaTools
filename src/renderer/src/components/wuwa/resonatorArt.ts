@@ -2,7 +2,7 @@ import { RESONATOR_CATALOG, getResonatorByName } from '@shared/data/wuwaCatalog'
 import type { ResonatorArtMap } from '@shared/types/domain'
 
 const OFFICIAL_IDS = new Set([
-  'cartethyia', 'camellya', 'carlotta', 'jinhsi', 'shorekeeper', 'changli', 'zani', 'phoebe',
+  'aemeath', 'cartethyia', 'camellya', 'carlotta', 'jinhsi', 'shorekeeper', 'changli', 'zani', 'phoebe',
   'brant', 'ciaccona', 'jiyan', 'yinlin', 'xiangliyao', 'zhezhi', 'roccia', 'cantarella',
   'verina', 'encore', 'jianxin', 'calcharo', 'lingyang', 'sanhua', 'mortefi', 'danjin', 'baizhi'
 ])
@@ -16,7 +16,7 @@ export const OFFICIAL_ALT_SKINS: Record<string, { skinName: string; tag: string 
 }
 
 const PIXIV_TAGS: Record<string, string> = {
-  cartethyia: 'カルテジア 鳴潮', camellya: 'ツバキ(鳴潮)', carlotta: 'カルロッタ 鳴潮',
+  aemeath: 'エイミス 鳴潮', cartethyia: 'カルテジア 鳴潮', camellya: 'ツバキ(鳴潮)', carlotta: 'カルロッタ 鳴潮',
   jinhsi: '今汐 鳴潮', shorekeeper: 'ショアキーパー 鳴潮', changli: '長離 鳴潮',
   zani: 'ザンニー 鳴潮', phoebe: 'フィービー(鳴潮)', brant: 'ブラント(鳴潮)',
   ciaccona: 'シャコンヌ 鳴潮', jiyan: '忌炎 鳴潮', yinlin: '吟霖 鳴潮',

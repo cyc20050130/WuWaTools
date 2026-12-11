@@ -1,3 +1,4 @@
+pub mod catalog;
 pub mod game_gacha;
 pub mod kuro_bbs;
 pub mod updater;

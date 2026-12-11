@@ -2347,3 +2347,184 @@ fn bench_native_rust_microbenchmarks() {
     assert!(cache_100x_ms < disk_100x_ms);
     assert!(tail_log_ms < full_log_ms);
 }
+
+// ============================================================================
+// Suite 7: Single-Source Catalog (include_str!) & Remote JSON Hot-Reload
+// ============================================================================
+
+#[tokio::test]
+async fn prop_7_catalog_single_source_and_remote_hot_reload() {
+    use crate::connectors::catalog::{match_resonator_global, CatalogStore};
+
+    let tmp = TempDirGuard::new("catalog_hot");
+    let store = CatalogStore::new(tmp.path().to_path_buf());
+    let http = HttpClients::new();
+
+    // 1. Embedded catalog.json must contain aemeath + all 25 original + 2.4-3.x resonators
+    let must_match: &[(&str, &str)] = &[
+        ("cartethyia", "卡提希娅"), ("camellya", "椿"), ("carlotta", "珂莱塔"),
+        ("jinhsi", "今汐"), ("shorekeeper", "守岸人"), ("changli", "长离"),
+        ("zani", "赞妮"), ("phoebe", "菲比"), ("brant", "布兰特"),
+        ("ciaccona", "夏空"), ("jiyan", "忌炎"), ("yinlin", "吟霖"),
+        ("xiangliyao", "相里要"), ("zhezhi", "折枝"), ("cantarella", "坎特蕾拉"),
+        ("roccia", "洛可可"), ("verina", "维里奈"), ("encore", "安可"),
+        ("jianxin", "鉴心"), ("calcharo", "卡卡罗"), ("lingyang", "凌阳"),
+        ("sanhua", "散华"), ("mortefi", "莫特斐"), ("danjin", "丹瑾"),
+        ("baizhi", "白芷"), ("aemeath", "爱弥斯"), ("lupa", "露帕"),
+        ("phrolova", "弗洛洛"), ("augusta", "奥古斯塔"), ("iuno", "尤诺"),
+        ("qiuyuan", "仇远"), ("galbrena", "嘉贝莉娜"), ("chisa", "千咲"),
+        ("lynae", "琳奈"), ("mornye", "莫宁"),
+        ("rover_spectro", "漂泊者·衍射"), ("rover_havoc", "漂泊者·湮灭"), ("rover_aero", "漂泊者·气动"),
+    ];
+    let base_count = store.resonator_count();
+    assert!(base_count >= must_match.len(), "expected >= {} resonators, got {base_count}", must_match.len());
+    for &(expected_id, name) in must_match {
+        let entry = store
+            .match_resonator(name)
+            .unwrap_or_else(|| panic!("embedded catalog missing {name} ({expected_id})"));
+        assert_eq!(entry.id, expected_id);
+        let global = match_resonator_global(name).expect("global match failed");
+        assert_eq!(global.id, expected_id);
+    }
+    let aemeath = store.match_resonator("爱弥斯").unwrap();
+    assert_eq!(aemeath.element, "fusion");
+    assert_eq!(aemeath.signature_weapon.as_deref(), Some("永远的启明星"));
+    assert_eq!(store.match_resonator("漂泊者 (衍射)").unwrap().id, "rover_spectro");
+
+    // Verify KuroBbsConnector directly recognizes aemeath via single-source catalog (zero hardcoded table!)
+    let aemeath_sync = KuroBbsConnector.parse_kuro_payload(&json!({
+        "roleList": [{ "roleName": "爱弥斯", "level": 90, "chainUnlockNum": 1, "echoes": [] }]
+    }));
+    assert!(aemeath_sync.success);
+    assert_eq!(aemeath_sync.imported_builds["aemeath"].weapon_name, "永远的启明星");
+
+    // 2. Non-HTTPS URLs must be rejected immediately without writing override file
+    for bad_url in [
+        "http://example.com/catalog.json",
+        "file:///C:/Windows/win.ini",
+        "javascript:alert(1)",
+        "not-a-url",
+    ] {
+        let res = store.sync_remote(&http, Some(bad_url)).await;
+        assert!(!res.success, "expected rejection for {bad_url}");
+        assert!(store.get_override_json().is_none());
+        assert!(!tmp.path().join("catalog-override.json").exists());
+    }
+
+    // 3. Malformed, wrong-schema, empty, bad-field, and oversized (>2MB) responses rejected cleanly
+    let oversized_body = format!(
+        "{{\"schemaVersion\":1,\"resonators\":[{{\"id\":\"x\",\"name\":\"{}\"}}]}}",
+        "A".repeat(2 * 1024 * 1024 + 128)
+    );
+    let oversized_for_srv = Arc::new(oversized_body);
+    let (mock_url, handle) = spawn_mock_server(move |req| {
+        if req.path == "/bad-json" {
+            MockHttpResponse {
+                status: 200,
+                content_type: "application/json".into(),
+                extra_headers: Vec::new(),
+                body: b"{not valid json".to_vec(),
+            }
+        } else if req.path == "/wrong-schema" {
+            MockHttpResponse::json(200, &json!({ "schemaVersion": 2, "resonators": [{ "id": "x", "name": "X" }] }))
+        } else if req.path == "/empty-res" {
+            MockHttpResponse::json(200, &json!({ "schemaVersion": 1, "resonators": [] }))
+        } else if req.path == "/missing-name" {
+            MockHttpResponse::json(200, &json!({ "schemaVersion": 1, "resonators": [{ "id": "x", "name": "   " }] }))
+        } else if req.path == "/bad-weapons" {
+            MockHttpResponse::json(200, &json!({ "schemaVersion": 1, "resonators": [{ "id": "x", "name": "X" }], "weapons": "nope" }))
+        } else if req.path == "/oversized" {
+            MockHttpResponse {
+                status: 200,
+                content_type: "application/json".into(),
+                extra_headers: Vec::new(),
+                body: oversized_for_srv.as_bytes().to_vec(),
+            }
+        } else if req.path == "/valid" {
+            MockHttpResponse::json(
+                200,
+                &json!({
+                    "schemaVersion": 1,
+                    "catalogVersion": "2099.1.0",
+                    "resonators": [
+                        {
+                            "id": "solis_future_99",
+                            "name": "星辉测试者",
+                            "element": "spectro",
+                            "defaultSonataSet": "长路启航之星",
+                            "signatureWeapon": "启明之刃"
+                        },
+                        {
+                            "id": "jinhsi",
+                            "name": "今汐",
+                            "element": "spectro",
+                            "defaultSonataSet": "浮星祛暗",
+                            "signatureWeapon": "时和岁稔"
+                        }
+                    ],
+                    "weapons": [{ "id": "w_future_99", "name": "启明之刃" }],
+                    "sonataSets": ["长路启航之星"]
+                }),
+            )
+        } else {
+            MockHttpResponse::json(404, &json!({}))
+        }
+    })
+    .await;
+
+    for bad_path in ["/bad-json", "/wrong-schema", "/empty-res", "/missing-name", "/bad-weapons", "/oversized", "/404"] {
+        let res = store
+            .sync_remote_from_url_unchecked(&http, &format!("{mock_url}{bad_path}"))
+            .await;
+        assert!(!res.success, "expected failure on {bad_path}, got ok: {}", res.message);
+        assert_eq!(store.resonator_count(), base_count);
+        assert!(store.get_override_json().is_none());
+        assert!(!tmp.path().join("catalog-override.json").exists());
+    }
+
+    // 4. Valid remote catalog atomically persists, hot-reloads in-memory, preserves embedded entries, and powers KuroBBS sync!
+    assert!(store.match_resonator("星辉测试者").is_none());
+    let ok = store
+        .sync_remote_from_url_unchecked(&http, &format!("{mock_url}/valid"))
+        .await;
+    handle.abort();
+
+    assert!(ok.success, "valid remote catalog failed: {}", ok.message);
+    assert_eq!(ok.catalog_version.as_deref(), Some("2099.1.0"));
+    assert_eq!(ok.resonator_count, Some(base_count + 1));
+    assert_eq!(ok.weapon_count, Some(1));
+    assert_eq!(ok.sonata_count, Some(1));
+    assert!(ok.bundle.is_some());
+
+    let hot_entry = store.match_resonator("星辉测试者").expect("hot-reloaded resonator not found");
+    assert_eq!(hot_entry.id, "solis_future_99");
+    assert_eq!(hot_entry.signature_weapon.as_deref(), Some("启明之刃"));
+    // Embedded resonators preserved non-destructively
+    assert_eq!(store.match_resonator("爱弥斯").unwrap().id, "aemeath");
+    assert_eq!(store.match_resonator("卡提希娅").unwrap().id, "cartethyia");
+
+    // KuroBBS connector using the hot-reloaded store immediately recognizes the new resonator!
+    let kuro_hot = KuroBbsConnector.parse_kuro_payload_with_catalog(
+        &json!({ "roleList": [{ "roleName": "星辉测试者", "level": 90, "echoes": [] }] }),
+        &store,
+    );
+    assert!(kuro_hot.success);
+    assert_eq!(kuro_hot.imported_builds["solis_future_99"].weapon_name, "启明之刃");
+
+    // Atomic file persistence + clean cold restart hydration
+    let override_file = tmp.path().join("catalog-override.json");
+    assert!(override_file.exists());
+    assert!(!override_file.with_extension("json.tmp").exists());
+    let reloaded = CatalogStore::new(tmp.path().to_path_buf());
+    assert!(reloaded.get_override_json().is_some());
+    assert_eq!(reloaded.match_resonator("星辉测试者").unwrap().id, "solis_future_99");
+    assert_eq!(reloaded.resonator_count(), base_count + 1);
+
+    // 5. Corrupt on-disk override falls back gracefully to embedded catalog
+    let tmp_corrupt = TempDirGuard::new("catalog_corrupt");
+    fs::write(tmp_corrupt.path().join("catalog-override.json"), "{corrupt").unwrap();
+    let recovered = CatalogStore::new(tmp_corrupt.path().to_path_buf());
+    assert!(recovered.get_override_json().is_none());
+    assert_eq!(recovered.resonator_count(), base_count);
+    assert_eq!(recovered.match_resonator("爱弥斯").unwrap().id, "aemeath");
+}

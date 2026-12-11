@@ -4,10 +4,14 @@ import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_VERSION_WINDOWS,
   RESONATOR_CATALOG,
+  SONATA_CATALOG,
   SONATA_SETS,
   STANDARD_FIVE_STAR_CHARS,
   SUBSTAT_META,
+  VERSION_WINDOWS,
   WEAPON_CATALOG,
+  applyCatalogOverride,
+  getCatalogMeta,
   getResonatorById,
   getResonatorByName,
   getWeaponByName,
@@ -542,10 +546,44 @@ describe('Property Suite 3: Echo Scoring Monotonicity, Bounds & Top-K Parity', (
 })
 
 // ============================================================================
-// 4. Catalog Structural & Contiguity Invariants
+// 4. Catalog Structural, Schema, Contiguity & Hot-Reload Invariants
 // ============================================================================
-describe('Property Suite 4: Catalog Bijection & Version Window Contiguity', () => {
-  it('verifies contiguous disjoint DEFAULT_VERSION_WINDOWS, strictly ascending SUBSTAT_META tiers & unique IDs', () => {
+describe('Property Suite 4: Catalog Bijection, Schema & Hot-Reload Invariants', () => {
+  it('verifies catalog.json schema, aemeath & 2.4-3.x entries, referential integrity, contiguous versions & bijections', () => {
+    const rawCatalog = JSON.parse(
+      fs.readFileSync(path.resolve(__dirname, '../src/shared/data/catalog.json'), 'utf-8')
+    )
+    expect(rawCatalog.schemaVersion).toBe(1)
+    expect(typeof rawCatalog.catalogVersion).toBe('string')
+    expect(rawCatalog.catalogVersion.length).toBeGreaterThan(0)
+    expect(Array.isArray(rawCatalog.resonators)).toBe(true)
+    expect(Array.isArray(rawCatalog.weapons)).toBe(true)
+    expect(Array.isArray(rawCatalog.sonataSets)).toBe(true)
+    expect(Array.isArray(rawCatalog.versions)).toBe(true)
+
+    // Verify aemeath (爱弥斯) + 2.4-3.x resonators are present in single-source catalog.json
+    const aemeath = getResonatorById('aemeath')
+    expect(aemeath).toBeDefined()
+    expect(aemeath?.name).toBe('爱弥斯')
+    expect(aemeath?.rarity).toBe(5)
+    expect(aemeath?.element).toBe('fusion')
+    expect(aemeath?.weaponType).toBe('sword')
+    expect(aemeath?.signatureWeapon).toBe('永远的启明星')
+    expect(aemeath?.defaultSonataSet).toBe('长路启航之星')
+    for (const reqId of [
+      'cartethyia', 'aemeath', 'lupa', 'phrolova', 'augusta', 'iuno',
+      'qiuyuan', 'galbrena', 'chisa', 'lynae', 'mornye',
+      'rover_spectro', 'rover_havoc', 'rover_aero'
+    ]) {
+      expect(getResonatorById(reqId)).toBeDefined()
+    }
+    expect(SONATA_CATALOG).toBe(SONATA_SETS)
+    expect(VERSION_WINDOWS).toBe(DEFAULT_VERSION_WINDOWS)
+
+    // Contiguous disjoint version windows (1.0 .. 3.1+)
+    expect(DEFAULT_VERSION_WINDOWS.some((v) => v.version === '2.4')).toBe(true)
+    expect(DEFAULT_VERSION_WINDOWS.some((v) => v.version === '3.0')).toBe(true)
+    expect(DEFAULT_VERSION_WINDOWS.some((v) => v.version === '3.1+')).toBe(true)
     for (let i = 0; i < DEFAULT_VERSION_WINDOWS.length; i++) {
       const cur = DEFAULT_VERSION_WINDOWS[i]
       expect(cur.start <= cur.end).toBe(true)
@@ -560,13 +598,125 @@ describe('Property Suite 4: Catalog Bijection & Version Window Contiguity', () =
       expect(tiers.length).toBeGreaterThanOrEqual(4)
       for (let i = 1; i < tiers.length; i++) expect(tiers[i]).toBeGreaterThan(tiers[i - 1])
     }
+
+    // Referential integrity: unique IDs/names, every signatureWeapon in WEAPON_CATALOG, every recommendedSet in SONATA_SETS
+    const sonataSet = new Set(SONATA_SETS)
     expect(new Set(RESONATOR_CATALOG.map((r) => r.id)).size).toBe(RESONATOR_CATALOG.length)
+    expect(new Set(RESONATOR_CATALOG.map((r) => r.name)).size).toBe(RESONATOR_CATALOG.length)
+    expect(new Set(WEAPON_CATALOG.map((w) => w.id)).size).toBe(WEAPON_CATALOG.length)
     expect(new Set(WEAPON_CATALOG.map((w) => w.name)).size).toBe(WEAPON_CATALOG.length)
     for (const r of RESONATOR_CATALOG) {
       expect(getResonatorById(r.id)).toBe(r)
       expect(getResonatorByName(r.name)).toBe(r)
+      if (r.signatureWeapon) expect(getWeaponByName(r.signatureWeapon)).toBeDefined()
+      for (const s of r.recommendedSets) expect(sonataSet.has(s)).toBe(true)
+      if (r.defaultSonataSet) expect(sonataSet.has(r.defaultSonataSet)).toBe(true)
     }
     for (const w of WEAPON_CATALOG) expect(getWeaponByName(w.name)).toBe(w)
+  })
+
+  it('guarantees applyCatalogOverride idempotency, non-destructive merge, reference stability & echoScoring cache coherency (60 trials)', () => {
+    const baseResCount = RESONATOR_CATALOG.length
+    const baseWeapCount = WEAPON_CATALOG.length
+    const baseSonataCount = SONATA_SETS.length
+    const resRef = RESONATOR_CATALOG
+    const weapRef = WEAPON_CATALOG
+    const sonataRef = SONATA_SETS
+    const verRef = DEFAULT_VERSION_WINDOWS
+
+    try {
+      forAll(
+        'applyCatalogOverride idempotency & non-destructive merge',
+        60,
+        8001,
+        (rng) => {
+          const addCount = rng.int(1, 4)
+          const addedRes = Array.from({ length: addCount }, (_, k) => ({
+            id: `hot_char_${rng.int(100, 999)}_${k}`,
+            name: `热更共鸣者_${rng.int(100, 999)}_${k}`,
+            rarity: 5 as const,
+            element: rng.pick(['aero', 'spectro', 'havoc', 'fusion', 'glacio', 'electro'] as const),
+            weaponType: rng.pick(['sword', 'broadblade', 'pistols', 'gauntlets', 'rectifier'] as const),
+            scalingStat: rng.pick(['atk', 'hp', 'def'] as const),
+            primaryDmgType: rng.pick(['basic_dmg', 'heavy_dmg', 'skill_dmg', 'liberation_dmg'] as const),
+            recommendedEr: 125,
+            baseCritRate: 13,
+            baseCritDmg: 150,
+            defaultSonataSet: '长路启航之星',
+            recommendedSets: ['长路启航之星'],
+            subStatWeights: { crit_rate: 1.4, crit_dmg: 1.4, def_pct: 1.4, def_flat: 1.4, energy_regen: 1.4 },
+            accentColor: '#38bdf8'
+          }))
+          const inv = Array.from({ length: 8 }, (_, i) => genEchoItem(rng, `hot_echo_${i}`))
+          return { addedRes, inv, verTag: `2026.12.${rng.int(2, 99)}` }
+        },
+        ({ addedRes, inv, verTag }) => {
+          const override = {
+            schemaVersion: 1,
+            catalogVersion: verTag,
+            resonators: [
+              ...addedRes,
+              // Include a malformed entry that must be safely ignored
+              { id: '', name: 'invalid', rarity: 5, element: 'aero', weaponType: 'sword', scalingStat: 'atk', primaryDmgType: 'basic_dmg', recommendedEr: 120, baseCritRate: 5, baseCritDmg: 150, recommendedSets: [], accentColor: '#fff' }
+            ],
+            sonataSets: ['热更新声骸套装_测试']
+          }
+
+          // First application: non-destructive merge preserving exact exported array references
+          applyCatalogOverride(override)
+          expect(RESONATOR_CATALOG).toBe(resRef)
+          expect(WEAPON_CATALOG).toBe(weapRef)
+          expect(SONATA_SETS).toBe(sonataRef)
+          expect(DEFAULT_VERSION_WINDOWS).toBe(verRef)
+          expect(RESONATOR_CATALOG.length).toBe(baseResCount + addedRes.length)
+          expect(WEAPON_CATALOG.length).toBe(baseWeapCount)
+          expect(SONATA_SETS.length).toBe(baseSonataCount + 1)
+          expect(getCatalogMeta().catalogVersion).toBe(verTag)
+          expect(getResonatorById('aemeath')?.name).toBe('爱弥斯')
+          for (const ar of addedRes) {
+            expect(getResonatorById(ar.id)?.name).toBe(ar.name)
+            expect(getResonatorByName(ar.name)?.id).toBe(ar.id)
+          }
+
+          const snapAfterFirst = JSON.stringify({
+            r: RESONATOR_CATALOG,
+            w: WEAPON_CATALOG,
+            s: SONATA_SETS,
+            v: DEFAULT_VERSION_WINDOWS
+          })
+
+          // Second application of identical override must be strictly idempotent
+          applyCatalogOverride(override)
+          const snapAfterSecond = JSON.stringify({
+            r: RESONATOR_CATALOG,
+            w: WEAPON_CATALOG,
+            s: SONATA_SETS,
+            v: DEFAULT_VERSION_WINDOWS
+          })
+          expect(snapAfterSecond).toBe(snapAfterFirst)
+
+          // Echo scoring Top-K cache must stay bit-for-bit coherent with hot-reloaded 5★ catalog
+          const top = rankAccountTopEchoes(inv, { limit: 5 })
+          const fiveStars = RESONATOR_CATALOG.filter((r) => r.rarity >= 5)
+          let bruteBest = -1
+          for (const e of inv) {
+            for (const r of fiveStars) {
+              const sc = scoreEchoItem(e, r.defaultWeights).score
+              if (sc > bruteBest) bruteBest = sc
+            }
+          }
+          expect(top[0].score).toBe(bruteBest)
+        }
+      )
+    } finally {
+      applyCatalogOverride(null)
+    }
+
+    // Restoring null cleanly resets to embedded baseline
+    expect(RESONATOR_CATALOG.length).toBe(baseResCount)
+    expect(WEAPON_CATALOG.length).toBe(baseWeapCount)
+    expect(SONATA_SETS.length).toBe(baseSonataCount)
+    expect(getResonatorById('aemeath')?.name).toBe('爱弥斯')
   })
 })
 
@@ -619,12 +769,13 @@ describe('Property Suite 5: Static Architectural & Tauri v2 Security Invariants'
     expect(src).toContain('document.hidden')
   })
 
-  it('verifies Tauri v2 Rust backend security, memory-safety & 43-command parity', () => {
+  it('verifies Tauri v2 Rust backend security, single-source catalog decoupling & 45-command parity', () => {
     const tauriRoot = path.resolve(__dirname, '../src-tauri/src')
     const commandsSrc = fs.readFileSync(path.join(tauriRoot, 'commands.rs'), 'utf-8')
     const httpSrc = fs.readFileSync(path.join(tauriRoot, 'http.rs'), 'utf-8')
     const storageSrc = fs.readFileSync(path.join(tauriRoot, 'storage.rs'), 'utf-8')
     const kuroSrc = fs.readFileSync(path.join(tauriRoot, 'connectors/kuro_bbs.rs'), 'utf-8')
+    const catalogRsPath = path.join(tauriRoot, 'connectors/catalog.rs')
     const gachaSrc = fs.readFileSync(path.join(tauriRoot, 'connectors/game_gacha.rs'), 'utf-8')
     const updaterSrc = fs.readFileSync(path.join(tauriRoot, 'connectors/updater.rs'), 'utf-8')
     const libSrc = fs.readFileSync(path.join(tauriRoot, 'lib.rs'), 'utf-8')
@@ -665,15 +816,23 @@ describe('Property Suite 5: Static Architectural & Tauri v2 Security Invariants'
     // connectors/game_gacha.rs: even-aligned UTF-16LE tail scan (RCE-10)
     expect(gachaSrc).toContain('& !1')
 
-    // connectors/kuro_bbs.rs: legacy SOLIS-* rejection, 10901 -> baseData fallback, Unicode char count >= 16 (RCE-11), mark_synced gated on success
+    // connectors/kuro_bbs.rs: legacy SOLIS-* rejection, 10901 -> baseData fallback, Unicode char count >= 16 (RCE-11), mark_synced gated on success, and ZERO hardcoded RESONATOR_CATALOG (P1 single-source decoupling)
     expect(kuroSrc).toMatch(/SOLIS/i)
     expect(kuroSrc).toContain('baseData')
     expect(kuroSrc).toContain('chars().count() < 16')
     expect(kuroSrc).toContain('if parsed.success')
+    expect(kuroSrc).not.toMatch(/const\s+RESONATOR_CATALOG/)
 
-    // 1-to-1 IPC command parity between renderer bridge and Tauri generate_handler![]
+    // connectors/catalog.rs: embeds single-source src/shared/data/catalog.json via include_str!
+    expect(fs.existsSync(catalogRsPath)).toBe(true)
+    const catalogRsSrc = fs.readFileSync(catalogRsPath, 'utf-8')
+    expect(catalogRsSrc).toContain('include_str!("../../../src/shared/data/catalog.json")')
+
+    // 1-to-1 IPC command parity between renderer bridge and Tauri generate_handler![] (45 commands incl. P1 catalog hot-update)
     const invoked = [...new Set([...bridgeSrc.matchAll(/invoke(?:<[^>]+>)?\('([a-z0-9_]+)'/g)].map((m) => m[1]))]
-    expect(invoked.length).toBeGreaterThanOrEqual(40)
+    expect(invoked.length).toBeGreaterThanOrEqual(45)
+    expect(invoked).toContain('get_catalog_override')
+    expect(invoked).toContain('sync_remote_catalog')
     for (const cmd of invoked) {
       expect(libSrc).toContain(cmd)
     }

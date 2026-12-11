@@ -81,12 +81,14 @@ describe('Shared Domain Integration & Tauri v2 Bridge Contract', () => {
     }
   })
 
-  it('verifies tauriSolisApi.ts exposes all 43 invoke commands, 3 window calls & 3 events cleanly', () => {
+  it('verifies tauriSolisApi.ts exposes all 45 invoke commands, 3 window calls & 3 events cleanly', () => {
     const bridgePath = path.resolve(__dirname, '../src/renderer/src/bridge/tauriSolisApi.ts')
     const src = fs.readFileSync(bridgePath, 'utf-8')
-    const invokes = [...src.matchAll(/invoke\('([a-z0-9_]+)'/g)].map((m) => m[1])
-    expect(invokes).toHaveLength(43)
-    expect(new Set(invokes).size).toBe(43)
+    const invokes = [...src.matchAll(/invoke(?:<[^>]+>)?\('([a-z0-9_]+)'/g)].map((m) => m[1])
+    expect(invokes).toHaveLength(45)
+    expect(new Set(invokes).size).toBe(45)
+    expect(invokes).toContain('get_catalog_override')
+    expect(invokes).toContain('sync_remote_catalog')
     expect(src).toContain("subscribeEvent('import:progress'")
     expect(src).toContain("subscribeEvent('clipboard:urlDetected'")
     expect(src).toContain("subscribeEvent('updater:progress'")

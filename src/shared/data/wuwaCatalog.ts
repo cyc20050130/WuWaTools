@@ -1,15 +1,18 @@
+import catalogRaw from './catalog.json'
 import type {
   BannerType,
+  CatalogBundle,
+  CatalogResonatorEntry,
   EchoWeightConfig,
   MainStatKey,
   ResonatorMeta,
   SubstatKey,
   ThemeId,
   VersionWindow,
-  WeaponCategory,
-  WeaponMeta,
-  WuWaElement
+  WeaponMeta
 } from '../types/domain'
+
+export type { CatalogBundle } from '../types/domain'
 
 export const BANNER_LABELS: Record<BannerType, string> = {
   '1': '角色活动唤取',
@@ -57,11 +60,6 @@ export const MAIN_STAT_LABELS: Record<MainStatKey, string> = {
   fusion_dmg: '热熔伤害加成', glacio_dmg: '冷凝伤害加成', electro_dmg: '导电伤害加成'
 }
 
-export const SONATA_SETS = [
-  '愿戴荣光之旅', '啸谷长风', '沉日劫明', '浮星祛暗', '熔山裂谷', '凝夜白霜', '彻空冥雷',
-  '凌冽决断之心', '此间永驻之光', '幽夜隐匿之帷', '无惧浪涛之勇', '流云逝尽之空', '轻云出月', '隐世回光'
-] as const
-
 export function makeWeights(partial: Partial<EchoWeightConfig>): EchoWeightConfig {
   return {
     crit_rate: 1.0, crit_dmg: 1.0, atk_pct: 0.7, atk_flat: 0.25,
@@ -71,100 +69,70 @@ export function makeWeights(partial: Partial<EchoWeightConfig>): EchoWeightConfi
   }
 }
 
-type ResRow = [
-  id: string, name: string, rarity: 4 | 5, element: WuWaElement, weaponType: WeaponCategory,
-  scalingStat: 'atk' | 'hp' | 'def', primaryDmgType: ResonatorMeta['primaryDmgType'],
-  recommendedEr: number, baseCritRate: number, baseCritDmg: number, accentColor: string,
-  recommendedSets: string[], weights: Partial<EchoWeightConfig>, signatureWeapon?: string, isStandard?: boolean
-]
+function normalizeResonator(raw: CatalogResonatorEntry): ResonatorMeta | null {
+  if (!raw || typeof raw.id !== 'string' || !raw.id.trim() || typeof raw.name !== 'string' || !raw.name.trim()) {
+    return null
+  }
+  const sets = Array.isArray(raw.recommendedSets) && raw.recommendedSets.length > 0
+    ? [...raw.recommendedSets]
+    : raw.defaultSonataSet ? [raw.defaultSonataSet] : ['轻云出月']
+  const er = Number.isFinite(raw.recommendedEr) ? raw.recommendedEr : (Number.isFinite(raw.erTarget) ? raw.erTarget! : 120)
+  return {
+    id: raw.id.trim(),
+    name: raw.name.trim(),
+    rarity: raw.rarity === 4 ? 4 : 5,
+    element: raw.element ?? 'aero',
+    weaponType: raw.weaponType ?? 'sword',
+    ...(raw.isStandard ? { isStandard: true } : {}),
+    scalingStat: raw.scalingStat ?? 'atk',
+    primaryDmgType: raw.primaryDmgType ?? 'skill_dmg',
+    recommendedEr: er,
+    erTarget: Number.isFinite(raw.erTarget) ? raw.erTarget : er,
+    ...(raw.critTarget ? { critTarget: { ...raw.critTarget } } : {}),
+    baseCritRate: Number.isFinite(raw.baseCritRate) ? raw.baseCritRate : 5,
+    baseCritDmg: Number.isFinite(raw.baseCritDmg) ? raw.baseCritDmg : 150,
+    ...(raw.optimalCostPattern ? { optimalCostPattern: raw.optimalCostPattern } : {}),
+    ...(raw.mainStat4 ? { mainStat4: raw.mainStat4 } : {}),
+    ...(raw.mainStat3 ? { mainStat3: raw.mainStat3 } : {}),
+    defaultSonataSet: raw.defaultSonataSet ?? sets[0],
+    ...(raw.signatureWeapon ? { signatureWeapon: raw.signatureWeapon } : {}),
+    recommendedSets: sets,
+    defaultWeights: makeWeights(raw.subStatWeights ?? raw.defaultWeights ?? {}),
+    accentColor: typeof raw.accentColor === 'string' && raw.accentColor ? raw.accentColor : '#38bdf8'
+  }
+}
 
-const RESONATOR_ROWS: ResRow[] = [
-  ['cartethyia', '卡提希娅', 5, 'aero', 'sword', 'hp', 'basic_dmg', 120, 13, 150, '#38bdf8', ['愿戴荣光之旅', '啸谷长风'], { crit_rate: 1.15, crit_dmg: 1.15, hp_pct: 0.85, hp_flat: 0.3, atk_pct: 0, atk_flat: 0, basic_dmg: 0.65, liberation_dmg: 0.35, energy_regen: 0.5 }, '不屈命定之冠'],
-  ['camellya', '椿', 5, 'havoc', 'sword', 'atk', 'basic_dmg', 120, 5, 166, '#f43f5e', ['沉日劫明'], { crit_rate: 1.1, crit_dmg: 1.1, atk_pct: 0.75, atk_flat: 0.25, basic_dmg: 0.75, energy_regen: 0.4 }, '裁春'],
-  ['carlotta', '珂莱塔', 5, 'glacio', 'pistols', 'atk', 'skill_dmg', 120, 13, 150, '#60a5fa', ['凌冽决断之心', '凝夜白霜'], { crit_rate: 1.1, crit_dmg: 1.1, atk_pct: 0.75, atk_flat: 0.25, skill_dmg: 0.8, energy_regen: 0.45 }, '死与舞'],
-  ['jinhsi', '今汐', 5, 'spectro', 'broadblade', 'atk', 'skill_dmg', 125, 13, 150, '#f59e0b', ['浮星祛暗'], { crit_rate: 1.15, crit_dmg: 1.1, atk_pct: 0.75, atk_flat: 0.25, skill_dmg: 0.85, energy_regen: 0.45 }, '时和岁稔'],
-  ['shorekeeper', '守岸人', 5, 'spectro', 'rectifier', 'hp', 'liberation_dmg', 230, 5, 150, '#2dd4bf', ['隐世回光'], { crit_rate: 0, crit_dmg: 0.85, atk_pct: 0, atk_flat: 0, hp_pct: 0.85, hp_flat: 0.35, energy_regen: 1.25, liberation_dmg: 0.2 }, '星序协响'],
-  ['changli', '长离', 5, 'fusion', 'sword', 'atk', 'skill_dmg', 125, 13, 150, '#fb7185', ['熔山裂谷'], { crit_rate: 1.1, crit_dmg: 1.1, atk_pct: 0.75, skill_dmg: 0.75, liberation_dmg: 0.35, energy_regen: 0.55 }, '赫奕流明'],
-  ['zani', '赞妮', 5, 'spectro', 'gauntlets', 'atk', 'heavy_dmg', 120, 13, 150, '#eab308', ['此间永驻之光'], { crit_rate: 1.1, crit_dmg: 1.15, atk_pct: 0.75, heavy_dmg: 0.8, energy_regen: 0.45 }, '焰光裁定'],
-  ['phoebe', '菲比', 5, 'spectro', 'rectifier', 'atk', 'heavy_dmg', 120, 5, 166, '#facc15', ['此间永驻之光'], { crit_rate: 1.1, crit_dmg: 1.1, atk_pct: 0.75, heavy_dmg: 0.7, energy_regen: 0.45 }, '和光回唱'],
-  ['brant', '布兰特', 5, 'fusion', 'sword', 'atk', 'basic_dmg', 250, 13, 150, '#a855f7', ['无惧浪涛之勇'], { crit_rate: 1.05, crit_dmg: 1.05, atk_pct: 0.6, basic_dmg: 0.65, energy_regen: 1.35 }, '不灭航路'],
-  ['ciaccona', '夏空', 5, 'aero', 'pistols', 'atk', 'liberation_dmg', 130, 5, 166, '#34d399', ['流云逝尽之空'], { crit_rate: 1.05, crit_dmg: 1.05, atk_pct: 0.75, liberation_dmg: 0.6, energy_regen: 0.65 }, '林间的咏叹调'],
-  ['jiyan', '忌炎', 5, 'aero', 'broadblade', 'atk', 'heavy_dmg', 125, 13, 150, '#10b981', ['啸谷长风'], { crit_rate: 1.1, crit_dmg: 1.1, atk_pct: 0.75, heavy_dmg: 0.85, energy_regen: 0.6 }, '苍鳞千嶂'],
-  ['yinlin', '吟霖', 5, 'electro', 'rectifier', 'atk', 'skill_dmg', 125, 13, 150, '#c084fc', ['彻空冥雷', '轻云出月'], { crit_rate: 1.1, crit_dmg: 1.1, atk_pct: 0.75, skill_dmg: 0.65, liberation_dmg: 0.45, energy_regen: 0.5 }, '掣傀之手'],
-  ['xiangliyao', '相里要', 5, 'electro', 'gauntlets', 'atk', 'liberation_dmg', 120, 5, 166, '#818cf8', ['彻空冥雷'], { crit_rate: 1.1, crit_dmg: 1.1, atk_pct: 0.75, liberation_dmg: 0.85, energy_regen: 0.5 }, '诸方玄枢'],
-  ['zhezhi', '折枝', 5, 'glacio', 'rectifier', 'atk', 'basic_dmg', 130, 13, 150, '#38bdf8', ['轻云出月', '凝夜白霜'], { crit_rate: 1.05, crit_dmg: 1.05, atk_pct: 0.75, basic_dmg: 0.75, energy_regen: 0.65 }, '琼枝冰绡'],
-  ['cantarella', '坎特蕾拉', 5, 'havoc', 'rectifier', 'atk', 'basic_dmg', 130, 13, 150, '#c084fc', ['幽夜隐匿之帷', '沉日劫明'], { crit_rate: 1.1, crit_dmg: 1.1, atk_pct: 0.75, basic_dmg: 0.75, energy_regen: 0.65 }, '海的呢喃'],
-  ['roccia', '洛可可', 5, 'havoc', 'gauntlets', 'atk', 'heavy_dmg', 125, 5, 166, '#e879f9', ['幽夜隐匿之帷'], { crit_rate: 1.15, crit_dmg: 1.05, atk_pct: 0.75, heavy_dmg: 0.7, energy_regen: 0.55 }, '悲喜剧'],
-  ['verina', '维里奈', 5, 'spectro', 'rectifier', 'atk', 'liberation_dmg', 180, 5, 150, '#fde047', ['隐世回光'], { crit_rate: 0.2, crit_dmg: 0.2, atk_pct: 0.9, atk_flat: 0.35, energy_regen: 1.25 }, undefined, true],
-  ['encore', '安可', 5, 'fusion', 'rectifier', 'atk', 'basic_dmg', 120, 5, 150, '#fb923c', ['熔山裂谷'], { crit_rate: 1.1, crit_dmg: 1.1, atk_pct: 0.75, basic_dmg: 0.75, energy_regen: 0.45 }, undefined, true],
-  ['jianxin', '鉴心', 5, 'aero', 'gauntlets', 'atk', 'heavy_dmg', 140, 5, 150, '#4ade80', ['轻云出月'], { crit_rate: 0.9, crit_dmg: 0.9, atk_pct: 0.85, heavy_dmg: 0.6, energy_regen: 0.85 }, undefined, true],
-  ['calcharo', '卡卡罗', 5, 'electro', 'broadblade', 'atk', 'liberation_dmg', 125, 5, 166, '#a78bfa', ['彻空冥雷'], { crit_rate: 1.1, crit_dmg: 1.1, atk_pct: 0.75, liberation_dmg: 0.8, energy_regen: 0.55 }, undefined, true],
-  ['lingyang', '凌阳', 5, 'glacio', 'gauntlets', 'atk', 'basic_dmg', 125, 5, 150, '#7dd3fc', ['凝夜白霜'], { crit_rate: 1.1, crit_dmg: 1.1, atk_pct: 0.75, basic_dmg: 0.7, skill_dmg: 0.45, energy_regen: 0.55 }, undefined, true],
-  ['sanhua', '散华', 4, 'glacio', 'sword', 'atk', 'liberation_dmg', 120, 5, 150, '#93c5fd', ['轻云出月'], { crit_rate: 1.0, crit_dmg: 1.0, atk_pct: 0.75, liberation_dmg: 0.65, energy_regen: 0.5 }],
-  ['mortefi', '莫特斐', 4, 'fusion', 'pistols', 'atk', 'liberation_dmg', 135, 5, 150, '#f87171', ['轻云出月'], { crit_rate: 1.0, crit_dmg: 1.0, atk_pct: 0.75, liberation_dmg: 0.75, energy_regen: 0.75 }],
-  ['danjin', '丹瑾', 4, 'havoc', 'sword', 'atk', 'heavy_dmg', 115, 5, 150, '#e11d48', ['沉日劫明'], { crit_rate: 1.1, crit_dmg: 1.1, atk_pct: 0.75, heavy_dmg: 0.7, energy_regen: 0.3 }],
-  ['baizhi', '白芷', 4, 'glacio', 'rectifier', 'hp', 'liberation_dmg', 190, 5, 150, '#bae6fd', ['隐世回光'], { crit_rate: 0, crit_dmg: 0, atk_pct: 0, hp_pct: 1.0, hp_flat: 0.4, energy_regen: 1.3 }]
-]
+function normalizeWeapon(raw: WeaponMeta): WeaponMeta | null {
+  if (!raw || typeof raw.id !== 'string' || !raw.id.trim() || typeof raw.name !== 'string' || !raw.name.trim()) {
+    return null
+  }
+  return {
+    id: raw.id.trim(),
+    name: raw.name.trim(),
+    rarity: raw.rarity === 4 ? 4 : 5,
+    weaponType: raw.weaponType ?? 'sword',
+    ...(raw.isStandard ? { isStandard: true } : {}),
+    substatKey: raw.substatKey ?? 'atk_pct',
+    substatValue: Number.isFinite(raw.substatValue) ? raw.substatValue : 0
+  }
+}
 
-export const RESONATOR_CATALOG: ResonatorMeta[] = RESONATOR_ROWS.map(
-  ([id, name, rarity, element, weaponType, scalingStat, primaryDmgType, recommendedEr, baseCritRate, baseCritDmg, accentColor, recommendedSets, weights, signatureWeapon, isStandard]) => ({
-    id, name, rarity, element, weaponType,
-    ...(isStandard ? { isStandard: true } : {}),
-    scalingStat, primaryDmgType, recommendedEr, baseCritRate, baseCritDmg,
-    ...(signatureWeapon ? { signatureWeapon } : {}),
-    recommendedSets, defaultWeights: makeWeights(weights), accentColor
-  })
-)
+const EMBEDDED_BUNDLE = catalogRaw as CatalogBundle
+const BASE_RESONATORS: readonly ResonatorMeta[] = EMBEDDED_BUNDLE.resonators
+  .map(normalizeResonator)
+  .filter((r): r is ResonatorMeta => r !== null)
+const BASE_WEAPONS: readonly WeaponMeta[] = EMBEDDED_BUNDLE.weapons
+  .map(normalizeWeapon)
+  .filter((w): w is WeaponMeta => w !== null)
+const BASE_SONATAS: readonly string[] = [...EMBEDDED_BUNDLE.sonataSets]
+const BASE_VERSIONS: readonly VersionWindow[] = EMBEDDED_BUNDLE.versions.map((v) => ({ ...v, featured: [...v.featured] }))
 
-type WeaponRow = [string, string, 4 | 5, WeaponCategory, WeaponMeta['substatKey'], number, boolean?]
-
-const WEAPON_ROWS: WeaponRow[] = [
-  ['defiers_thorn', '不屈命定之冠', 5, 'sword', 'hp_pct', 72.2],
-  ['red_spring', '裁春', 5, 'sword', 'crit_rate', 24.3],
-  ['the_last_dance', '死与舞', 5, 'pistols', 'crit_dmg', 72.0],
-  ['ages_of_harvest', '时和岁稔', 5, 'broadblade', 'crit_rate', 24.3],
-  ['stellar_symphony', '星序协响', 5, 'rectifier', 'energy_regen', 77.0],
-  ['blazing_brilliance', '赫奕流明', 5, 'sword', 'crit_dmg', 48.6],
-  ['blazing_justice', '焰光裁定', 5, 'gauntlets', 'crit_dmg', 48.6],
-  ['luminous_hymn', '和光回唱', 5, 'rectifier', 'crit_rate', 36.0],
-  ['unflickering_valor', '不灭航路', 5, 'sword', 'energy_regen', 77.0],
-  ['woodland_aria', '林间的咏叹调', 5, 'pistols', 'crit_rate', 36.0],
-  ['verdant_summit', '苍鳞千嶂', 5, 'broadblade', 'crit_dmg', 48.6],
-  ['stringmaster', '掣傀之手', 5, 'rectifier', 'crit_rate', 36.0],
-  ['veritys_handle', '诸方玄枢', 5, 'gauntlets', 'crit_rate', 24.3],
-  ['rime_draped_sprouts', '琼枝冰绡', 5, 'rectifier', 'crit_dmg', 72.0],
-  ['tragicomedy', '悲喜剧', 5, 'gauntlets', 'crit_rate', 24.3],
-  ['emerald_of_genesis', '千古洑流', 5, 'sword', 'crit_rate', 24.3, true],
-  ['static_mist', '停驻之烟', 5, 'pistols', 'crit_rate', 24.3, true],
-  ['cosmic_ripples', '漪澜浮录', 5, 'rectifier', 'atk_pct', 54.0, true],
-  ['lustrous_razor', '浩境粼光', 5, 'broadblade', 'atk_pct', 36.4, true],
-  ['abyss_surges', '擎渊怒涛', 5, 'gauntlets', 'atk_pct', 36.4, true],
-  ['variation', '奇幻变奏', 4, 'rectifier', 'energy_regen', 51.8],
-  ['overture', '行进序曲', 4, 'sword', 'energy_regen', 51.8],
-  ['discord', '异响空灵', 4, 'broadblade', 'energy_regen', 51.8],
-  ['cadenza', '华彩乐段', 4, 'pistols', 'energy_regen', 51.8]
-]
-
-export const WEAPON_CATALOG: WeaponMeta[] = WEAPON_ROWS.map(
-  ([id, name, rarity, weaponType, substatKey, substatValue, isStandard]) => ({
-    id, name, rarity, weaponType,
-    ...(isStandard ? { isStandard: true } : {}),
-    substatKey, substatValue
-  })
-)
-
-export const DEFAULT_VERSION_WINDOWS: VersionWindow[] = [
-  { version: '1.0', title: '鸣潮公测 · 启程', start: '2024-05-22', end: '2024-06-27', featured: ['忌炎', '吟霖'] },
-  { version: '1.1', title: '往岁乘霄醒惊蛰', start: '2024-06-28', end: '2024-08-14', featured: ['今汐', '长离'] },
-  { version: '1.2', title: '天上月华人如愿', start: '2024-08-15', end: '2024-09-28', featured: ['折枝', '相里要'] },
-  { version: '1.3', title: '行至海岸尽头', start: '2024-09-29', end: '2024-11-13', featured: ['守岸人'] },
-  { version: '1.4', title: '暗夜叩响白昼之门', start: '2024-11-14', end: '2025-01-01', featured: ['椿'] },
-  { version: '2.0', title: '致缄默以欢歌', start: '2025-01-02', end: '2025-02-12', featured: ['珂莱塔', '洛可可'] },
-  { version: '2.1', title: '飞鸟轻鸣，浪涛欢唱', start: '2025-02-13', end: '2025-03-26', featured: ['菲比', '布兰特'] },
-  { version: '2.2', title: '真伪倒悬于高塔', start: '2025-03-27', end: '2025-04-28', featured: ['坎特蕾拉'] },
-  { version: '2.3', title: '焰行夏曲庆“团”圆', start: '2025-04-29', end: '2025-06-11', featured: ['赞妮', '夏空'] },
-  { version: '2.4+', title: '轻掷欢呼之冕及后续', start: '2025-06-12', end: '2027-12-31', featured: ['卡提希娅'] }
-]
+export const SONATA_SETS: string[] = [...BASE_SONATAS]
+export const SONATA_CATALOG: string[] = SONATA_SETS
+export const RESONATOR_CATALOG: ResonatorMeta[] = BASE_RESONATORS.map((r) => ({ ...r, recommendedSets: [...r.recommendedSets], defaultWeights: { ...r.defaultWeights } }))
+export const WEAPON_CATALOG: WeaponMeta[] = BASE_WEAPONS.map((w) => ({ ...w }))
+export const DEFAULT_VERSION_WINDOWS: VersionWindow[] = BASE_VERSIONS.map((v) => ({ ...v, featured: [...v.featured] }))
+export const VERSION_WINDOWS: VersionWindow[] = DEFAULT_VERSION_WINDOWS
 
 export const THEME_PRESETS: {
   id: ThemeId; name: string; englishName: string; mode: 'dark' | 'light'
@@ -188,9 +156,119 @@ export const ELEMENT_LABELS: Record<string, { label: string; color: string }> = 
   electro: { label: '导电', color: '#c084fc' }
 }
 
-const RESONATOR_BY_ID = new Map<string, ResonatorMeta>(RESONATOR_CATALOG.map((r) => [r.id, r]))
-const RESONATOR_BY_NAME = new Map<string, ResonatorMeta>(RESONATOR_CATALOG.map((r) => [r.name, r]))
-const WEAPON_BY_NAME = new Map<string, WeaponMeta>(WEAPON_CATALOG.map((w) => [w.name, w]))
+const RESONATOR_BY_ID = new Map<string, ResonatorMeta>()
+const RESONATOR_BY_NAME = new Map<string, ResonatorMeta>()
+const WEAPON_BY_NAME = new Map<string, WeaponMeta>()
+
+let currentSchemaVersion = EMBEDDED_BUNDLE.schemaVersion
+let currentCatalogVersion = EMBEDDED_BUNDLE.catalogVersion
+let currentUpdatedAt = EMBEDDED_BUNDLE.updatedAt
+let catalogRevision = 0
+
+function rebuildLookupIndices(): void {
+  RESONATOR_BY_ID.clear()
+  RESONATOR_BY_NAME.clear()
+  WEAPON_BY_NAME.clear()
+  for (const r of RESONATOR_CATALOG) {
+    RESONATOR_BY_ID.set(r.id, r)
+    RESONATOR_BY_NAME.set(r.name, r)
+  }
+  for (const w of WEAPON_CATALOG) WEAPON_BY_NAME.set(w.name, w)
+}
+
+rebuildLookupIndices()
+
+export function getCatalogRevision(): number {
+  return catalogRevision
+}
+
+export function getCatalogMeta() {
+  return {
+    schemaVersion: currentSchemaVersion,
+    catalogVersion: currentCatalogVersion,
+    updatedAt: currentUpdatedAt,
+    revision: catalogRevision,
+    resonatorCount: RESONATOR_CATALOG.length,
+    weaponCount: WEAPON_CATALOG.length,
+    sonataCount: SONATA_SETS.length,
+    versionCount: DEFAULT_VERSION_WINDOWS.length
+  }
+}
+
+/**
+ * Idempotently merges a hot-updated catalog override on top of the embedded `catalog.json` base.
+ * Mutates exported catalog arrays in-place (preserving references) and rebuilds O(1) Map indices.
+ * Pass `null` to restore the embedded baseline cleanly.
+ */
+export function applyCatalogOverride(override: Partial<CatalogBundle> | null) {
+  const mergedRes: ResonatorMeta[] = BASE_RESONATORS.map((r) => ({
+    ...r,
+    recommendedSets: [...r.recommendedSets],
+    defaultWeights: { ...r.defaultWeights }
+  }))
+  const mergedWeap: WeaponMeta[] = BASE_WEAPONS.map((w) => ({ ...w }))
+  const mergedSonatas: string[] = [...BASE_SONATAS]
+  let mergedVersions: VersionWindow[] = BASE_VERSIONS.map((v) => ({ ...v, featured: [...v.featured] }))
+
+  currentSchemaVersion = EMBEDDED_BUNDLE.schemaVersion
+  currentCatalogVersion = EMBEDDED_BUNDLE.catalogVersion
+  currentUpdatedAt = EMBEDDED_BUNDLE.updatedAt
+
+  if (override && typeof override === 'object') {
+    if (typeof override.schemaVersion === 'number' && Number.isFinite(override.schemaVersion)) {
+      currentSchemaVersion = override.schemaVersion
+    }
+    if (typeof override.catalogVersion === 'string' && override.catalogVersion.trim()) {
+      currentCatalogVersion = override.catalogVersion.trim()
+    }
+    if (typeof override.updatedAt === 'string' && override.updatedAt.trim()) {
+      currentUpdatedAt = override.updatedAt.trim()
+    }
+    if (Array.isArray(override.resonators)) {
+      const idxById = new Map(mergedRes.map((r, i) => [r.id, i]))
+      for (const raw of override.resonators) {
+        const entry = normalizeResonator(raw)
+        if (!entry) continue
+        const existing = idxById.get(entry.id)
+        if (existing !== undefined) mergedRes[existing] = entry
+        else { idxById.set(entry.id, mergedRes.length); mergedRes.push(entry) }
+      }
+    }
+    if (Array.isArray(override.weapons)) {
+      const idxById = new Map(mergedWeap.map((w, i) => [w.id, i]))
+      for (const raw of override.weapons) {
+        const entry = normalizeWeapon(raw)
+        if (!entry) continue
+        const existing = idxById.get(entry.id)
+        if (existing !== undefined) mergedWeap[existing] = entry
+        else { idxById.set(entry.id, mergedWeap.length); mergedWeap.push(entry) }
+      }
+    }
+    if (Array.isArray(override.sonataSets)) {
+      const seen = new Set(mergedSonatas)
+      for (const s of override.sonataSets) {
+        if (typeof s === 'string' && s.trim() && !seen.has(s.trim())) {
+          seen.add(s.trim())
+          mergedSonatas.push(s.trim())
+        }
+      }
+    }
+    if (Array.isArray(override.versions)) {
+      const valid = override.versions
+        .filter((v): v is VersionWindow => Boolean(v && typeof v.version === 'string' && typeof v.start === 'string' && typeof v.end === 'string'))
+        .map((v) => ({ version: v.version, title: v.title ?? v.version, start: v.start, end: v.end, featured: Array.isArray(v.featured) ? [...v.featured] : [] }))
+      if (valid.length > 0) mergedVersions = valid
+    }
+  }
+
+  RESONATOR_CATALOG.splice(0, RESONATOR_CATALOG.length, ...mergedRes)
+  WEAPON_CATALOG.splice(0, WEAPON_CATALOG.length, ...mergedWeap)
+  SONATA_SETS.splice(0, SONATA_SETS.length, ...mergedSonatas)
+  DEFAULT_VERSION_WINDOWS.splice(0, DEFAULT_VERSION_WINDOWS.length, ...mergedVersions)
+  rebuildLookupIndices()
+  catalogRevision++
+  return getCatalogMeta()
+}
 
 export function getResonatorById(id: string): ResonatorMeta | undefined {
   return RESONATOR_BY_ID.get(id)

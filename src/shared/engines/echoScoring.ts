@@ -1,4 +1,4 @@
-import { RESONATOR_CATALOG, SUBSTAT_META, getResonatorById, getWeaponByName, makeWeights } from '../data/wuwaCatalog'
+import { RESONATOR_CATALOG, SUBSTAT_META, getCatalogRevision, getResonatorById, getWeaponByName, makeWeights } from '../data/wuwaCatalog'
 import type {
   BuildScoreReport, DiagnosticWarning, EchoGrade, EchoItem, EchoItemScore, EchoSubstat,
   EchoWeightConfig, EmbryoTryOnDiff, ResonatorBuild, ResonatorMeta, SubstatEvaluation, SubstatKey, TopEchoRankingItem
@@ -34,12 +34,25 @@ function computeMaxTheoretical(weights: EchoWeightConfig): number {
 }
 
 const CATALOG_MAX = new WeakMap<EchoWeightConfig, number>()
-const FIVE_STAR_RES = RESONATOR_CATALOG.filter((r) => r.rarity >= 5)
-const W_MATRIX = new Float64Array(FIVE_STAR_RES.length * 13)
-for (const r of RESONATOR_CATALOG) CATALOG_MAX.set(r.defaultWeights, computeMaxTheoretical(r.defaultWeights))
-for (let r = 0; r < FIVE_STAR_RES.length; r++) {
-  for (let k = 0; k < 13; k++) W_MATRIX[r * 13 + k] = clampW(FIVE_STAR_RES[r].defaultWeights[SUBSTAT_KEYS[k]])
+let FIVE_STAR_RES: ResonatorMeta[] = []
+let W_MATRIX = new Float64Array(0)
+let RAW_RES = new Float64Array(0)
+let syncedCatalogRev = -1
+
+function syncCatalogCache(): void {
+  const rev = getCatalogRevision()
+  if (rev === syncedCatalogRev) return
+  syncedCatalogRev = rev
+  FIVE_STAR_RES = RESONATOR_CATALOG.filter((r) => r.rarity >= 5)
+  W_MATRIX = new Float64Array(FIVE_STAR_RES.length * 13)
+  RAW_RES = new Float64Array(FIVE_STAR_RES.length)
+  for (const r of RESONATOR_CATALOG) CATALOG_MAX.set(r.defaultWeights, computeMaxTheoretical(r.defaultWeights))
+  for (let r = 0; r < FIVE_STAR_RES.length; r++) {
+    for (let k = 0; k < 13; k++) W_MATRIX[r * 13 + k] = clampW(FIVE_STAR_RES[r].defaultWeights[SUBSTAT_KEYS[k]])
+  }
 }
+
+syncCatalogCache()
 
 export function gradeSingleEcho(score: number): EchoGrade {
   return score >= 44 ? 'ACE' : score >= 38 ? 'SSS' : score >= 32 ? 'SS' : score >= 26 ? 'S' : score >= 20 ? 'A' : score >= 14 ? 'B' : 'C'
@@ -86,6 +99,7 @@ export function evaluateSubstat(sub: EchoSubstat, weights: EchoWeightConfig): Su
 }
 
 export function scoreEchoItem(echo: EchoItem, weights: EchoWeightConfig): EchoItemScore {
+  syncCatalogCache()
   const subs = echo.substats
   const substatDetails = new Array<SubstatEvaluation>(subs.length)
   let rawSum = 0, effectiveSubstatCount = 0
@@ -237,12 +251,12 @@ export function compareEmbryoTryOn(build: ResonatorBuild, inventory: EchoItem[],
 
 const SUB_IDX = new Int8Array(16)
 const SUB_VAL = new Float64Array(16)
-const RAW_RES = new Float64Array(FIVE_STAR_RES.length)
 
 export function rankAccountTopEchoes(
   inventory: EchoItem[],
   options?: { targetResonatorId?: string; customWeights?: EchoWeightConfig; limit?: number }
 ): TopEchoRankingItem[] {
+  syncCatalogCache()
   const limit = Math.max(0, Math.floor(options?.limit ?? 20))
   if (limit === 0 || inventory.length === 0) return []
 

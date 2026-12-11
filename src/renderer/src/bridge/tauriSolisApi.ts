@@ -60,6 +60,8 @@ export function installTauriSolisApi(): void {
     getHotRules: () => invoke('get_hot_rules'),
     saveHotRules: (bundle) => invoke('save_hot_rules', { bundle }),
     importHotRulesFile: () => invoke('import_hot_rules_file'),
+    getCatalogOverride: () => invoke('get_catalog_override'),
+    syncRemoteCatalog: (customUrl) => invoke('sync_remote_catalog', { customUrl }),
 
     discoverGameInstalls: () => invoke('discover_game_installs'),
     pickGameDirectory: () => invoke('pick_game_directory'),

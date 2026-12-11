@@ -157,6 +157,25 @@ pub struct HotRulesBundle {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct RemoteCatalogSyncResult {
+    pub success: bool, pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")] pub catalog_version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")] pub resonator_count: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")] pub weapon_count: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")] pub sonata_count: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")] pub bundle: Option<Value>,
+}
+impl RemoteCatalogSyncResult {
+    pub fn err(message: impl Into<String>) -> Self {
+        Self {
+            success: false, message: message.into(), catalog_version: None,
+            resonator_count: None, weapon_count: None, sonata_count: None, bundle: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct GameGraphicsSettings {
     #[serde(skip_serializing_if = "Option::is_none")] pub resolution_x: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")] pub resolution_y: Option<u32>,

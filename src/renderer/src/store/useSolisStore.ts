@@ -1,10 +1,10 @@
 import { create } from 'zustand'
-import { DEFAULT_VERSION_WINDOWS } from '@shared/data/wuwaCatalog'
+import { DEFAULT_VERSION_WINDOWS, applyCatalogOverride, getCatalogMeta, getCatalogRevision } from '@shared/data/wuwaCatalog'
 import type {
   AppearanceSettings, EchoItem, EchoWeightConfig, GameEnvironmentSnapshot, GameInstallInfo,
   GitHubReleaseInfo, HotRulesBundle, ImportProgressEvent, ImportResult, KuroBbsStatus,
-  KuroWidgetSummary, PlannerInput, ProfileSummary, ResonatorArtEntry, ResonatorArtMap,
-  ResonatorBuild, SnapshotMeta, UidProfile, UpdateDownloadProgress, ViewTab
+  KuroWidgetSummary, PlannerInput, ProfileSummary, RemoteCatalogSyncResult, ResonatorArtEntry,
+  ResonatorArtMap, ResonatorBuild, SnapshotMeta, UidProfile, UpdateDownloadProgress, ViewTab
 } from '@shared/types/domain'
 
 const FALLBACK_APPEARANCE: AppearanceSettings = {
@@ -50,6 +50,9 @@ interface SolisState {
   updateInfo: GitHubReleaseInfo | null
   updateProgress: UpdateDownloadProgress | null
   checkingUpdate: boolean
+  catalogVersion: string
+  catalogRevision: number
+  catalogSyncing: boolean
 
   initApp: () => Promise<void>
   setActiveTab: (tab: ViewTab) => void
@@ -102,6 +105,7 @@ interface SolisState {
   clearResonatorArt: (resonatorId: string, slot?: 'avatar' | 'splash') => Promise<void>
   checkForUpdates: (silent?: boolean) => Promise<GitHubReleaseInfo | null>
   downloadAndInstallUpdate: () => Promise<void>
+  syncRemoteCatalog: (customUrl?: string) => Promise<RemoteCatalogSyncResult | null>
 }
 
 function applyAppearanceToDom(s: AppearanceSettings): void {
@@ -166,6 +170,7 @@ export const useSolisStore = create<SolisState>((set, get) => {
     resonatorArtMap: {}, selectedResonatorId: 'cartethyia', toasts: [],
     skinEnabledMap: { changli: true, carlotta: true, jinhsi: true, zani: true, sanhua: true },
     updateInfo: null, updateProgress: null, checkingUpdate: false,
+    catalogVersion: getCatalogMeta().catalogVersion, catalogRevision: getCatalogRevision(), catalogSyncing: false,
 
     pushToast: (type, text) => {
       const id = `t_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
@@ -182,9 +187,11 @@ export const useSolisStore = create<SolisState>((set, get) => {
         set({ initialized: true, kuroStatus: { hasToken: false, endpoint: 'https://api.kurobbs.com', note: '浏览器预览模式' } })
         return
       }
-      const [{ activeUid, profiles }, appearance, hotRules, kuroStatus, resonatorArtMap] = await Promise.all([
-        api.listProfiles(), api.getAppearance(), api.getHotRules(), api.getKuroStatus(), api.getAllResonatorArt()
+      const [{ activeUid, profiles }, appearance, hotRules, kuroStatus, resonatorArtMap, catalogOverride] = await Promise.all([
+        api.listProfiles(), api.getAppearance(), api.getHotRules(), api.getKuroStatus(), api.getAllResonatorArt(),
+        api.getCatalogOverride().catch(() => null)
       ])
+      if (catalogOverride) applyCatalogOverride(catalogOverride)
       const activeProfile = await api.getProfile(activeUid)
       const snapshots = activeProfile ? await api.listSnapshots(activeProfile.uid) : []
       applyAppearanceToDom(appearance)
@@ -196,7 +203,8 @@ export const useSolisStore = create<SolisState>((set, get) => {
       api.onUpdateProgress((updateProgress) => set({ updateProgress }))
       set({
         initialized: true, activeProfile, profiles, snapshots, appearance, hotRules,
-        kuroStatus, kuroWidget: activeProfile?.kuroWidget ?? null, resonatorArtMap
+        kuroStatus, kuroWidget: activeProfile?.kuroWidget ?? null, resonatorArtMap,
+        catalogVersion: getCatalogMeta().catalogVersion, catalogRevision: getCatalogRevision()
       })
       setTimeout(() => void get().checkForUpdates(true), 2800)
     },
@@ -516,6 +524,23 @@ export const useSolisStore = create<SolisState>((set, get) => {
       if (st === 'downloading' || st === 'launching') return
       const res = await window.solisApi.downloadAndInstallUpdate(info.downloadUrl, info.assetName, info.sha256)
       get().pushToast(res.success ? 'success' : 'error', res.message)
+    },
+
+    syncRemoteCatalog: async (customUrl) => {
+      if (!window.solisApi) { get().pushToast('info', '目录热更新仅在桌面端可用'); return null }
+      if (get().catalogSyncing) return null
+      set({ catalogSyncing: true })
+      try {
+        const res = await window.solisApi.syncRemoteCatalog(customUrl)
+        if (res.success && res.bundle) {
+          applyCatalogOverride(res.bundle)
+          set({ catalogVersion: getCatalogMeta().catalogVersion, catalogRevision: getCatalogRevision() })
+          get().pushToast('success', res.message)
+        } else {
+          get().pushToast(res.success ? 'info' : 'warning', res.message)
+        }
+        return res
+      } finally { set({ catalogSyncing: false }) }
     }
   }
 })
