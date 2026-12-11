@@ -1,10 +1,10 @@
 # WuWa Tools — Formal Invariants, Proofs, Counterexamples & Benchmarks
 
 > **Scope**: End-to-end performance engineering, formal verification of implicit invariants, concrete counterexample hunting, and deterministic property-based regression coverage across the TypeScript pure engines (`src/shared/*`), the Tauri v2 native Rust backend (`src-tauri/src/*`), and the renderer/CSS/WebGL layer (`src/renderer/*`).
-> **Architecture Evolution**: Electron baseline `560fa0c` (`v0.8.6-beta`) → Optimized Electron (`v0.9.0-beta`) → **Tauri v2 Native Rust (`v1.0.0-beta.1`)**.
+> **Architecture Evolution**: Electron baseline `560fa0c` (`v0.8.6-beta`) → Optimized Electron (`v0.9.0-beta`) → Tauri v2 Native Rust (`v1.0.0` GA) → **P1–P3 Roadmap Complete (`v1.2.0`)**.
 > **Verification Harnesses**:
-> - **TypeScript** (`tests/properties.test.ts`, `tests/benchmarks.test.ts`, plus 4 unit/contract suites): 6 files, **28 tests** (5 Mulberry32 seeded property suites with shrinking — DP brute-force differential, `computeVersionBudget` monotonicity, Gacha conservation/radix, Echo monotonicity/Try-On/Top-$K$/5-echo Branch-and-Bound differential optimality, Catalog single-source schema & hot-reload idempotency + static CSS/Shader/Rust-contract verification).
-> - **Rust** (`src-tauri/src/proptests.rs`): **14 tests** (13 SplitMix64 seeded property suites — **3,700+ randomized trials** with shrinking, live local TCP HTTP/1.1 mock servers covering KuroBBS `10901`/`userId`/`web-static` & 3-tier updater rate-limit bypass, real Windows DPAPI, same-ms snapshot pruning verification, and 20 MB UTF-8/UTF-16LE log scans + 1 native microbenchmark suite).
+> - **TypeScript** (`tests/properties.test.ts`, `tests/benchmarks.test.ts`, plus 4 unit/contract suites): 6 files, **29 tests** (5 Mulberry32 seeded property suites with shrinking — DP brute-force differential, `computeVersionBudget` monotonicity, Gacha conservation/radix, Echo monotonicity/Try-On/Top-$K$/5-echo Branch-and-Bound differential optimality, Catalog single-source schema & hot-reload idempotency, bilingual i18n 1-to-1 key parity + static CSS/Shader/52-command Rust AEAD/security verification).
+> - **Rust** (`src-tauri/src/proptests.rs`): **17 tests** (16 SplitMix64 seeded property suites — **4,000+ randomized trials** with shrinking, live local TCP HTTP/1.1 mock servers covering KuroBBS `10901`/`userId`/`web-static`, 3-tier SHA-256 updater, single-source remote catalog hot-reload, bilingual CN/EN WinRT OCR fuzz, AES-256-GCM/PBKDF2 `.solisbak` backup + WebDAV `PUT`/`GET`, real Windows DPAPI, same-ms snapshot pruning, and 20 MB UTF-8/UTF-16LE log scans + 1 native microbenchmark suite).
 
 ---
 
@@ -206,6 +206,17 @@ Hence pruning whenever the RHS $\le \text{bestScore}_{10}$ never discards a stri
 
 ---
 
+### Theorem 2.10 — AEAD Encrypted Backup Confidentiality, Integrity, Nonce Freshness & Secret-Exclusion (`src-tauri/src/connectors/backup_sync.rs`)
+
+Let `encrypt_backup_bundle(bundle, passphrase)` serialize a sanitized profile backup bundle $M$ into an authenticated `.solisbak` envelope $E = (\text{salt}, \text{nonce}, C)$ using **PBKDF2-HMAC-SHA256** ($N_{\text{iter}} = 120{,}000$) and **AES-256-GCM** with Associated Data $\text{AAD} = \text{"solis-backup-v1"}$:
+
+1. **IND-CPA Freshness & Nonce Uniqueness**: Every encryption draws an independent 128-bit cryptographic random `salt` and 96-bit `nonce` directly from the OS CSPRNG (`OsRng`). Because the derived 256-bit key $K = \text{PBKDF2}(P, \text{salt}, 120{,}000)$ is randomized per backup by a fresh 128-bit salt, the probability of $(K, \text{nonce})$ collision across $q$ backups is bounded by $q^2 / 2^{225}$ (cryptographically negligible even for $q = 2^{64}$). Identical `(bundle, passphrase)` inputs therefore produce distinct `(salt, nonce, C)` with overwhelming probability.
+2. **INT-CTXT Tamper Detection & KDF DoS Bounds**: On decryption, `decrypt_backup_bundle` enforces `10_000 <= iterations <= 1_000_000` (preventing both weak-KDF downgrade and CPU-exhaustion DoS via crafted headers), re-derives $K$, and verifies the 128-bit GHASH authentication tag over `(AAD, C)`. Any 1-bit modification to `ciphertext`, `nonce`, `salt`, or wrong passphrase fails tag verification with probability $1 - 2^{-128}$ and returns a deterministic error without exposing partial plaintext.
+3. **Secret-Exclusion & Transport Security Invariant**: Before serialization, `export_all_profiles_bundle` excludes `CredentialVault` entirely AND `encrypt_backup_bundle` recursively strips sensitive credential keys (`kuroBbsToken`, `webdavPassword`, etc.) so authentication secrets can never enter `.solisbak` files or cloud storage. WebDAV remote transport enforces `validate_webdav_url` (`^https://` strictly, rejecting `http://`, `file://`, and URL-embedded credentials), protecting Basic Auth headers in transit.
+4. **Desktop Toast Injection Safety**: `send_windows_toast` passes notification title and body strictly via process environment variables (`SOLIS_TOAST_TITLE`, `SOLIS_TOAST_BODY`) to an `-EncodedCommand` hidden (`CREATE_NO_WINDOW`) WinRT script, eliminating shell/XML command injection for arbitrary Unicode strings. *(Verified in Rust Suite 9 `prop_9_encrypted_backup_aead_and_webdav_sync` & TS Suite 5.)* $\blacksquare$
+
+---
+
 ## 3. Implicit Invariants Inventory & Proofs by Subsystem
 
 ### 3.1 DP Planner (`src/shared/engines/dpPlanner.ts`)
@@ -314,7 +325,18 @@ Every counterexample below was discovered by probing the codebase against our fo
 
 ---
 
-## 5. Documented Domain Model Boundaries (Intentional Preconditions)
+## 5. P0 → P3 Roadmap Architecture Summary (`v1.0.0` → `v1.2.0`)
+
+| Phase | Release | Key Capabilities Shipped | Formal & Automated Verification |
+|---|---|---|---|
+| **P0** | `v1.0.0` GA | Streaming SHA-256 updater integrity verification (auto-deletes tampered `.exe`), strict Tauri v2 CSP, daily PR/push CI + Clippy `-D warnings` gate, rewritten Tauri v2 `README.md` | Mock HTTP valid/tampered SHA-256 tests; `cargo clippy --all-targets -- -D warnings` = 0 warnings |
+| **P1** | `v1.1.0` | Single-source `src/shared/data/catalog.json` (38 resonators incl. 爱弥斯 `aemeath` + 2.4–3.x, 36 weapons, 23 Sonata sets, 16 contiguous versions) embedded in Rust via `include_str!`; remote HTTPS JSON hot-reload (`catalog-override.json`) + live in-place TS `applyCatalogOverride` & `echoScoring` cache coherency | Rust Suite 7 (malformed/non-HTTPS/>2 MiB rejection + live mock hot-reload) + TS Suite 4 (60-trial idempotency) + Suite 5 static decoupling (`kuro_bbs.rs` has ZERO hardcoded `RESONATOR_CATALOG`) |
+| **P2** | `v1.1.x` | Exact Cost $\le 12$ 5-Echo Branch-and-Bound solver (`solveOptimalEchoLoadout`, **2.6 ms** on 5k echoes) + Expected DPS Index; zero-dependency bilingual CN/EN Windows native WinRT OCR Echo importer (`echo_ocr.rs`); Version Astrite Budget Calculator linked to exact DP (`computeVersionBudget`) | Theorem 2.9 + 50-trial exhaustive $\sum\binom{N}{k}$ brute-force differential proof + 150-trial budget monotonicity + Rust Suite 8 bilingual OCR & 200-trial Unicode fuzz |
+| **P3** | `v1.2.0` | Bilingual `zh-CN` / `en-US` i18n (`I18N_DICT` + `useT()`); native Windows System Tray (minimize-to-tray) + throttled Waveplate overflow desktop toasts; AES-256-GCM + PBKDF2-HMAC-SHA256 (120k iters) `.solisbak` encrypted backups + HTTPS WebDAV cloud sync (52/52 Tauri commands) | Theorem 2.10 + Rust Suite 9 (25-trial AEAD roundtrip, IND-CPA non-determinism, 1-bit tamper rejection, live mock WebDAV `PUT`/`GET`) + TS i18n 1-to-1 key parity & 52/52 IPC parity |
+
+---
+
+## 6. Documented Domain Model Boundaries (Intentional Preconditions)
 
 1. **DP Planner Currency Fungibility**: `computeExactDPPlanner` aggregates `astrite / 160 + radiantTide + forgingTide + coralPulls` into a single `totalBudgetPulls` pool (preserving backwards compatibility with existing UI and `tests/dpPlanner.test.ts`). Callers modelling strict single-currency budgets should pass only the relevant tide field.
 2. **Distinct Equipped Echo IDs**: `evaluateResonatorBuild` assumes `build.equippedEchoIds` contains distinct non-null echo IDs across the 5 slots; duplicating an ID across two slots intentionally sums both slots' stats.

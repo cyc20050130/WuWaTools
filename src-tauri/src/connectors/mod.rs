@@ -1,3 +1,4 @@
+pub mod backup_sync;
 pub mod catalog;
 pub mod echo_ocr;
 pub mod game_gacha;

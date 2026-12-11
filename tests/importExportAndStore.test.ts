@@ -81,15 +81,19 @@ describe('Shared Domain Integration & Tauri v2 Bridge Contract', () => {
     }
   })
 
-  it('verifies tauriSolisApi.ts exposes all 46 invoke commands, 3 window calls & 3 events cleanly', () => {
+  it('verifies tauriSolisApi.ts exposes all 52 invoke commands, 3 window calls & 3 events cleanly', () => {
     const bridgePath = path.resolve(__dirname, '../src/renderer/src/bridge/tauriSolisApi.ts')
     const src = fs.readFileSync(bridgePath, 'utf-8')
     const invokes = [...src.matchAll(/invoke(?:<[^>]+>)?\('([a-z0-9_]+)'/g)].map((m) => m[1])
-    expect(invokes).toHaveLength(46)
-    expect(new Set(invokes).size).toBe(46)
-    expect(invokes).toContain('get_catalog_override')
-    expect(invokes).toContain('sync_remote_catalog')
-    expect(invokes).toContain('ocr_echo_screenshot')
+    expect(invokes).toHaveLength(52)
+    expect(new Set(invokes).size).toBe(52)
+    for (const cmd of [
+      'get_catalog_override', 'sync_remote_catalog', 'ocr_echo_screenshot',
+      'export_encrypted_backup', 'import_encrypted_backup', 'get_webdav_status',
+      'save_webdav_config', 'sync_webdav', 'test_waveplate_notification'
+    ]) {
+      expect(invokes).toContain(cmd)
+    }
     expect(src).toContain("subscribeEvent('import:progress'")
     expect(src).toContain("subscribeEvent('clipboard:urlDetected'")
     expect(src).toContain("subscribeEvent('updater:progress'")

@@ -210,6 +210,7 @@ export interface AppearanceSettings {
   themeId: ThemeId; syncSystemTheme: boolean; cornerStyle: CornerStyle; customAccent: string | null
   wallpaperDataUrl: string | null; glassOpacity: number; glassBlur: number
   motionQuality: MotionQuality; maskUidByDefault: boolean; useWebGLShader?: boolean
+  language?: 'zh-CN' | 'en-US'; minimizeToTray?: boolean; waveplateNotify?: boolean; waveplateThreshold?: number
 }
 
 export interface GameGraphicsSettings {
@@ -294,6 +295,14 @@ export interface UpdateDownloadProgress {
 export interface SolisFileResult { success: boolean; filePath?: string; message: string }
 export interface SolisArtResult { success: boolean; message: string; entry?: ResonatorArtEntry }
 
+export interface WebDavStatus {
+  configured: boolean; url?: string; username?: string; lastSyncAt?: string
+}
+
+export interface BackupSyncResult {
+  success: boolean; message: string; filePath?: string; profileCount?: number
+}
+
 export interface SolisApi {
   windowMinimize: () => Promise<void>
   windowMaximize: () => Promise<boolean>
@@ -358,6 +367,13 @@ export interface SolisApi {
   downloadAndInstallUpdate: (downloadUrl: string, assetName: string, expectedSha256?: string) => Promise<SolisFileResult>
   onUpdateProgress: (callback: (p: UpdateDownloadProgress) => void) => () => void
   openExternalUrl: (url: string) => Promise<boolean>
+
+  exportEncryptedBackup: (passphrase: string) => Promise<BackupSyncResult>
+  importEncryptedBackup: (passphrase: string) => Promise<BackupSyncResult>
+  getWebDavStatus: () => Promise<WebDavStatus>
+  saveWebDavConfig: (params: { url: string; username: string; password: string }) => Promise<WebDavStatus>
+  syncWebDav: (params: { direction: 'upload' | 'download'; passphrase: string }) => Promise<BackupSyncResult>
+  testWaveplateNotification: () => Promise<{ success: boolean; message: string }>
 }
 
 declare global {

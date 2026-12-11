@@ -2,7 +2,7 @@ use crate::http::{HttpClients, CHROME_UA};
 use crate::models::{
     AppearanceSettings, ArtResult, ArtSlot, GachaRecord, HotRulesBundle, MergeRecordsResult,
     ProfileSummary, ResonatorArtEntry, ResonatorArtMap, ServerRegion, SnapshotMeta, UidProfile,
-    VaultCredentials, VersionWindow,
+    VaultCredentials, VersionWindow, WebDavStatus,
 };
 use base64::Engine;
 use chrono::{SecondsFormat, Utc};
@@ -438,6 +438,67 @@ impl ProfileStore {
         self.write_inner().rules = Some(bundle.clone());
         bundle
     }
+
+    /// Exports all non-demo profiles, appearance, and hot rules for encrypted backup (strictly excludes credentials).
+    pub fn export_all_profiles_bundle(&self) -> serde_json::Value {
+        let mut profiles: Vec<UidProfile> = self.read_inner().profiles.values()
+            .filter(|p| p.is_demo != Some(true))
+            .map(|p| (**p).clone())
+            .collect();
+        profiles.sort_by(|a, b| a.uid.cmp(&b.uid));
+        serde_json::json!({
+            "schemaVersion": 1,
+            "exportedAt": now_iso(),
+            "activeUid": self.get_active_uid(),
+            "profiles": profiles,
+            "appearance": self.get_appearance(),
+            "hotRules": self.get_hot_rules(),
+        })
+    }
+
+    /// Validates and restores a decrypted profile backup bundle, snapshotting any existing UIDs before overwrite.
+    pub fn import_all_profiles_bundle(&self, bundle: &serde_json::Value) -> Result<usize, String> {
+        let arr = bundle.get("profiles").and_then(|v| v.as_array())
+            .ok_or_else(|| "备份包缺少有效的 profiles 数据。".to_string())?;
+        let mut parsed: Vec<UidProfile> = Vec::with_capacity(arr.len());
+        for item in arr {
+            let p: UidProfile = serde_json::from_value(item.clone())
+                .map_err(|e| format!("备份中的档案格式无效：{e}"))?;
+            if sanitize_id_strict(&p.uid).is_none() {
+                return Err("备份包含非法 UID，已拒绝导入。".into());
+            }
+            if p.is_demo != Some(true) { parsed.push(p); }
+        }
+        let _w = self.lock_writes();
+        let mut imported = 0usize;
+        for p in parsed {
+            let has_existing = self.read_inner().profiles.contains_key(&p.uid);
+            self.save_profile_locked(p, has_existing, Some("加密备份恢复前自动保护快照"))?;
+            imported += 1;
+        }
+        if imported > 0 { self.clear_demo_profiles_locked(); }
+        if let Some(app_val) = bundle.get("appearance") {
+            if let Ok(settings) = serde_json::from_value::<AppearanceSettings>(app_val.clone()) {
+                let _ = write_json_atomic(&self.settings_path, &settings);
+                self.write_inner().appearance = Some(settings);
+            }
+        }
+        if let Some(rules_val) = bundle.get("hotRules") {
+            if let Ok(mut rules) = serde_json::from_value::<HotRulesBundle>(rules_val.clone()) {
+                rules.updated_at = now_iso();
+                let _ = write_json_atomic(&self.rules_path, &rules);
+                self.write_inner().rules = Some(rules);
+            }
+        }
+        let preferred_active = bundle.get("activeUid").and_then(|v| v.as_str()).and_then(sanitize_id_strict);
+        let next_active = {
+            let g = self.read_inner();
+            preferred_active.filter(|u| g.profiles.contains_key(u))
+                .or_else(|| g.profiles.keys().next().cloned())
+        };
+        if let Some(uid) = next_active { self.set_active_uid_locked(&uid); }
+        Ok(imported)
+    }
 }
 
 fn migrate_from_electron_if_empty(target_dir: &Path) {
@@ -562,9 +623,89 @@ impl CredentialVault {
         let _ = self.write_unlocked(&cur);
     }
 
+    fn is_empty_vault(v: &VaultCredentials) -> bool {
+        v.kuro_bbs_token.is_none() && v.kuro_bbs_dev_code.is_none() && v.kuro_bbs_uid.is_none()
+            && v.kuro_bbs_user_id.is_none() && v.kuro_bbs_bat.is_none() && v.last_sync_at.is_none()
+            && v.webdav_url.is_none() && v.webdav_username.is_none()
+            && v.webdav_password.is_none() && v.webdav_last_sync_at.is_none()
+    }
+
+    fn webdav_status_from(cur: &VaultCredentials) -> WebDavStatus {
+        let configured = cur.webdav_url.as_deref().is_some_and(|s| !s.is_empty())
+            && cur.webdav_username.as_deref().is_some_and(|s| !s.is_empty())
+            && cur.webdav_password.as_deref().is_some_and(|s| !s.is_empty());
+        WebDavStatus {
+            configured,
+            url: cur.webdav_url.clone(),
+            username: cur.webdav_username.clone(),
+            last_sync_at: cur.webdav_last_sync_at.clone(),
+        }
+    }
+
     pub fn clear_kuro_credentials(&self) {
         let _g = self.lock.write().unwrap_or_else(|e| e.into_inner());
-        let _ = fs::remove_file(&self.vault_file);
+        let mut cur = self.read_unlocked();
+        cur.kuro_bbs_token = None;
+        cur.kuro_bbs_dev_code = None;
+        cur.kuro_bbs_uid = None;
+        cur.kuro_bbs_user_id = None;
+        cur.kuro_bbs_bat = None;
+        cur.last_sync_at = None;
+        if Self::is_empty_vault(&cur) { let _ = fs::remove_file(&self.vault_file); }
+        else { let _ = self.write_unlocked(&cur); }
+    }
+
+    pub fn save_webdav_config(&self, url: &str, username: &str, password: &str) -> Result<WebDavStatus, String> {
+        let _g = self.lock.write().unwrap_or_else(|e| e.into_inner());
+        let mut cur = self.read_unlocked();
+        let (u, user, pass) = (url.trim(), username.trim(), password.trim());
+        if u.is_empty() {
+            cur.webdav_url = None; cur.webdav_username = None;
+            cur.webdav_password = None; cur.webdav_last_sync_at = None;
+            if Self::is_empty_vault(&cur) { let _ = fs::remove_file(&self.vault_file); }
+            else { self.write_unlocked(&cur)?; }
+            return Ok(Self::webdav_status_from(&cur));
+        }
+        if user.is_empty() { return Err("请输入 WebDAV 用户名。".into()); }
+        let next_pass = if !pass.is_empty() { Some(pass.to_string()) } else { cur.webdav_password.clone() };
+        let Some(final_pass) = next_pass.filter(|s| !s.is_empty()) else {
+            return Err("请输入 WebDAV 应用密码。".into());
+        };
+        cur.webdav_url = Some(u.to_string());
+        cur.webdav_username = Some(user.to_string());
+        cur.webdav_password = Some(final_pass);
+        self.write_unlocked(&cur)?;
+        Ok(Self::webdav_status_from(&cur))
+    }
+
+    pub fn clear_webdav_config(&self) {
+        let _g = self.lock.write().unwrap_or_else(|e| e.into_inner());
+        let mut cur = self.read_unlocked();
+        cur.webdav_url = None; cur.webdav_username = None;
+        cur.webdav_password = None; cur.webdav_last_sync_at = None;
+        if Self::is_empty_vault(&cur) { let _ = fs::remove_file(&self.vault_file); }
+        else { let _ = self.write_unlocked(&cur); }
+    }
+
+    pub fn get_webdav_status(&self) -> WebDavStatus {
+        let _g = self.lock.read().unwrap_or_else(|e| e.into_inner());
+        Self::webdav_status_from(&self.read_unlocked())
+    }
+
+    pub fn get_webdav_credentials(&self) -> Option<(String, String, String)> {
+        let _g = self.lock.read().unwrap_or_else(|e| e.into_inner());
+        let cur = self.read_unlocked();
+        let u = cur.webdav_url.filter(|s| !s.is_empty())?;
+        let user = cur.webdav_username.filter(|s| !s.is_empty())?;
+        let pass = cur.webdav_password.filter(|s| !s.is_empty())?;
+        Some((u, user, pass))
+    }
+
+    pub fn mark_webdav_synced(&self) {
+        let _g = self.lock.write().unwrap_or_else(|e| e.into_inner());
+        let mut cur = self.read_unlocked();
+        cur.webdav_last_sync_at = Some(now_iso());
+        let _ = self.write_unlocked(&cur);
     }
 }
 

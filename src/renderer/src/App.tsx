@@ -4,6 +4,7 @@ import { AlertCircle, ClipboardCheck, Download, Link2, Loader2, RefreshCw, Uploa
 import { ResonanceShaderCanvas } from '@renderer/components/effects/ResonanceShaderCanvas'
 import { TopNavBar } from '@renderer/components/layout/TopNavBar'
 import { TacetMarkIcon } from '@renderer/components/wuwa/WuWaEmblems'
+import { useT } from '@renderer/i18n'
 import { SOLIS_EASINGS, SOLIS_SPRINGS, getViewTransition, getViewVariants } from '@renderer/motion/tokens'
 import { useSolisStore } from '@renderer/store/useSolisStore'
 import { ConveneView } from '@renderer/views/ConveneView'
@@ -39,6 +40,7 @@ function EmptyProfileCanvas({
   onOpenKuroLink: () => void
   onCreateProfile: (p: { uid: string; label: string; region: 'cn' | 'global' }) => Promise<void>
 }) {
+  const { t } = useT()
   const kuroStatus = useSolisStore((s) => s.kuroStatus)
   const kuroWidget = useSolisStore((s) => s.kuroWidget)
   const kuroSyncing = useSolisStore((s) => s.kuroSyncing)
@@ -71,15 +73,15 @@ function EmptyProfileCanvas({
         <div className="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-2xl border border-[var(--solis-border)] bg-[var(--solis-accent-soft)] shadow-[0_0_28px_-6px_var(--solis-glow)]">
           <TacetMarkIcon className="tacet-pulse h-7 w-7 text-[var(--solis-accent)]" />
         </div>
-        <h1 className="text-xl font-semibold tracking-[0.18em]">鸣潮工坊</h1>
-        <p className="mt-2 text-xs tracking-wider text-[var(--solis-text-muted)]">选择一种方式建立你的漂泊者档案</p>
+        <h1 className="text-xl font-semibold tracking-[0.18em]">{t('brand.title')}</h1>
+        <p className="mt-2 text-xs tracking-wider text-[var(--solis-text-muted)]">{t('app.emptySubtitle')}</p>
 
         {(kuroStatus?.hasToken || kuroWidget) && (
           <div className="mt-5 rounded-xl border border-[var(--solis-border)] bg-[var(--solis-accent-soft)]/50 px-4 py-3 text-left text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
                 <div className="font-semibold text-[var(--solis-text)]">
-                  {kuroWidget ? `${kuroWidget.roleName || '漂泊者'} · 波片 ${kuroWidget.waveplatesCurrent}/${kuroWidget.waveplatesMax}` : '已绑定库街区账号'}
+                  {kuroWidget ? `${kuroWidget.roleName || '漂泊者'} · ${kuroWidget.waveplatesCurrent}/${kuroWidget.waveplatesMax}` : t('nav.kuroLinked')}
                 </div>
                 {kuroLastError && (
                   <div className="mt-0.5 flex items-center gap-1 text-[11px] text-rose-300">
@@ -89,7 +91,7 @@ function EmptyProfileCanvas({
               </div>
               <button type="button" disabled={kuroSyncing} onClick={() => void syncKuroNow()} className="solis-btn flex shrink-0 items-center gap-1.5 bg-[var(--solis-accent)] px-3 py-1.5 text-[11px] font-bold text-black disabled:opacity-50">
                 {kuroSyncing ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
-                {kuroSyncing ? '同步中...' : '立即同步库街区角色与波片'}
+                {kuroSyncing ? t('app.syncing') : t('app.syncKuroNow')}
               </button>
             </div>
           </div>
@@ -98,11 +100,11 @@ function EmptyProfileCanvas({
         <div className="mx-auto my-6 h-px w-24 bg-gradient-to-r from-transparent via-[var(--solis-border)] to-transparent" />
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           {[
-            { label: '导入本地日志', icon: <Download className="h-4 w-4" />, cls: 'border-[var(--solis-border)] bg-[var(--solis-accent-soft)] text-[var(--solis-accent)]', onClick: onOpenImport },
-            { label: '联动库街区', icon: <Link2 className="h-4 w-4" />, cls: 'border-[var(--solis-border-subtle)] bg-white/[0.04] text-[var(--solis-secondary)] group-hover:border-[var(--solis-border)]', onClick: onOpenKuroLink },
-            { label: '新建 UID', icon: <UserPlus className="h-4 w-4" />, cls: 'border-[var(--solis-border-subtle)] bg-white/[0.04] text-[var(--solis-text)] group-hover:border-[var(--solis-border)] group-hover:text-[var(--solis-accent)]', onClick: () => setCreating((v) => !v) }
+            { id: 'import', label: t('app.importLocalLog'), icon: <Download className="h-4 w-4" />, cls: 'border-[var(--solis-border)] bg-[var(--solis-accent-soft)] text-[var(--solis-accent)]', onClick: onOpenImport },
+            { id: 'kuro', label: t('app.linkKuro'), icon: <Link2 className="h-4 w-4" />, cls: 'border-[var(--solis-border-subtle)] bg-white/[0.04] text-[var(--solis-secondary)] group-hover:border-[var(--solis-border)]', onClick: onOpenKuroLink },
+            { id: 'uid', label: t('app.createUid'), icon: <UserPlus className="h-4 w-4" />, cls: 'border-[var(--solis-border-subtle)] bg-white/[0.04] text-[var(--solis-text)] group-hover:border-[var(--solis-border)] group-hover:text-[var(--solis-accent)]', onClick: () => setCreating((v) => !v) }
           ].map((a) => (
-            <button key={a.label} type="button" onClick={a.onClick} className={`solis-card solis-card-interactive group flex flex-col items-center gap-2.5 p-4 text-center ${a.label === '新建 UID' && creating ? 'border-[var(--solis-border)]' : ''}`}>
+            <button key={a.id} type="button" onClick={a.onClick} className={`solis-card solis-card-interactive group flex flex-col items-center gap-2.5 p-4 text-center ${a.id === 'uid' && creating ? 'border-[var(--solis-border)]' : ''}`}>
               <span className={`flex h-9 w-9 items-center justify-center rounded-xl border transition group-hover:scale-105 ${a.cls}`}>{a.icon}</span>
               <span className="text-xs font-semibold">{a.label}</span>
             </button>
@@ -134,6 +136,7 @@ function EmptyProfileCanvas({
 }
 
 export function App() {
+  const { locale, t } = useT()
   const initApp = useSolisStore((s) => s.initApp)
   const initialized = useSolisStore((s) => s.initialized)
   const activeTab = useSolisStore((s) => s.activeTab)
@@ -163,6 +166,7 @@ export function App() {
   const anyModal = importModalOpen || appearanceDrawerOpen || shareModalOpen || gameLinkModalOpen || artGalleryModalOpen
 
   useEffect(() => { void initApp() }, [initApp])
+  useEffect(() => { document.documentElement.lang = locale }, [locale])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -212,14 +216,14 @@ export function App() {
 
       <main className="relative z-10 min-h-0 flex-1 overflow-y-auto px-6 pt-6">
         {!initialized ? (
-          <div className="flex h-full items-center justify-center text-sm tracking-widest text-[var(--solis-accent)]">正在启动...</div>
+          <div className="flex h-full items-center justify-center text-sm tracking-widest text-[var(--solis-accent)]">{t('app.booting')}</div>
         ) : (
           <AnimatePresence mode="wait">
             <motion.div key={activeTab} variants={getViewVariants(appearance.motionQuality)} initial="initial" animate="animate" exit="exit" transition={getViewTransition(appearance.motionQuality)} className="mx-auto h-full max-w-[1440px]">
               {!activeProfile && (activeTab === 'convene' || activeTab === 'log' || activeTab === 'echo') ? (
                 <EmptyProfileCanvas onOpenImport={() => setImportModalOpen(true)} onOpenKuroLink={() => setGameLinkModalOpen(true)} onCreateProfile={createProfile} />
               ) : (
-                <Suspense fallback={<div className="flex h-64 items-center justify-center text-xs tracking-widest text-[var(--solis-text-dim)]">加载中...</div>}>
+                <Suspense fallback={<div className="flex h-64 items-center justify-center text-xs tracking-widest text-[var(--solis-text-dim)]">{t('app.loading')}</div>}>
                   {activeTab === 'convene' && <ConveneView />}
                   {activeTab === 'log' && <LogView />}
                   {activeTab === 'archive' && <ArchiveView />}

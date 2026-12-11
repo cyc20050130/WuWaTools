@@ -1,10 +1,10 @@
 import { create } from 'zustand'
 import { DEFAULT_VERSION_WINDOWS, applyCatalogOverride, getCatalogMeta, getCatalogRevision } from '@shared/data/wuwaCatalog'
 import type {
-  AppearanceSettings, EchoItem, EchoWeightConfig, GameEnvironmentSnapshot, GameInstallInfo,
+  AppearanceSettings, BackupSyncResult, EchoItem, EchoWeightConfig, GameEnvironmentSnapshot, GameInstallInfo,
   GitHubReleaseInfo, HotRulesBundle, ImportProgressEvent, ImportResult, KuroBbsStatus,
   KuroWidgetSummary, PlannerInput, ProfileSummary, RemoteCatalogSyncResult, ResonatorArtEntry,
-  ResonatorArtMap, ResonatorBuild, SnapshotMeta, UidProfile, UpdateDownloadProgress, ViewTab
+  ResonatorArtMap, ResonatorBuild, SnapshotMeta, UidProfile, UpdateDownloadProgress, ViewTab, WebDavStatus
 } from '@shared/types/domain'
 
 const FALLBACK_APPEARANCE: AppearanceSettings = {
@@ -53,6 +53,8 @@ interface SolisState {
   catalogVersion: string
   catalogRevision: number
   catalogSyncing: boolean
+  webdavStatus: WebDavStatus | null
+  backupBusy: boolean
 
   initApp: () => Promise<void>
   setActiveTab: (tab: ViewTab) => void
@@ -106,6 +108,11 @@ interface SolisState {
   checkForUpdates: (silent?: boolean) => Promise<GitHubReleaseInfo | null>
   downloadAndInstallUpdate: () => Promise<void>
   syncRemoteCatalog: (customUrl?: string) => Promise<RemoteCatalogSyncResult | null>
+  saveWebDavConfig: (params: { url: string; username: string; password: string }) => Promise<WebDavStatus | null>
+  exportEncryptedBackup: (passphrase: string) => Promise<BackupSyncResult | null>
+  importEncryptedBackup: (passphrase: string) => Promise<BackupSyncResult | null>
+  syncWebDav: (params: { direction: 'upload' | 'download'; passphrase: string }) => Promise<BackupSyncResult | null>
+  testWaveplateNotification: () => Promise<void>
 }
 
 function applyAppearanceToDom(s: AppearanceSettings): void {
@@ -171,6 +178,7 @@ export const useSolisStore = create<SolisState>((set, get) => {
     skinEnabledMap: { changli: true, carlotta: true, jinhsi: true, zani: true, sanhua: true },
     updateInfo: null, updateProgress: null, checkingUpdate: false,
     catalogVersion: getCatalogMeta().catalogVersion, catalogRevision: getCatalogRevision(), catalogSyncing: false,
+    webdavStatus: null, backupBusy: false,
 
     pushToast: (type, text) => {
       const id = `t_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
@@ -187,9 +195,10 @@ export const useSolisStore = create<SolisState>((set, get) => {
         set({ initialized: true, kuroStatus: { hasToken: false, endpoint: 'https://api.kurobbs.com', note: '浏览器预览模式' } })
         return
       }
-      const [{ activeUid, profiles }, appearance, hotRules, kuroStatus, resonatorArtMap, catalogOverride] = await Promise.all([
+      const [{ activeUid, profiles }, appearance, hotRules, kuroStatus, resonatorArtMap, catalogOverride, webdavStatus] = await Promise.all([
         api.listProfiles(), api.getAppearance(), api.getHotRules(), api.getKuroStatus(), api.getAllResonatorArt(),
-        api.getCatalogOverride().catch(() => null)
+        api.getCatalogOverride().catch(() => null),
+        api.getWebDavStatus().catch(() => null)
       ])
       if (catalogOverride) applyCatalogOverride(catalogOverride)
       const activeProfile = await api.getProfile(activeUid)
@@ -204,7 +213,8 @@ export const useSolisStore = create<SolisState>((set, get) => {
       set({
         initialized: true, activeProfile, profiles, snapshots, appearance, hotRules,
         kuroStatus, kuroWidget: activeProfile?.kuroWidget ?? null, resonatorArtMap,
-        catalogVersion: getCatalogMeta().catalogVersion, catalogRevision: getCatalogRevision()
+        catalogVersion: getCatalogMeta().catalogVersion, catalogRevision: getCatalogRevision(),
+        webdavStatus
       })
       setTimeout(() => void get().checkForUpdates(true), 2800)
     },
@@ -541,6 +551,74 @@ export const useSolisStore = create<SolisState>((set, get) => {
         }
         return res
       } finally { set({ catalogSyncing: false }) }
+    },
+
+    saveWebDavConfig: async (params) => {
+      if (!window.solisApi) { get().pushToast('info', 'WebDAV 同步仅在桌面端可用'); return null }
+      try {
+        const status = await window.solisApi.saveWebDavConfig(params)
+        set({ webdavStatus: status })
+        get().pushToast('success', status.configured ? '已加密保存 WebDAV 配置' : '已清除 WebDAV 配置')
+        return status
+      } catch (err) {
+        get().pushToast('error', err instanceof Error ? err.message : String(err))
+        return null
+      }
+    },
+
+    exportEncryptedBackup: async (passphrase) => {
+      if (!window.solisApi) { get().pushToast('info', '加密备份仅在桌面端可用'); return null }
+      if (get().backupBusy) return null
+      set({ backupBusy: true })
+      try {
+        const res = await window.solisApi.exportEncryptedBackup(passphrase)
+        if (!res.message.includes('取消')) get().pushToast(res.success ? 'success' : 'error', res.message)
+        return res
+      } finally { set({ backupBusy: false }) }
+    },
+
+    importEncryptedBackup: async (passphrase) => {
+      if (!window.solisApi) { get().pushToast('info', '加密备份仅在桌面端可用'); return null }
+      if (get().backupBusy) return null
+      set({ backupBusy: true })
+      try {
+        const res = await window.solisApi.importEncryptedBackup(passphrase)
+        if (res.success) {
+          await get().refreshActiveProfile()
+          const appearance = await window.solisApi.getAppearance()
+          applyAppearanceToDom(appearance)
+          set({ appearance })
+        }
+        if (!res.message.includes('取消')) get().pushToast(res.success ? 'success' : 'error', res.message)
+        return res
+      } finally { set({ backupBusy: false }) }
+    },
+
+    syncWebDav: async (params) => {
+      if (!window.solisApi) { get().pushToast('info', 'WebDAV 同步仅在桌面端可用'); return null }
+      if (get().backupBusy) return null
+      set({ backupBusy: true })
+      try {
+        const res = await window.solisApi.syncWebDav(params)
+        if (res.success) {
+          const webdavStatus = await window.solisApi.getWebDavStatus().catch(() => get().webdavStatus)
+          set({ webdavStatus })
+          if (params.direction === 'download') {
+            await get().refreshActiveProfile()
+            const appearance = await window.solisApi.getAppearance()
+            applyAppearanceToDom(appearance)
+            set({ appearance })
+          }
+        }
+        get().pushToast(res.success ? 'success' : 'error', res.message)
+        return res
+      } finally { set({ backupBusy: false }) }
+    },
+
+    testWaveplateNotification: async () => {
+      if (!window.solisApi) { get().pushToast('info', '桌面通知仅在桌面端可用'); return }
+      const res = await window.solisApi.testWaveplateNotification()
+      get().pushToast(res.success ? 'success' : 'warning', res.message)
     }
   }
 })

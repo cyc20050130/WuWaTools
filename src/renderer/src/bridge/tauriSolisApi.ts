@@ -98,7 +98,14 @@ export function installTauriSolisApi(): void {
     downloadAndInstallUpdate: (downloadUrl, assetName, expectedSha256) =>
       invoke('download_and_install_update', { downloadUrl, assetName, expectedSha256 }),
     onUpdateProgress: (cb) => subscribeEvent('updater:progress', cb),
-    openExternalUrl: (url) => invoke('open_external_url', { url })
+    openExternalUrl: (url) => invoke('open_external_url', { url }),
+
+    exportEncryptedBackup: (passphrase) => invoke('export_encrypted_backup', { passphrase }),
+    importEncryptedBackup: (passphrase) => invoke('import_encrypted_backup', { passphrase }),
+    getWebDavStatus: () => invoke('get_webdav_status'),
+    saveWebDavConfig: ({ url, username, password }) => invoke('save_webdav_config', { url, username, password }),
+    syncWebDav: ({ direction, passphrase }) => invoke('sync_webdav', { direction, passphrase }),
+    testWaveplateNotification: () => invoke('test_waveplate_notification')
   }
 
   window.solisApi = api

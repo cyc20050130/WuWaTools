@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { describe, expect, it } from 'vitest'
+import { I18N_DICT, translate } from '../src/renderer/src/i18n/index'
 import {
   DEFAULT_VERSION_WINDOWS,
   RESONATOR_CATALOG,
@@ -946,13 +947,32 @@ describe('Property Suite 5: Static Architectural & Tauri v2 Security Invariants'
     expect(src).toContain('document.hidden')
   })
 
-  it('verifies Tauri v2 Rust backend security, single-source catalog decoupling & 46-command parity', () => {
+  it('verifies bilingual i18n dictionary has exact 1-to-1 key parity between zh-CN and en-US with zero empty values', () => {
+    const zh = I18N_DICT['zh-CN']
+    const en = I18N_DICT['en-US']
+    const zhKeys = Object.keys(zh).sort()
+    const enKeys = Object.keys(en).sort()
+    expect(zhKeys.length).toBeGreaterThanOrEqual(40)
+    expect(zhKeys).toEqual(enKeys)
+    for (const k of zhKeys) {
+      expect(typeof zh[k]).toBe('string')
+      expect(zh[k].trim().length).toBeGreaterThan(0)
+      expect(typeof en[k]).toBe('string')
+      expect(en[k].trim().length).toBeGreaterThan(0)
+      expect(translate('zh-CN', k)).toBe(zh[k])
+      expect(translate('en-US', k)).toBe(en[k])
+    }
+    expect(translate('en-US', '__nonexistent_key__')).toBe('__nonexistent_key__')
+  })
+
+  it('verifies Tauri v2 Rust backend security, single-source catalog decoupling, AEAD backup & 52-command parity', () => {
     const tauriRoot = path.resolve(__dirname, '../src-tauri/src')
     const commandsSrc = fs.readFileSync(path.join(tauriRoot, 'commands.rs'), 'utf-8')
     const httpSrc = fs.readFileSync(path.join(tauriRoot, 'http.rs'), 'utf-8')
     const storageSrc = fs.readFileSync(path.join(tauriRoot, 'storage.rs'), 'utf-8')
     const kuroSrc = fs.readFileSync(path.join(tauriRoot, 'connectors/kuro_bbs.rs'), 'utf-8')
     const catalogRsPath = path.join(tauriRoot, 'connectors/catalog.rs')
+    const backupRsPath = path.join(tauriRoot, 'connectors/backup_sync.rs')
     const gachaSrc = fs.readFileSync(path.join(tauriRoot, 'connectors/game_gacha.rs'), 'utf-8')
     const updaterSrc = fs.readFileSync(path.join(tauriRoot, 'connectors/updater.rs'), 'utf-8')
     const libSrc = fs.readFileSync(path.join(tauriRoot, 'lib.rs'), 'utf-8')
@@ -1005,12 +1025,25 @@ describe('Property Suite 5: Static Architectural & Tauri v2 Security Invariants'
     const catalogRsSrc = fs.readFileSync(catalogRsPath, 'utf-8')
     expect(catalogRsSrc).toContain('include_str!("../../../src/shared/data/catalog.json")')
 
-    // 1-to-1 IPC command parity between renderer bridge and Tauri generate_handler![] (46 commands incl. P1 catalog + P2 OCR)
+    // connectors/backup_sync.rs: AES-256-GCM + PBKDF2-HMAC-SHA256 + OsRng + HTTPS-only WebDAV + secret stripping
+    expect(fs.existsSync(backupRsPath)).toBe(true)
+    const backupRsSrc = fs.readFileSync(backupRsPath, 'utf-8')
+    expect(backupRsSrc).toContain('Aes256Gcm')
+    expect(backupRsSrc).toMatch(/pbkdf2/i)
+    expect(backupRsSrc).toContain('OsRng')
+    expect(backupRsSrc).toContain('https')
+    expect(backupRsSrc).toMatch(/kuroBbsToken|kuro_bbs_token|webdavPassword|webdav_password/i)
+
+    // 1-to-1 IPC command parity between renderer bridge and Tauri generate_handler![] (52 commands incl. P1 catalog + P2 OCR + P3 backup/WebDAV/tray)
     const invoked = [...new Set([...bridgeSrc.matchAll(/invoke(?:<[^>]+>)?\('([a-z0-9_]+)'/g)].map((m) => m[1]))]
-    expect(invoked.length).toBeGreaterThanOrEqual(46)
-    expect(invoked).toContain('get_catalog_override')
-    expect(invoked).toContain('sync_remote_catalog')
-    expect(invoked).toContain('ocr_echo_screenshot')
+    expect(invoked.length).toBeGreaterThanOrEqual(52)
+    for (const cmd of [
+      'get_catalog_override', 'sync_remote_catalog', 'ocr_echo_screenshot',
+      'export_encrypted_backup', 'import_encrypted_backup', 'get_webdav_status',
+      'save_webdav_config', 'sync_webdav', 'test_waveplate_notification'
+    ]) {
+      expect(invoked).toContain(cmd)
+    }
     for (const cmd of invoked) {
       expect(libSrc).toContain(cmd)
     }

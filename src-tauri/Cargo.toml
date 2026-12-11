@@ -1,6 +1,6 @@
 [package]
 name = "wuwa-tools"
-version = "1.0.0"
+version = "1.2.0"
 description = "WuWa Tools · 鸣潮工坊"
 authors = ["cyc20050130"]
 edition = "2021"
@@ -13,7 +13,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon"] }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "fs", "io-util"] }
@@ -28,6 +28,9 @@ rfd = "0.15"
 arboard = "3"
 image = { version = "0.25", default-features = false, features = ["png"] }
 sha2 = "0.10"
+hmac = "0.12"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+aes-gcm = "0.10"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = [

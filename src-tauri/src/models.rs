@@ -132,6 +132,10 @@ pub struct AppearanceSettings {
     #[serde(default)] pub mask_uid_by_default: bool,
     #[serde(rename = "useWebGLShader", default = "def_webgl", skip_serializing_if = "Option::is_none")]
     pub use_webgl_shader: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub language: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub minimize_to_tray: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub waveplate_notify: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub waveplate_threshold: Option<u32>,
 }
 impl Default for AppearanceSettings {
     fn default() -> Self {
@@ -139,7 +143,8 @@ impl Default for AppearanceSettings {
             theme_id: def_theme(), sync_system_theme: false, corner_style: def_corner(),
             custom_accent: None, wallpaper_data_url: None, glass_opacity: def_opacity(),
             glass_blur: def_blur(), motion_quality: def_motion(), mask_uid_by_default: false,
-            use_webgl_shader: Some(true),
+            use_webgl_shader: Some(true), language: Some("zh-CN".into()),
+            minimize_to_tray: Some(false), waveplate_notify: Some(false), waveplate_threshold: Some(220),
         }
     }
 }
@@ -392,6 +397,32 @@ impl KuroLoginResult {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebDavStatus {
+    pub configured: bool,
+    #[serde(skip_serializing_if = "Option::is_none")] pub url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")] pub username: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")] pub last_sync_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupSyncResult {
+    pub success: bool, pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")] pub file_path: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")] pub profile_count: Option<usize>,
+}
+impl BackupSyncResult {
+    pub fn err(message: impl Into<String>) -> Self {
+        Self { success: false, message: message.into(), file_path: None, profile_count: None }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SimpleActionResult { pub success: bool, pub message: String }
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VaultCredentials {
@@ -401,6 +432,10 @@ pub struct VaultCredentials {
     #[serde(default, skip_serializing_if = "Option::is_none")] pub kuro_bbs_user_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")] pub kuro_bbs_bat: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")] pub last_sync_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub webdav_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub webdav_username: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub webdav_password: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub webdav_last_sync_at: Option<String>,
 }
 
 #[derive(Debug, Clone)]

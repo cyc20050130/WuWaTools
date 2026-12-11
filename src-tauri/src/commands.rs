@@ -1,3 +1,7 @@
+use crate::connectors::backup_sync::{
+    decrypt_backup_bundle, encrypt_backup_bundle, send_windows_toast, validate_webdav_url,
+    webdav_download, webdav_upload,
+};
 use crate::connectors::catalog::CatalogStore;
 use crate::connectors::game_gacha::{
     parse_gacha_record_url, GachaApiConnector, LocalGameConnector, UniversalIOConnector,
@@ -7,14 +11,15 @@ use crate::connectors::list_connector_descriptors;
 use crate::connectors::updater::GitHubUpdateConnector;
 use crate::http::{parse_json_field, strip_bom, HttpClients, CHROME_UA};
 use crate::models::{
-    AppearanceSettings, ArtResult, ArtSlot, ClearDemoProfilesResponse, ClipboardUrlEvent,
-    ConnectorDescriptor, DeleteProfileResponse, ExportFormat, FileResult, GameEnvironmentSnapshot,
-    GameInstallInfo, GitHubReleaseInfo, HotRulesBundle, ImportProgressEvent, ImportResult,
-    KuroBbsStatus, KuroLoginResult, KuroSyncResult, KuroWidgetResponse, ListProfilesResponse,
-    OcrEchoResult, RemoteCatalogSyncResult, ResonatorArtMap, SaveProfileResponse, ServerRegion,
-    SnapshotMeta, UidProfile, UpdateDownloadProgress,
+    AppearanceSettings, ArtResult, ArtSlot, BackupSyncResult, ClearDemoProfilesResponse,
+    ClipboardUrlEvent, ConnectorDescriptor, DeleteProfileResponse, ExportFormat, FileResult,
+    GameEnvironmentSnapshot, GameInstallInfo, GitHubReleaseInfo, HotRulesBundle,
+    ImportProgressEvent, ImportResult, KuroBbsStatus, KuroLoginResult, KuroSyncResult,
+    KuroWidgetResponse, ListProfilesResponse, OcrEchoResult, RemoteCatalogSyncResult,
+    ResonatorArtMap, SaveProfileResponse, ServerRegion, SimpleActionResult, SnapshotMeta,
+    UidProfile, UpdateDownloadProgress, WebDavStatus,
 };
-use crate::storage::{sanitize_uid_input, ArtCache, CredentialVault, ProfileStore};
+use crate::storage::{sanitize_uid_input, write_bytes_atomic, ArtCache, CredentialVault, ProfileStore};
 use base64::Engine;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -660,3 +665,169 @@ pub async fn download_and_install_update(
 
 #[tauri::command]
 pub fn open_external_url(url: String) -> bool { is_allowed_external_url(&url) && shell_open_wide(url.trim()) }
+
+// --- Encrypted Backup (.solisbak), WebDAV Cloud Sync & Waveplate Toast ---
+
+const MAX_BACKUP_BYTES: u64 = 50 * 1024 * 1024;
+
+#[tauri::command]
+pub async fn export_encrypted_backup(state: State<'_, AppState>, passphrase: String) -> Result<BackupSyncResult, String> {
+    if passphrase.trim().is_empty() {
+        return Ok(BackupSyncResult::err("请先设置备份加密口令。"));
+    }
+    let default_name = format!("wuwatools-backup-{}.solisbak", chrono::Local::now().format("%Y%m%d"));
+    let Some(h) = rfd::AsyncFileDialog::new()
+        .set_title("导出全量加密备份 (.solisbak)")
+        .set_file_name(&default_name)
+        .add_filter("WuWa Tools 加密备份", &["solisbak"])
+        .save_file()
+        .await
+    else {
+        return Ok(BackupSyncResult::err("已取消导出加密备份。"));
+    };
+    let path = h.path().to_path_buf();
+    let bundle = state.store.export_all_profiles_bundle();
+    let count = bundle["profiles"].as_array().map(Vec::len).unwrap_or(0);
+    let encrypted = match tokio::task::spawn_blocking(move || encrypt_backup_bundle(&bundle, &passphrase)).await {
+        Ok(Ok(s)) => s,
+        Ok(Err(e)) => return Ok(BackupSyncResult::err(e)),
+        Err(_) => return Ok(BackupSyncResult::err("加密备份后台任务异常中断。")),
+    };
+    if let Err(e) = write_bytes_atomic(&path, encrypted.as_bytes()) {
+        return Ok(BackupSyncResult::err(format!("写入备份文件失败：{e}")));
+    }
+    Ok(BackupSyncResult {
+        success: true,
+        message: format!("已加密导出 {count} 个 UID 档案至本地备份（不含任何登录凭据）。"),
+        file_path: Some(path.to_string_lossy().to_string()),
+        profile_count: Some(count),
+    })
+}
+
+#[tauri::command]
+pub async fn import_encrypted_backup(state: State<'_, AppState>, passphrase: String) -> Result<BackupSyncResult, String> {
+    if passphrase.trim().is_empty() {
+        return Ok(BackupSyncResult::err("请输入备份口令后再导入恢复。"));
+    }
+    let Some(h) = rfd::AsyncFileDialog::new()
+        .set_title("选择全量加密备份文件 (.solisbak)")
+        .add_filter("WuWa Tools 加密备份", &["solisbak", "json"])
+        .pick_file()
+        .await
+    else {
+        return Ok(BackupSyncResult::err("已取消选择备份文件。"));
+    };
+    let path = h.path().to_path_buf();
+    let path_str = path.to_string_lossy().to_string();
+    let raw = match tokio::task::spawn_blocking(move || -> Result<String, String> {
+        let meta = fs::metadata(&path).map_err(|e| format!("无法读取备份文件信息：{e}"))?;
+        if meta.len() > MAX_BACKUP_BYTES { return Err("备份文件超过 50MB 上限，已拒绝读取。".into()); }
+        fs::read_to_string(&path).map_err(|e| format!("读取备份文件失败：{e}"))
+    }).await {
+        Ok(Ok(s)) => s,
+        Ok(Err(e)) => return Ok(BackupSyncResult::err(e)),
+        Err(_) => return Ok(BackupSyncResult::err("读取备份文件任务异常中断。")),
+    };
+    let bundle = match tokio::task::spawn_blocking(move || decrypt_backup_bundle(strip_bom(&raw), &passphrase)).await {
+        Ok(Ok(v)) => v,
+        Ok(Err(e)) => return Ok(BackupSyncResult::err(e)),
+        Err(_) => return Ok(BackupSyncResult::err("解密备份后台任务异常中断。")),
+    };
+    match state.store.import_all_profiles_bundle(&bundle) {
+        Ok(count) => Ok(BackupSyncResult {
+            success: true,
+            message: format!("已成功解密并恢复 {count} 个 UID 档案（覆盖前已自动创建保护快照）。"),
+            file_path: Some(path_str),
+            profile_count: Some(count),
+        }),
+        Err(e) => Ok(BackupSyncResult::err(e)),
+    }
+}
+
+#[tauri::command]
+pub fn get_webdav_status(state: State<'_, AppState>) -> WebDavStatus { state.vault.get_webdav_status() }
+
+#[tauri::command]
+pub fn save_webdav_config(state: State<'_, AppState>, url: String, username: String, password: String) -> Result<WebDavStatus, String> {
+    if url.trim().is_empty() {
+        state.vault.clear_webdav_config();
+        return Ok(state.vault.get_webdav_status());
+    }
+    let clean_url = validate_webdav_url(&url)?;
+    state.vault.save_webdav_config(&clean_url, &username, &password)
+}
+
+#[tauri::command]
+pub async fn sync_webdav(state: State<'_, AppState>, direction: String, passphrase: String) -> Result<BackupSyncResult, String> {
+    if passphrase.trim().is_empty() {
+        return Ok(BackupSyncResult::err("请输入端到端加密口令后再执行 WebDAV 同步。"));
+    }
+    let Some((raw_url, username, password)) = state.vault.get_webdav_credentials() else {
+        return Ok(BackupSyncResult::err("尚未配置 WebDAV 服务器与凭据，请先保存配置。"));
+    };
+    let clean_url = match validate_webdav_url(&raw_url) {
+        Ok(u) => u,
+        Err(e) => return Ok(BackupSyncResult::err(e)),
+    };
+    match direction.trim().to_ascii_lowercase().as_str() {
+        "upload" => {
+            let bundle = state.store.export_all_profiles_bundle();
+            let count = bundle["profiles"].as_array().map(Vec::len).unwrap_or(0);
+            let encrypted = match tokio::task::spawn_blocking(move || encrypt_backup_bundle(&bundle, &passphrase)).await {
+                Ok(Ok(s)) => s,
+                Ok(Err(e)) => return Ok(BackupSyncResult::err(e)),
+                Err(_) => return Ok(BackupSyncResult::err("加密备份后台任务异常中断。")),
+            };
+            match webdav_upload(&state.http, &clean_url, &username, &password, encrypted).await {
+                Ok(()) => {
+                    state.vault.mark_webdav_synced();
+                    Ok(BackupSyncResult {
+                        success: true,
+                        message: format!("已将 {count} 个档案端到端加密上传至 WebDAV 云端。"),
+                        file_path: Some(clean_url),
+                        profile_count: Some(count),
+                    })
+                }
+                Err(e) => Ok(BackupSyncResult::err(e)),
+            }
+        }
+        "download" => {
+            let raw = match webdav_download(&state.http, &clean_url, &username, &password).await {
+                Ok(s) => s,
+                Err(e) => return Ok(BackupSyncResult::err(e)),
+            };
+            let bundle = match tokio::task::spawn_blocking(move || decrypt_backup_bundle(strip_bom(&raw), &passphrase)).await {
+                Ok(Ok(v)) => v,
+                Ok(Err(e)) => return Ok(BackupSyncResult::err(e)),
+                Err(_) => return Ok(BackupSyncResult::err("解密云端备份任务异常中断。")),
+            };
+            match state.store.import_all_profiles_bundle(&bundle) {
+                Ok(count) => {
+                    state.vault.mark_webdav_synced();
+                    Ok(BackupSyncResult {
+                        success: true,
+                        message: format!("已从 WebDAV 云端拉取并恢复 {count} 个 UID 档案。"),
+                        file_path: Some(clean_url),
+                        profile_count: Some(count),
+                    })
+                }
+                Err(e) => Ok(BackupSyncResult::err(e)),
+            }
+        }
+        _ => Ok(BackupSyncResult::err("无效的同步方向，仅支持 upload 或 download。")),
+    }
+}
+
+#[tauri::command]
+pub async fn test_waveplate_notification() -> SimpleActionResult {
+    let res = tokio::task::spawn_blocking(|| {
+        send_windows_toast(
+            "WuWa Tools · 结晶波片提醒测试",
+            "桌面溢出提醒已就绪！当结晶波片达到设定阈值时将自动通知您。",
+        )
+    }).await.unwrap_or_else(|_| Err("通知后台任务异常中断。".into()));
+    match res {
+        Ok(()) => SimpleActionResult { success: true, message: "已发送测试系统桌面通知！".into() },
+        Err(e) => SimpleActionResult { success: false, message: e },
+    }
+}

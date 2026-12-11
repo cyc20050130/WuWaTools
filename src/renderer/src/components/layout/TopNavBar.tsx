@@ -3,16 +3,17 @@ import { createPortal } from 'react-dom'
 import { motion, AnimatePresence } from 'motion/react'
 import { BarChart3, BookOpen, CalendarRange, ChevronDown, Download, List, Minus, Palette, Plus, Share2, Sparkles, Square, Trash2, X } from 'lucide-react'
 import { WaveplateIcon } from '@renderer/components/wuwa/WuWaEmblems'
+import { useT } from '@renderer/i18n'
 import { SOLIS_SPRINGS } from '@renderer/motion/tokens'
 import { useSolisStore } from '@renderer/store/useSolisStore'
 import type { ViewTab } from '@shared/types/domain'
 
-const NAV_TABS: { id: ViewTab; label: string; icon: typeof BarChart3 }[] = [
-  { id: 'convene', label: '唤取', icon: BarChart3 },
-  { id: 'echo', label: '声骸', icon: Sparkles },
-  { id: 'archive', label: '图鉴', icon: BookOpen },
-  { id: 'version', label: '版本', icon: CalendarRange },
-  { id: 'log', label: '流水', icon: List }
+const NAV_TABS: { id: ViewTab; labelKey: string; icon: typeof BarChart3 }[] = [
+  { id: 'convene', labelKey: 'nav.convene', icon: BarChart3 },
+  { id: 'echo', labelKey: 'nav.echo', icon: Sparkles },
+  { id: 'archive', labelKey: 'nav.archive', icon: BookOpen },
+  { id: 'version', labelKey: 'nav.version', icon: CalendarRange },
+  { id: 'log', labelKey: 'nav.log', icon: List }
 ]
 
 export function maskUidDisplay(uid: string, mask: boolean): string {
@@ -20,6 +21,7 @@ export function maskUidDisplay(uid: string, mask: boolean): string {
 }
 
 export function TopNavBar() {
+  const { t } = useT()
   const activeTab = useSolisStore((s) => s.activeTab)
   const setActiveTab = useSolisStore((s) => s.setActiveTab)
   const activeProfile = useSolisStore((s) => s.activeProfile)
@@ -59,13 +61,13 @@ export function TopNavBar() {
     <header data-tauri-drag-region className="solis-drag-region relative z-40 flex h-14 w-full shrink-0 items-center justify-between gap-2 border-b border-[var(--solis-border-subtle)] bg-[var(--solis-surface-strong)] px-3.5 backdrop-blur-2xl">
       <div className="solis-no-drag flex items-center gap-2.5">
         <div data-tauri-drag-region className="flex items-center gap-2">
-          <img src="./app-icon.png" alt="鸣潮工坊" draggable={false} className="pointer-events-none h-7 w-7 rounded-lg object-cover ring-1 ring-[var(--solis-border)] shadow-[0_0_14px_-2px_var(--solis-glow)]" />
-          <span data-tauri-drag-region className="whitespace-nowrap text-sm font-bold tracking-wider">鸣潮工坊</span>
+          <img src="./app-icon.png" alt={t('brand.title')} draggable={false} className="pointer-events-none h-7 w-7 rounded-lg object-cover ring-1 ring-[var(--solis-border)] shadow-[0_0_14px_-2px_var(--solis-glow)]" />
+          <span data-tauri-drag-region className="whitespace-nowrap text-sm font-bold tracking-wider">{t('brand.title')}</span>
         </div>
 
         <button onClick={() => setUidMenuOpen((v) => !v)} className="flex items-center gap-1.5 whitespace-nowrap rounded-full border border-[var(--solis-border-subtle)] bg-white/[0.04] px-2.5 py-1 text-xs text-[var(--solis-text-muted)] transition hover:border-[var(--solis-border)] hover:text-[var(--solis-text)]">
           <span className="h-1.5 w-1.5 rounded-full bg-[var(--solis-secondary)]" />
-          <span className="font-mono-num">{activeProfile ? maskUidDisplay(activeProfile.uid, appearance.maskUidByDefault) : '添加 UID'}</span>
+          <span className="font-mono-num">{activeProfile ? maskUidDisplay(activeProfile.uid, appearance.maskUidByDefault) : t('nav.addUid')}</span>
           <ChevronDown className="h-3 w-3 opacity-70" />
         </button>
 
@@ -122,11 +124,12 @@ export function TopNavBar() {
         {NAV_TABS.map((tab, idx) => {
           const Icon = tab.icon
           const active = activeTab === tab.id
+          const label = t(tab.labelKey)
           return (
-            <button key={tab.id} onClick={() => setActiveTab(tab.id)} title={`${tab.label} (${idx + 1})`} className={`relative flex items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors duration-200 ${active ? 'text-[var(--solis-text)]' : 'text-[var(--solis-text-muted)] hover:text-[var(--solis-text)]'}`}>
+            <button key={tab.id} onClick={() => setActiveTab(tab.id)} title={`${label} (${idx + 1})`} className={`relative flex items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors duration-200 ${active ? 'text-[var(--solis-text)]' : 'text-[var(--solis-text-muted)] hover:text-[var(--solis-text)]'}`}>
               {active && <motion.span layoutId="solis-active-tab-pill" transition={SOLIS_SPRINGS.pill} className="absolute inset-0 rounded-full border border-[var(--solis-border)] bg-[var(--solis-accent-soft)] shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_4px_18px_-4px_var(--solis-glow)] backdrop-blur-md" />}
               <Icon className={`relative z-10 h-3.5 w-3.5 transition-colors ${active ? 'text-[var(--solis-accent)]' : ''}`} />
-              <span className="relative z-10">{tab.label}</span>
+              <span className="relative z-10">{label}</span>
             </button>
           )
         })}
@@ -142,16 +145,16 @@ export function TopNavBar() {
           </button>
         )}
 
-        <button onClick={() => setGameLinkModalOpen(true)} title={kuroStatus?.hasToken ? '库街区已联动 · 点击查看或同步' : '绑定 / 登录库街区账号'} className={`flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-xs font-medium backdrop-blur-md transition ${kuroStatus?.hasToken ? 'border-[var(--solis-border-subtle)] bg-white/[0.05] text-[var(--solis-text)] hover:border-[var(--solis-border)]' : 'border-[var(--solis-border)] bg-[var(--solis-accent-soft)] text-[var(--solis-accent)] hover:brightness-110'}`}>
+        <button onClick={() => setGameLinkModalOpen(true)} title={kuroStatus?.hasToken ? t('nav.kuroLinked') : t('nav.kuroUnlinked')} className={`flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-xs font-medium backdrop-blur-md transition ${kuroStatus?.hasToken ? 'border-[var(--solis-border-subtle)] bg-white/[0.05] text-[var(--solis-text)] hover:border-[var(--solis-border)]' : 'border-[var(--solis-border)] bg-[var(--solis-accent-soft)] text-[var(--solis-accent)] hover:brightness-110'}`}>
           <span className={`h-1.5 w-1.5 rounded-full ${kuroStatus?.hasToken ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]' : 'bg-[var(--solis-accent)]'}`} />
-          <span>库街区</span>
+          <span>{t('nav.kuro')}</span>
         </button>
 
         <button onClick={() => setImportModalOpen(true)} className="solis-btn flex items-center gap-1 whitespace-nowrap bg-[var(--solis-accent)] px-3 py-1.5 text-xs font-semibold text-black hover:brightness-110">
-          <Download className="h-3.5 w-3.5" /><span>导入</span>
+          <Download className="h-3.5 w-3.5" /><span>{t('nav.import')}</span>
         </button>
-        <button onClick={() => setShareModalOpen(true)} title="导出长图" className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--solis-border-subtle)] bg-white/[0.04] text-[var(--solis-text-muted)] transition hover:border-[var(--solis-border)] hover:text-[var(--solis-accent)]"><Share2 className="h-3.5 w-3.5" /></button>
-        <button onClick={() => setAppearanceDrawerOpen(true)} title="主题与毛玻璃" className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--solis-border-subtle)] bg-white/[0.04] text-[var(--solis-text-muted)] transition hover:border-[var(--solis-border)] hover:text-[var(--solis-accent)]"><Palette className="h-3.5 w-3.5" /></button>
+        <button onClick={() => setShareModalOpen(true)} title={t('nav.shareTitle')} className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--solis-border-subtle)] bg-white/[0.04] text-[var(--solis-text-muted)] transition hover:border-[var(--solis-border)] hover:text-[var(--solis-accent)]"><Share2 className="h-3.5 w-3.5" /></button>
+        <button onClick={() => setAppearanceDrawerOpen(true)} title={t('nav.settingsTitle')} className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--solis-border-subtle)] bg-white/[0.04] text-[var(--solis-text-muted)] transition hover:border-[var(--solis-border)] hover:text-[var(--solis-accent)]"><Palette className="h-3.5 w-3.5" /></button>
 
         {Boolean(window.solisApi) && (
           <div className="ml-0.5 flex items-center gap-0.5 border-l border-[var(--solis-border-subtle)] pl-1.5">

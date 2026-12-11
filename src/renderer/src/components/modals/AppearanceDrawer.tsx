@@ -1,19 +1,26 @@
+import { useEffect, useState } from 'react'
 import {
   AlertCircle,
+  Bell,
   Check,
   CheckCircle2,
+  Cloud,
   Database,
   Download,
   ExternalLink,
+  Globe,
   Image,
   Loader2,
+  Lock,
   Palette,
   RefreshCw,
   RotateCcw,
   ShieldCheck,
-  Sparkles
+  Sparkles,
+  Upload
 } from 'lucide-react'
 import { ModalShell } from './ModalShell'
+import { useT } from '@renderer/i18n'
 import { useSolisStore } from '@renderer/store/useSolisStore'
 import { RESONATOR_CATALOG, THEME_PRESETS } from '@shared/data/wuwaCatalog'
 import type { MotionQuality } from '@shared/types/domain'
@@ -27,6 +34,7 @@ const MOTION_MODES: { id: MotionQuality; label: string; sub: string }[] = [
 const fmtMb = (b: number) => `${(b / 1048576).toFixed(1)} MB`
 
 export function AppearanceDrawer() {
+  const { locale, t } = useT()
   const open = useSolisStore((s) => s.appearanceDrawerOpen)
   const setOpen = useSolisStore((s) => s.setAppearanceDrawerOpen)
   const ap = useSolisStore((s) => s.appearance)
@@ -41,9 +49,27 @@ export function AppearanceDrawer() {
   const catalogRevision = useSolisStore((s) => s.catalogRevision)
   const catalogSyncing = useSolisStore((s) => s.catalogSyncing)
   const syncRemoteCatalog = useSolisStore((s) => s.syncRemoteCatalog)
+  const webdavStatus = useSolisStore((s) => s.webdavStatus)
+  const backupBusy = useSolisStore((s) => s.backupBusy)
+  const saveWebDavConfig = useSolisStore((s) => s.saveWebDavConfig)
+  const exportEncryptedBackup = useSolisStore((s) => s.exportEncryptedBackup)
+  const importEncryptedBackup = useSolisStore((s) => s.importEncryptedBackup)
+  const syncWebDav = useSolisStore((s) => s.syncWebDav)
+  const testWaveplateNotification = useSolisStore((s) => s.testWaveplateNotification)
+
+  const [passphrase, setPassphrase] = useState('')
+  const [wdUrl, setWdUrl] = useState(webdavStatus?.url ?? '')
+  const [wdUser, setWdUser] = useState(webdavStatus?.username ?? '')
+  const [wdPass, setWdPass] = useState('')
+
+  useEffect(() => {
+    if (webdavStatus?.url && !wdUrl) setWdUrl(webdavStatus.url)
+    if (webdavStatus?.username && !wdUser) setWdUser(webdavStatus.username)
+  }, [webdavStatus, wdUrl, wdUser])
 
   const busy = updateProgress?.status === 'downloading' || updateProgress?.status === 'launching'
   const glassOpacityPct = Math.round((ap.glassOpacity ?? 0.44) * 100)
+  const threshold = ap.waveplateThreshold ?? 220
   const openUrl = (u?: string) => u && void window.solisApi?.openExternalUrl(u)
 
   return (
@@ -52,11 +78,21 @@ export function AppearanceDrawer() {
       onClose={() => setOpen(false)}
       variant="drawer"
       maxWidth="max-w-md"
-      title="外观与更新设置"
-      subtitle={<span className="font-mono-num text-[10px] text-[var(--solis-text-dim)]">主题皮肤 · 磨砂玻璃 · 版本检查</span>}
+      title={t('settings.title')}
+      subtitle={<span className="font-mono-num text-[10px] text-[var(--solis-text-dim)]">{t('settings.subtitle')}</span>}
       icon={<Palette className="h-4 w-4 text-[var(--solis-accent)]" />}
       bodyClassName="min-h-0 flex-1 space-y-5 overflow-y-auto pr-1 text-xs"
     >
+      <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--solis-border-subtle)] bg-[var(--solis-bg)]/55 p-3">
+        <span className="flex items-center gap-1.5 font-semibold"><Globe className="h-3.5 w-3.5 text-[var(--solis-accent)]" />{t('settings.language')}</span>
+        <div className="flex gap-1 rounded-full border border-[var(--solis-border-subtle)] bg-black/25 p-0.5 text-[11px]">
+          {([['zh-CN', '简体中文'], ['en-US', 'English']] as const).map(([id, label]) => (
+            <button key={id} onClick={() => void updateAppearance({ language: id })} className={`rounded-full px-2.5 py-0.5 font-semibold transition ${locale === id ? 'bg-[var(--solis-accent)] text-black' : 'text-[var(--solis-text-muted)] hover:text-[var(--solis-text)]'}`}>
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
       <div>
         <div className="mb-2 font-semibold">主题皮肤</div>
         <div className="grid grid-cols-2 gap-2">
@@ -155,13 +191,71 @@ export function AppearanceDrawer() {
         </label>
       </div>
 
+      <div className="space-y-2.5 rounded-xl border border-[var(--solis-border-subtle)] bg-[var(--solis-bg)]/55 p-3.5">
+        <div className="flex items-center justify-between">
+          <span className="flex items-center gap-1.5 font-semibold"><Bell className="h-3.5 w-3.5 text-[var(--solis-accent)]" />{t('settings.trayTitle')}</span>
+          <button onClick={() => void testWaveplateNotification()} className="rounded-lg border border-[var(--solis-border)] bg-[var(--solis-accent-soft)] px-2.5 py-1 text-[11px] font-semibold text-[var(--solis-accent)]">
+            {t('settings.testNotify')}
+          </button>
+        </div>
+        <label className="flex cursor-pointer items-center justify-between">
+          <span>{t('settings.minimizeToTray')}</span>
+          <input type="checkbox" checked={ap.minimizeToTray ?? false} onChange={(e) => void updateAppearance({ minimizeToTray: e.target.checked })} className="accent-[var(--solis-accent)]" />
+        </label>
+        <label className="flex cursor-pointer items-center justify-between">
+          <span>{t('settings.waveplateNotify')}</span>
+          <input type="checkbox" checked={ap.waveplateNotify ?? false} onChange={(e) => void updateAppearance({ waveplateNotify: e.target.checked })} className="accent-[var(--solis-accent)]" />
+        </label>
+        <label className="block space-y-1">
+          <div className="flex justify-between text-[11px] text-[var(--solis-text-muted)]">
+            <span>{t('settings.waveplateThreshold')}</span>
+            <span className="font-mono-num tabular-nums">{threshold} / 240</span>
+          </div>
+          <input type="range" min={180} max={240} step={6} value={threshold} onChange={(e) => void updateAppearance({ waveplateThreshold: Number(e.target.value) })} className="w-full accent-[var(--solis-accent)]" />
+        </label>
+      </div>
+
+      <div className="space-y-2.5 rounded-xl border border-[var(--solis-border-subtle)] bg-[var(--solis-bg)]/55 p-3.5">
+        <div className="flex items-center justify-between">
+          <span className="flex items-center gap-1.5 font-semibold"><Lock className="h-3.5 w-3.5 text-[var(--solis-secondary)]" />{t('settings.backupTitle')}</span>
+          {webdavStatus?.configured && <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] text-emerald-300">WebDAV</span>}
+        </div>
+        <input type="password" value={passphrase} onChange={(e) => setPassphrase(e.target.value)} placeholder={t('settings.passphrasePlaceholder')} className="w-full rounded-lg border border-[var(--solis-border-subtle)] bg-black/30 px-2.5 py-1.5 text-xs outline-none focus:border-[var(--solis-accent)]" />
+        <div className="grid grid-cols-2 gap-2">
+          <button disabled={backupBusy || !passphrase.trim()} onClick={() => void exportEncryptedBackup(passphrase)} className="flex items-center justify-center gap-1 rounded-lg border border-[var(--solis-border)] bg-[var(--solis-accent-soft)] py-1.5 text-[11px] font-semibold text-[var(--solis-accent)] disabled:opacity-45">
+            <Upload className="h-3 w-3" /> {t('settings.exportBak')}
+          </button>
+          <button disabled={backupBusy || !passphrase.trim()} onClick={() => void importEncryptedBackup(passphrase)} className="flex items-center justify-center gap-1 rounded-lg border border-[var(--solis-border-subtle)] bg-white/[0.04] py-1.5 text-[11px] font-semibold text-[var(--solis-text)] hover:border-[var(--solis-border)] disabled:opacity-45">
+            <Download className="h-3 w-3" /> {t('settings.importBak')}
+          </button>
+        </div>
+        <div className="space-y-1.5 border-t border-[var(--solis-border-subtle)] pt-2.5">
+          <input value={wdUrl} onChange={(e) => setWdUrl(e.target.value)} placeholder={t('settings.webdavUrl')} className="font-mono-num w-full rounded-lg border border-[var(--solis-border-subtle)] bg-black/30 px-2.5 py-1.5 text-[11px] outline-none focus:border-[var(--solis-secondary)]" />
+          <div className="grid grid-cols-2 gap-1.5">
+            <input value={wdUser} onChange={(e) => setWdUser(e.target.value)} placeholder={t('settings.webdavUser')} className="rounded-lg border border-[var(--solis-border-subtle)] bg-black/30 px-2.5 py-1.5 text-[11px] outline-none focus:border-[var(--solis-secondary)]" />
+            <input type="password" value={wdPass} onChange={(e) => setWdPass(e.target.value)} placeholder={t('settings.webdavPass')} className="rounded-lg border border-[var(--solis-border-subtle)] bg-black/30 px-2.5 py-1.5 text-[11px] outline-none focus:border-[var(--solis-secondary)]" />
+          </div>
+          <div className="grid grid-cols-3 gap-1.5 pt-0.5">
+            <button onClick={() => void saveWebDavConfig({ url: wdUrl.trim(), username: wdUser.trim(), password: wdPass })} className="rounded-lg border border-[var(--solis-border-subtle)] bg-white/[0.05] py-1.5 text-[11px] font-semibold hover:border-[var(--solis-border)]">
+              {t('settings.saveWebdav')}
+            </button>
+            <button disabled={backupBusy || !webdavStatus?.configured || !passphrase.trim()} onClick={() => void syncWebDav({ direction: 'upload', passphrase })} className="flex items-center justify-center gap-1 rounded-lg bg-[var(--solis-secondary)] py-1.5 text-[11px] font-bold text-black disabled:opacity-40">
+              <Cloud className="h-3 w-3" /> {t('settings.uploadWebdav')}
+            </button>
+            <button disabled={backupBusy || !webdavStatus?.configured || !passphrase.trim()} onClick={() => void syncWebDav({ direction: 'download', passphrase })} className="rounded-lg border border-[var(--solis-border)] py-1.5 text-[11px] font-semibold text-[var(--solis-accent)] disabled:opacity-40">
+              {t('settings.downloadWebdav')}
+            </button>
+          </div>
+        </div>
+      </div>
+
       <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--solis-border-subtle)] bg-[var(--solis-bg)]/55 p-3.5" data-catalog-rev={catalogRevision}>
         <div>
-          <div className="flex items-center gap-1.5 font-semibold"><Database className="h-3.5 w-3.5 text-[var(--solis-secondary)]" />数据目录热更新</div>
-          <div className="font-mono-num text-[10px] text-[var(--solis-text-dim)]">v{catalogVersion} · {RESONATOR_CATALOG.length} 位共鸣者</div>
+          <div className="flex items-center gap-1.5 font-semibold"><Database className="h-3.5 w-3.5 text-[var(--solis-secondary)]" />{t('settings.catalogTitle')}</div>
+          <div className="font-mono-num text-[10px] text-[var(--solis-text-dim)]">v{catalogVersion} · {RESONATOR_CATALOG.length}</div>
         </div>
         <button disabled={catalogSyncing} onClick={() => void syncRemoteCatalog()} className="flex items-center gap-1.5 rounded-lg border border-[var(--solis-border)] bg-[var(--solis-accent-soft)] px-3 py-1.5 text-[11px] font-semibold text-[var(--solis-accent)] disabled:opacity-50">
-          <RefreshCw className={`h-3 w-3 ${catalogSyncing ? 'animate-spin' : ''}`} />{catalogSyncing ? '拉取中...' : '拉取最新目录'}
+          <RefreshCw className={`h-3 w-3 ${catalogSyncing ? 'animate-spin' : ''}`} />{catalogSyncing ? t('settings.catalogPulling') : t('settings.catalogPull')}
         </button>
       </div>
 
@@ -169,7 +263,7 @@ export function AppearanceDrawer() {
         <div className="flex items-center justify-between gap-2">
           <div>
             <div className="font-semibold">客户端更新</div>
-            <div className="font-mono-num text-[10px] text-[var(--solis-text-dim)]">当前 v{updateInfo?.currentVersion ?? '1.0.0'}</div>
+            <div className="font-mono-num text-[10px] text-[var(--solis-text-dim)]">当前 v{updateInfo?.currentVersion ?? '1.2.0'}</div>
           </div>
           <button disabled={checkingUpdate || busy} onClick={() => void checkForUpdates(false)} className="flex items-center gap-1.5 rounded-lg border border-[var(--solis-border)] bg-[var(--solis-accent-soft)] px-3 py-1.5 text-[11px] font-semibold text-[var(--solis-accent)] disabled:opacity-50">
             <RefreshCw className={`h-3 w-3 ${checkingUpdate ? 'animate-spin' : ''}`} />{checkingUpdate ? '检查中...' : '检查更新'}

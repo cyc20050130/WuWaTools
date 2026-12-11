@@ -2693,3 +2693,171 @@ Resonance Liberation DMG Bonus 8.6%
         no_shrink,
     );
 }
+
+// ============================================================================
+// Suite 9: AEAD Encrypted Backup (.solisbak) & WebDAV Cloud Sync
+// ============================================================================
+
+#[tokio::test]
+async fn prop_9_encrypted_backup_aead_and_webdav_sync() {
+    use crate::connectors::backup_sync::{
+        decrypt_backup_bundle, encrypt_backup_bundle, encrypt_backup_bundle_with_iters,
+        validate_webdav_url, webdav_download_unchecked, webdav_upload_unchecked,
+        DEFAULT_PBKDF2_ITERS,
+    };
+    use base64::Engine;
+    use std::sync::Mutex;
+
+    // 1. Real 120,000-iteration PBKDF2-HMAC-SHA256 + AES-256-GCM roundtrip + secret stripping
+    let real_bundle = json!({
+        "schemaVersion": 1,
+        "exportedAt": "2026-12-11T00:00:00Z",
+        "kuroBbsToken": "MUST_NEVER_BE_INCLUDED_SECRET",
+        "webdavPassword": "MUST_NEVER_BE_INCLUDED_PW",
+        "profiles": [
+            { "uid": "108880001", "label": "漂泊者·爱弥斯", "records": [{ "name": "今汐", "qualityLevel": 5 }] }
+        ]
+    });
+    let enc_real = encrypt_backup_bundle(&real_bundle, "Solis#StrongPass2026!").expect("120k encrypt failed");
+    let env_real: Value = serde_json::from_str(&enc_real).expect("envelope JSON invalid");
+    assert_eq!(env_real["format"], "solis-encrypted-backup");
+    assert_eq!(env_real["version"], 1);
+    assert_eq!(env_real["kdf"], "pbkdf2-hmac-sha256");
+    assert_eq!(env_real["iterations"], DEFAULT_PBKDF2_ITERS);
+    assert!(!enc_real.contains("MUST_NEVER_BE_INCLUDED_SECRET"));
+    assert!(!enc_real.contains("漂泊者·爱弥斯"));
+
+    let dec_real = decrypt_backup_bundle(&enc_real, "Solis#StrongPass2026!").expect("120k decrypt failed");
+    assert_eq!(dec_real["profiles"][0]["uid"], "108880001");
+    assert_eq!(dec_real["profiles"][0]["label"], "漂泊者·爱弥斯");
+    assert!(dec_real.get("kuroBbsToken").is_none(), "secret token leaked into backup!");
+    assert!(dec_real.get("webdavPassword").is_none(), "webdavPassword leaked into backup!");
+
+    // Empty passphrase rejected cleanly
+    assert!(encrypt_backup_bundle(&real_bundle, "   ").is_err());
+    assert!(decrypt_backup_bundle(&enc_real, "").is_err());
+
+    // 2. 25 randomized AEAD property trials (fast 10k iters so test stays <2s while exercising real PBKDF2 + AES-256-GCM)
+    let mut rng = SplitMix64::new(9001);
+    let alphabet: Vec<char> = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789今汐卡提希娅爱弥斯🔥✨".chars().collect();
+    let b64 = base64::engine::general_purpose::STANDARD;
+
+    for trial in 0..25 {
+        let pass = format!("pw_{}_{}", trial, rng.gen_string(&alphabet, 6, 18));
+        let wrong_pass = format!("{pass}_wrong");
+        let payload = json!({
+            "trial": trial,
+            "note": rng.gen_string(&alphabet, 0, 80),
+            "nested": { "kuro_bbs_token": "strip_me", "count": rng.range_u64(0, 9999) },
+            "arr": [rng.gen_string(&alphabet, 1, 16), rng.gen_string(&alphabet, 1, 16)]
+        });
+
+        let c1 = encrypt_backup_bundle_with_iters(&payload, &pass, 10_000).expect("encrypt c1");
+        let c2 = encrypt_backup_bundle_with_iters(&payload, &pass, 10_000).expect("encrypt c2");
+
+        // IND-CPA non-determinism: same plaintext + passphrase MUST produce distinct salt, nonce, ciphertext
+        let e1: Value = serde_json::from_str(&c1).unwrap();
+        let e2: Value = serde_json::from_str(&c2).unwrap();
+        assert_ne!(e1["saltB64"], e2["saltB64"], "reused salt on trial {trial}");
+        assert_ne!(e1["nonceB64"], e2["nonceB64"], "reused nonce on trial {trial}");
+        assert_ne!(e1["ciphertextB64"], e2["ciphertextB64"], "identical ciphertext on trial {trial}");
+
+        // Exact roundtrip (minus stripped secret key)
+        let dec = decrypt_backup_bundle(&c1, &pass).expect("roundtrip decrypt failed");
+        assert_eq!(dec["trial"], trial);
+        assert_eq!(dec["note"], payload["note"]);
+        assert!(dec["nested"].get("kuro_bbs_token").is_none());
+
+        // Wrong passphrase MUST fail with Chinese auth error
+        let err_pw = decrypt_backup_bundle(&c1, &wrong_pass).unwrap_err();
+        assert!(err_pw.contains("解密失败"), "unexpected wrong-pass error: {err_pw}");
+
+        // 1-bit tamper in ciphertext / nonce / salt MUST fail AEAD authentication tag!
+        let field = match trial % 3 {
+            0 => "ciphertextB64",
+            1 => "nonceB64",
+            _ => "saltB64",
+        };
+        let mut tampered = e1.clone();
+        let mut raw_bytes = b64.decode(tampered[field].as_str().unwrap()).unwrap();
+        let bit_idx = rng.range_usize(0, raw_bytes.len() - 1);
+        raw_bytes[bit_idx] ^= 0x01;
+        tampered[field] = Value::String(b64.encode(raw_bytes));
+        let err_tamper = decrypt_backup_bundle(&tampered.to_string(), &pass).unwrap_err();
+        assert!(err_tamper.contains("解密失败"), "1-bit tamper on {field} was NOT rejected!");
+    }
+
+    // 3. Strict HTTPS-only WebDAV URL validation
+    assert!(validate_webdav_url("https://dav.jianguoyun.com/dav/WuWaTools/").is_ok());
+    assert!(validate_webdav_url("https://cloud.example.com/remote.php/dav/files/u/backup.solisbak").is_ok());
+    for bad in [
+        "",
+        "   ",
+        "http://dav.jianguoyun.com/dav/",
+        "file:///C:/backup.solisbak",
+        "ftp://dav.example.com/dav/",
+        "https://user:pass@dav.example.com/dav/",
+        "not-a-url",
+    ] {
+        assert!(validate_webdav_url(bad).is_err(), "expected WebDAV URL rejection for {bad:?}");
+    }
+
+    // 4. Live local HTTP mock WebDAV server: Basic Auth check + trailing-slash resolution + PUT -> GET -> decrypt roundtrip!
+    let stored_body: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let stored_srv = Arc::clone(&stored_body);
+    let expected_auth = format!("Basic {}", b64.encode("rover@example.com:app-secret-42"));
+    let expected_auth_srv = expected_auth.clone();
+
+    let (dav_url, dav_handle) = spawn_mock_server(move |req| {
+        if req.headers.get("authorization").map(String::as_str) != Some(expected_auth_srv.as_str()) {
+            return MockHttpResponse::json(401, &json!({ "error": "unauthorized" }));
+        }
+        if req.path != "/dav/WuWaTools/wuwatools-backup.solisbak" {
+            return MockHttpResponse::json(404, &json!({ "error": "not found" }));
+        }
+        if req.method == "PUT" {
+            *stored_srv.lock().unwrap() = Some(req.body);
+            MockHttpResponse {
+                status: 201,
+                content_type: "text/plain".into(),
+                extra_headers: Vec::new(),
+                body: Vec::new(),
+            }
+        } else if req.method == "GET" {
+            match stored_srv.lock().unwrap().clone() {
+                Some(b) => MockHttpResponse {
+                    status: 200,
+                    content_type: "application/json".into(),
+                    extra_headers: Vec::new(),
+                    body: b.into_bytes(),
+                },
+                None => MockHttpResponse::json(404, &json!({ "error": "missing" })),
+            }
+        } else {
+            MockHttpResponse::json(405, &json!({}))
+        }
+    })
+    .await;
+
+    let http = HttpClients::new();
+    let dav_dir = format!("{dav_url}/dav/WuWaTools/");
+
+    // Wrong credentials -> 401 crisp error
+    let auth_fail = webdav_upload_unchecked(&http, &dav_dir, "rover@example.com", "wrong-pw", enc_real.clone()).await;
+    assert!(auth_fail.is_err());
+    assert!(auth_fail.unwrap_err().contains("401"));
+
+    // Valid PUT -> GET -> decrypt roundtrip
+    webdav_upload_unchecked(&http, &dav_dir, "rover@example.com", "app-secret-42", enc_real.clone())
+        .await
+        .expect("WebDAV PUT failed");
+    let downloaded = webdav_download_unchecked(&http, &dav_dir, "rover@example.com", "app-secret-42")
+        .await
+        .expect("WebDAV GET failed");
+    dav_handle.abort();
+
+    assert_eq!(downloaded, enc_real);
+    let restored = decrypt_backup_bundle(&downloaded, "Solis#StrongPass2026!").expect("restored decrypt failed");
+    assert_eq!(restored["profiles"][0]["uid"], "108880001");
+    assert_eq!(restored["profiles"][0]["label"], "漂泊者·爱弥斯");
+}
