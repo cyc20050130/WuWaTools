@@ -586,11 +586,18 @@ impl CredentialVault {
     }
 
     pub fn save_kuro_credentials(&self, token: &str, dev_code: Option<&str>, uid: Option<&str>) -> Result<(), String> {
-        self.save_kuro_session(token, dev_code, uid, None, None)
+        self.save_kuro_session_with_source(token, dev_code, uid, None, None, None)
     }
 
     pub fn save_kuro_session(
         &self, token: &str, dev_code: Option<&str>, uid: Option<&str>, user_id: Option<&str>, bat: Option<&str>,
+    ) -> Result<(), String> {
+        self.save_kuro_session_with_source(token, dev_code, uid, user_id, bat, Some("h5"))
+    }
+
+    pub fn save_kuro_session_with_source(
+        &self, token: &str, dev_code: Option<&str>, uid: Option<&str>,
+        user_id: Option<&str>, bat: Option<&str>, source: Option<&str>,
     ) -> Result<(), String> {
         let _g = self.lock.write().unwrap_or_else(|e| e.into_inner());
         let mut cur = self.read_unlocked();
@@ -607,6 +614,8 @@ impl CredentialVault {
         let clean_opt = |v: Option<&str>| v.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
         if let Some(id) = clean_opt(user_id) { cur.kuro_bbs_user_id = Some(id); } else if token_changed { cur.kuro_bbs_user_id = None; }
         if let Some(b) = clean_opt(bat) { cur.kuro_bbs_bat = Some(b); } else if token_changed { cur.kuro_bbs_bat = None; }
+        if let Some(src) = clean_opt(source) { cur.kuro_bbs_source = Some(src.to_ascii_lowercase()); }
+        else if token_changed { cur.kuro_bbs_source = None; }
         self.write_unlocked(&cur)
     }
 
@@ -625,7 +634,8 @@ impl CredentialVault {
 
     fn is_empty_vault(v: &VaultCredentials) -> bool {
         v.kuro_bbs_token.is_none() && v.kuro_bbs_dev_code.is_none() && v.kuro_bbs_uid.is_none()
-            && v.kuro_bbs_user_id.is_none() && v.kuro_bbs_bat.is_none() && v.last_sync_at.is_none()
+            && v.kuro_bbs_user_id.is_none() && v.kuro_bbs_bat.is_none()
+            && v.kuro_bbs_source.is_none() && v.last_sync_at.is_none()
             && v.webdav_url.is_none() && v.webdav_username.is_none()
             && v.webdav_password.is_none() && v.webdav_last_sync_at.is_none()
     }
@@ -650,6 +660,7 @@ impl CredentialVault {
         cur.kuro_bbs_uid = None;
         cur.kuro_bbs_user_id = None;
         cur.kuro_bbs_bat = None;
+        cur.kuro_bbs_source = None;
         cur.last_sync_at = None;
         if Self::is_empty_vault(&cur) { let _ = fs::remove_file(&self.vault_file); }
         else { let _ = self.write_unlocked(&cur); }

@@ -81,16 +81,17 @@ describe('Shared Domain Integration & Tauri v2 Bridge Contract', () => {
     }
   })
 
-  it('verifies tauriSolisApi.ts exposes all 52 invoke commands, 3 window calls & 3 events cleanly', () => {
+  it('verifies tauriSolisApi.ts exposes all 54 invoke commands, 3 window calls & 3 events cleanly', () => {
     const bridgePath = path.resolve(__dirname, '../src/renderer/src/bridge/tauriSolisApi.ts')
     const src = fs.readFileSync(bridgePath, 'utf-8')
     const invokes = [...src.matchAll(/invoke(?:<[^>]+>)?\('([a-z0-9_]+)'/g)].map((m) => m[1])
-    expect(invokes).toHaveLength(52)
-    expect(new Set(invokes).size).toBe(52)
+    expect(invokes).toHaveLength(54)
+    expect(new Set(invokes).size).toBe(54)
     for (const cmd of [
       'get_catalog_override', 'sync_remote_catalog', 'ocr_echo_screenshot',
       'export_encrypted_backup', 'import_encrypted_backup', 'get_webdav_status',
-      'save_webdav_config', 'sync_webdav', 'test_waveplate_notification'
+      'save_webdav_config', 'sync_webdav', 'test_waveplate_notification',
+      'send_kuro_sms_code', 'login_kuro_sms_code'
     ]) {
       expect(invokes).toContain(cmd)
     }

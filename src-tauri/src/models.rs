@@ -237,7 +237,21 @@ pub struct KuroBbsStatus {
     pub has_token: bool,
     #[serde(skip_serializing_if = "Option::is_none")] pub bound_uid: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")] pub last_sync_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")] pub token_mode: Option<String>,
     pub endpoint: String, pub note: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KuroSmsResult {
+    pub success: bool, pub need_gee_test: bool,
+    #[serde(skip_serializing_if = "Option::is_none")] pub dev_code: Option<String>,
+    pub message: String,
+}
+impl KuroSmsResult {
+    pub fn err(message: impl Into<String>, dev_code: Option<String>) -> Self {
+        Self { success: false, need_gee_test: false, dev_code, message: message.into() }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -431,6 +445,7 @@ pub struct VaultCredentials {
     #[serde(skip_serializing_if = "Option::is_none")] pub kuro_bbs_uid: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")] pub kuro_bbs_user_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")] pub kuro_bbs_bat: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub kuro_bbs_source: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")] pub last_sync_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")] pub webdav_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")] pub webdav_username: Option<String>,

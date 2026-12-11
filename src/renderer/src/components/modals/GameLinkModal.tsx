@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   AlertCircle,
   Camera,
@@ -12,6 +12,7 @@ import {
   Monitor,
   RefreshCw,
   ShieldCheck,
+  Smartphone,
   Sparkles
 } from 'lucide-react'
 import { ModalShell } from './ModalShell'
@@ -43,6 +44,8 @@ export function GameLinkModal() {
   const readGameEnvironment = useSolisStore((s) => s.readGameEnvironment)
   const openFolder = useSolisStore((s) => s.openFolder)
   const openKuroLoginWindow = useSolisStore((s) => s.openKuroLoginWindow)
+  const sendKuroSmsCode = useSolisStore((s) => s.sendKuroSmsCode)
+  const loginKuroSmsCode = useSolisStore((s) => s.loginKuroSmsCode)
   const fetchKuroWidget = useSolisStore((s) => s.fetchKuroWidget)
   const syncKuroResonators = useSolisStore((s) => s.syncKuroResonators)
   const saveKuroToken = useSolisStore((s) => s.saveKuroToken)
@@ -55,6 +58,16 @@ export function GameLinkModal() {
   const [tokenInput, setTokenInput] = useState('')
   const [widgetJsonInput, setWidgetJsonInput] = useState('')
   const [busy, setBusy] = useState<string | null>(null)
+  const [smsMobile, setSmsMobile] = useState('')
+  const [smsCode, setSmsCode] = useState('')
+  const [smsDevCode, setSmsDevCode] = useState<string | undefined>(undefined)
+  const [smsCountdown, setSmsCountdown] = useState(0)
+
+  useEffect(() => {
+    if (smsCountdown <= 0) return
+    const timer = setTimeout(() => setSmsCountdown((c) => Math.max(0, c - 1)), 1000)
+    return () => clearTimeout(timer)
+  }, [smsCountdown])
 
   const runBusy = async (key: string, fn: () => Promise<void>) => {
     setBusy(key)
@@ -64,6 +77,21 @@ export function GameLinkModal() {
     if (!tokenInput.trim()) return
     await saveKuroToken({ token: tokenInput.trim(), uid: activeProfile?.uid })
     setTokenInput('')
+  }
+  const handleSendSms = async () => {
+    if (smsMobile.trim().length < 11 || smsCountdown > 0 || busy !== null) return
+    await runBusy('sms-send', async () => {
+      const res = await sendKuroSmsCode(smsMobile.trim(), smsDevCode)
+      if (res?.devCode) setSmsDevCode(res.devCode)
+      if (res?.success) setSmsCountdown(60)
+    })
+  }
+  const handleLoginSms = async () => {
+    if (smsMobile.trim().length < 11 || smsCode.trim().length < 4 || busy !== null) return
+    await runBusy('sms-login', async () => {
+      const ok = await loginKuroSmsCode(smsMobile.trim(), smsCode.trim(), smsDevCode)
+      if (ok) setSmsCode('')
+    })
   }
 
   const waveplatePct = kuroWidget ? Math.min(100, Math.round((kuroWidget.waveplatesCurrent / Math.max(1, kuroWidget.waveplatesMax)) * 100)) : 0
@@ -82,9 +110,13 @@ export function GameLinkModal() {
       title="盘古联动中心"
       icon={<TacetMarkIcon className="h-5 w-5 text-[var(--solis-accent)]" />}
       subtitle={
-        <div className="flex items-center gap-2 text-[11px]">
-          <span className={`rounded-full px-2 py-0.5 ${kuroStatus?.hasToken ? 'bg-emerald-500/15 text-emerald-300' : 'bg-white/5 text-[var(--solis-text-muted)]'}`}>
-            库街区：{kuroStatus?.hasToken ? 'DPAPI 已加密' : '未绑定'}
+        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+          <span className={`rounded-full px-2 py-0.5 ${kuroStatus?.hasToken ? (kuroStatus.tokenMode === 'app' ? 'bg-emerald-500/15 text-emerald-300' : 'bg-amber-500/15 text-amber-300') : 'bg-white/5 text-[var(--solis-text-muted)]'}`}>
+            {!kuroStatus?.hasToken
+              ? '库街区：未绑定'
+              : kuroStatus.tokenMode === 'app'
+                ? 'App 完整声骸模式'
+                : '网页模式 · 换手机号登录解锁声骸'}
           </span>
           <span className={`rounded-full px-2 py-0.5 ${gameInstalls.length > 0 ? 'bg-sky-500/15 text-sky-300' : 'bg-white/5 text-[var(--solis-text-muted)]'}`}>
             客户端：{gameInstalls.length > 0 ? `已发现 ${gameInstalls.length}` : '未扫描'}
@@ -177,12 +209,30 @@ export function GameLinkModal() {
 
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <div className="space-y-3 rounded-xl border border-[var(--solis-border-subtle)] bg-[var(--solis-bg)]/55 p-4">
-              <div className="flex items-center justify-between">
-                <span className="flex items-center gap-1.5 font-bold text-[var(--solis-accent)]"><KeyRound className="h-4 w-4" />库街区安全鉴权</span>
-                <span className="text-[10px] text-[var(--solis-text-dim)]">本地 DPAPI 加密，永不上传</span>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 font-bold text-[var(--solis-accent)]"><Smartphone className="h-4 w-4" />手机号验证码登录（完整声骸面板）</span>
+                <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${kuroStatus?.tokenMode === 'app' ? 'bg-emerald-500/15 text-emerald-300' : 'bg-amber-500/15 text-amber-300'}`}>
+                  {kuroStatus?.tokenMode === 'app' ? 'App 完整声骸模式' : '网页模式 · 换手机号登录解锁声骸'}
+                </span>
               </div>
+
+              <div className="space-y-2 rounded-lg border border-[var(--solis-border)]/50 bg-black/25 p-2.5">
+                <div className="flex gap-1.5">
+                  <input value={smsMobile} onChange={(e) => setSmsMobile(e.target.value.replace(/\D/g, '').slice(0, 11))} placeholder="输入 11 位手机号" className="font-mono-num min-w-0 flex-1 rounded-lg border border-[var(--solis-border-subtle)] bg-[var(--solis-bg-elevated)] px-2.5 py-1.5 outline-none focus:border-[var(--solis-accent)]" />
+                  <button disabled={busy !== null || smsMobile.length < 11 || smsCountdown > 0} onClick={() => void handleSendSms()} className="shrink-0 rounded-lg border border-[var(--solis-border)] bg-[var(--solis-accent-soft)] px-3 py-1.5 font-semibold text-[var(--solis-accent)] disabled:opacity-45">
+                    {busy === 'sms-send' ? '发送中...' : smsCountdown > 0 ? `${smsCountdown}s` : '获取验证码'}
+                  </button>
+                </div>
+                <div className="flex gap-1.5">
+                  <input value={smsCode} onChange={(e) => setSmsCode(e.target.value.replace(/\D/g, '').slice(0, 8))} onKeyDown={(e) => { if (e.key === 'Enter') void handleLoginSms() }} placeholder="输入 6 位短信验证码" className="font-mono-num min-w-0 flex-1 rounded-lg border border-[var(--solis-border-subtle)] bg-[var(--solis-bg-elevated)] px-2.5 py-1.5 outline-none focus:border-[var(--solis-secondary)]" />
+                  <button disabled={busy !== null || smsMobile.length < 11 || smsCode.length < 4} onClick={() => void handleLoginSms()} className="solis-btn shrink-0 bg-[var(--solis-accent)] px-3.5 py-1.5 font-bold text-black disabled:opacity-45">
+                    {busy === 'sms-login' ? '登录中...' : '登录并同步声骸'}
+                  </button>
+                </div>
+              </div>
+
               <div className="flex flex-wrap gap-2">
-                <button disabled={busy !== null} onClick={() => void runBusy('login', openKuroLoginWindow)} className="solis-btn flex items-center gap-1.5 bg-[var(--solis-accent)] px-3.5 py-1.5 font-bold text-black disabled:opacity-50"><ExternalLink className="h-3.5 w-3.5" />网页一键登录</button>
+                <button disabled={busy !== null} onClick={() => void runBusy('login', openKuroLoginWindow)} className="flex items-center gap-1.5 rounded-lg border border-[var(--solis-border-subtle)] bg-white/[0.04] px-3 py-1.5 font-semibold text-[var(--solis-text-muted)] hover:border-[var(--solis-border)] hover:text-[var(--solis-text)] disabled:opacity-50"><ExternalLink className="h-3.5 w-3.5" />网页登录（仅波片/角色）</button>
                 <button disabled={busy !== null || !kuroStatus?.hasToken} onClick={() => void runBusy('widget', fetchKuroWidget)} className="flex items-center gap-1.5 rounded-lg border border-[var(--solis-border)] bg-[var(--solis-accent-soft)] px-3 py-1.5 font-semibold text-[var(--solis-accent)] disabled:opacity-45"><RefreshCw className={`h-3.5 w-3.5 ${busy === 'widget' ? 'animate-spin' : ''}`} />同步波片</button>
                 <button disabled={busy !== null || !kuroStatus?.hasToken} onClick={() => void runBusy('resonators', syncKuroResonators)} className="flex items-center gap-1.5 rounded-lg border border-teal-500/40 bg-teal-500/15 px-3 py-1.5 font-semibold text-teal-300 disabled:opacity-45">
                   {busy === 'resonators' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CloudDownload className="h-3.5 w-3.5" />}同步声骸面板

@@ -14,10 +14,10 @@ use crate::models::{
     AppearanceSettings, ArtResult, ArtSlot, BackupSyncResult, ClearDemoProfilesResponse,
     ClipboardUrlEvent, ConnectorDescriptor, DeleteProfileResponse, ExportFormat, FileResult,
     GameEnvironmentSnapshot, GameInstallInfo, GitHubReleaseInfo, HotRulesBundle,
-    ImportProgressEvent, ImportResult, KuroBbsStatus, KuroLoginResult, KuroSyncResult,
-    KuroWidgetResponse, ListProfilesResponse, OcrEchoResult, RemoteCatalogSyncResult,
-    ResonatorArtMap, SaveProfileResponse, ServerRegion, SimpleActionResult, SnapshotMeta,
-    UidProfile, UpdateDownloadProgress, WebDavStatus,
+    ImportProgressEvent, ImportResult, KuroBbsStatus, KuroLoginResult, KuroSmsResult,
+    KuroSyncResult, KuroWidgetResponse, ListProfilesResponse, OcrEchoResult,
+    RemoteCatalogSyncResult, ResonatorArtMap, SaveProfileResponse, ServerRegion,
+    SimpleActionResult, SnapshotMeta, UidProfile, UpdateDownloadProgress, WebDavStatus,
 };
 use crate::storage::{sanitize_uid_input, write_bytes_atomic, ArtCache, CredentialVault, ProfileStore};
 use base64::Engine;
@@ -35,6 +35,9 @@ pub const EVENT_UPDATER_PROGRESS: &str = "updater:progress";
 const MAX_WALLPAPER_BYTES: u64 = 15 * 1024 * 1024;
 const KURO_LOGIN_URL: &str = "https://www.kurobbs.com/mc/home/9";
 const KURO_TITLE_PREFIX: &str = "__SOLIS_AUTH__:";
+const KURO_GT_PREFIX: &str = "__SOLIS_GT__:";
+const KURO_GT_CLOSE: &str = "__SOLIS_GT_CLOSE__";
+const KURO_GEETEST_HTML: &str = r#"<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>安全验证 · 请手动完成滑块验证</title><style>body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#0b0d12;color:#e2e8f0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;text-align:center;padding:20px;box-sizing:border-box}.card{max-width:360px;padding:18px 20px;border-radius:14px;background:rgba(255,255,255,.04);border:1px solid rgba(232,199,123,.25)}h3{margin:0 0 8px;font-size:15px;color:#e8c77b}p{margin:0;font-size:12px;color:#94a3b8;line-height:1.6}button{margin-top:12px;padding:7px 14px;border-radius:8px;border:0;background:#e8c77b;color:#0b0d12;font-weight:700;font-size:12px;cursor:pointer;display:none}</style><script src="https://static.geetest.com/v4/gt4.js"></script></head><body><div class="card"><h3>库街区安全验证</h3><p id="msg">正在加载极验滑块验证，请手动完成验证以发送短信验证码…</p><button id="retry" onclick="location.reload()">重新加载验证</button></div><script>(function(){const msg=document.getElementById('msg'),btn=document.getElementById('retry');function fail(t){msg.textContent=t;btn.style.display='inline-block';}if(typeof window.initGeetest4!=='function'){fail('极验验证脚本加载失败，请检查网络连接后重试。');return;}window.initGeetest4({captchaId:'3f7e2d848ce0cb7e7d019d621e556ce2',product:'bind',language:'zho'},function(c){c.onReady(function(){msg.textContent='请在弹出窗口中手动完成滑块验证…';c.showCaptcha();});c.onSuccess(function(){const v=c.getValidate();if(v){msg.textContent='验证通过，正在发送短信验证码…';document.title='__SOLIS_GT__:'+JSON.stringify(v);}});c.onClose(function(){document.title='__SOLIS_GT_CLOSE__';});c.onError(function(){fail('验证加载异常，请点击下方按钮重试。');});});})();</script></body></html>"#;
 
 pub struct AppState {
     pub store: Arc<ProfileStore>,
@@ -453,6 +456,129 @@ pub fn save_kuro_token(state: State<'_, AppState>, token: String, dev_code: Opti
 
 #[tauri::command]
 pub fn clear_kuro_token(state: State<'_, AppState>) -> KuroBbsStatus { KuroBbsConnector.clear_token(&state.vault) }
+
+async fn run_visible_geetest_window(app: &AppHandle) -> Result<String, String> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .map_err(|e| format!("无法启动本地安全验证页面：{e}"))?;
+    let port = listener.local_addr().map_err(|e| format!("读取本地验证端口失败：{e}"))?.port();
+    let gt_url = url::Url::parse(&format!("http://127.0.0.1:{port}/"))
+        .map_err(|e| format!("构造验证页面地址失败：{e}"))?;
+
+    let server_task = tauri::async_runtime::spawn(async move {
+        let html_bytes = KURO_GEETEST_HTML.as_bytes();
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+            html_bytes.len()
+        );
+        for _ in 0..8 {
+            let Ok(Ok((mut stream, _))) = tokio::time::timeout(std::time::Duration::from_secs(20), listener.accept()).await else {
+                break;
+            };
+            let mut buf = [0u8; 1024];
+            let n = stream.read(&mut buf).await.unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]);
+            if req.starts_with("GET /favicon.ico") {
+                let _ = stream.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n").await;
+            } else {
+                let _ = stream.write_all(resp.as_bytes()).await;
+                let _ = stream.write_all(html_bytes).await;
+            }
+            let _ = stream.shutdown().await;
+        }
+    });
+
+    if let Some(w) = app.get_webview_window("kuro-geetest") {
+        let _ = w.close();
+        tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+    }
+
+    let (tx, rx) = oneshot::channel::<Result<String, String>>();
+    let tx_slot = Arc::new(Mutex::new(Some(tx)));
+    let (tx_title, tx_close) = (Arc::clone(&tx_slot), Arc::clone(&tx_slot));
+
+    let win = WebviewWindowBuilder::new(app, "kuro-geetest", WebviewUrl::External(gt_url))
+        .title("安全验证 · 请手动完成滑块验证")
+        .inner_size(460.0, 480.0)
+        .center()
+        .user_agent(CHROME_UA)
+        .additional_browser_args("--no-proxy-server")
+        .on_document_title_changed(move |w, title| {
+            if let Some(payload) = title.strip_prefix(KURO_GT_PREFIX) {
+                let clean = payload.trim();
+                if !clean.is_empty() && serde_json::from_str::<serde_json::Value>(clean).is_ok() {
+                    if let Some(s) = tx_title.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                        let _ = s.send(Ok(clean.to_string()));
+                    }
+                    let _ = w.close();
+                }
+            } else if title == KURO_GT_CLOSE {
+                if let Some(s) = tx_title.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                    let _ = s.send(Err("已取消安全滑块验证。".into()));
+                }
+                let _ = w.close();
+            }
+        })
+        .build()
+        .map_err(|e| format!("无法打开极验安全验证窗口：{e}"))?;
+
+    win.on_window_event(move |ev| {
+        if matches!(ev, WindowEvent::Destroyed) {
+            if let Some(s) = tx_close.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                let _ = s.send(Err("已关闭安全验证窗口，未发送短信验证码。".into()));
+            }
+        }
+    });
+
+    let outcome = match tokio::time::timeout(std::time::Duration::from_secs(180), rx).await {
+        Ok(Ok(r)) => r,
+        Ok(Err(_)) => Err("安全验证窗口已关闭。".into()),
+        Err(_) => Err("安全验证超时（3 分钟），请重新点击获取验证码。".into()),
+    };
+    if let Some(w) = app.get_webview_window("kuro-geetest") { let _ = w.close(); }
+    server_task.abort();
+    outcome
+}
+
+#[tauri::command]
+pub async fn send_kuro_sms_code(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    mobile: String,
+    dev_code: Option<String>,
+) -> Result<KuroSmsResult, String> {
+    let first = KuroBbsConnector.send_sms_code(&state.http, &mobile, dev_code.as_deref(), None).await;
+    if !first.need_gee_test {
+        return Ok(first);
+    }
+    match run_visible_geetest_window(&app).await {
+        Ok(gt_json) => Ok(
+            KuroBbsConnector
+                .send_sms_code(&state.http, &mobile, first.dev_code.as_deref(), Some(&gt_json))
+                .await,
+        ),
+        Err(msg) => Ok(KuroSmsResult {
+            success: false,
+            need_gee_test: true,
+            dev_code: first.dev_code,
+            message: msg,
+        }),
+    }
+}
+
+#[tauri::command]
+pub async fn login_kuro_sms_code(
+    state: State<'_, AppState>,
+    mobile: String,
+    code: String,
+    dev_code: Option<String>,
+    uid: Option<String>,
+) -> Result<KuroLoginResult, String> {
+    Ok(KuroBbsConnector
+        .login_with_sms_code(&state.http, &state.vault, &mobile, &code, dev_code.as_deref(), uid.as_deref())
+        .await)
+}
 
 #[tauri::command]
 pub async fn open_kuro_login_window(app: AppHandle, state: State<'_, AppState>, uid: Option<String>) -> Result<KuroLoginResult, String> {

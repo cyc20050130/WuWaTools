@@ -1,8 +1,8 @@
 use crate::connectors::catalog::{match_resonator_global, norm_resonator_name, CatalogEntry, CatalogStore};
 use crate::http::{is_network_error, is_timeout_error, parse_json_field, strip_bom, HttpClients, CHROME_UA};
 use crate::models::{
-    EchoItem, EchoSubstat, KuroBbsStatus, KuroSyncResult, KuroWidgetResponse, KuroWidgetSummary,
-    ResonatorBuild, SyncedResonatorSummary, UidProfile,
+    EchoItem, EchoSubstat, KuroBbsStatus, KuroLoginResult, KuroSmsResult, KuroSyncResult,
+    KuroWidgetResponse, KuroWidgetSummary, ResonatorBuild, SyncedResonatorSummary, UidProfile,
 };
 use crate::storage::{now_iso, random_hex_20, CredentialVault};
 use chrono::{Datelike, DateTime, Duration as ChronoDuration, SecondsFormat, Utc};
@@ -249,6 +249,15 @@ fn put_hdr(map: &mut HeaderMap, key: &'static str, val: &str) {
 }
 
 const SRC_H5_FIRST: &[KuroSource] = &[KuroSource::H5, KuroSource::Ios, KuroSource::Android];
+const SRC_IOS_FIRST: &[KuroSource] = &[KuroSource::Ios, KuroSource::Android, KuroSource::H5];
+const SRC_IOS_ONLY: &[KuroSource] = &[KuroSource::Ios];
+
+fn preferred_sources(saved_source: Option<&str>) -> &'static [KuroSource] {
+    match saved_source.map(str::trim) {
+        Some("ios" | "android") => SRC_IOS_FIRST,
+        _ => SRC_H5_FIRST,
+    }
+}
 
 pub struct KuroBbsConnector;
 
@@ -256,9 +265,24 @@ impl KuroBbsConnector {
     pub fn get_status(&self, vault: &CredentialVault) -> KuroBbsStatus {
         let c = vault.get_kuro_credentials();
         let has_token = c.kuro_bbs_token.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false);
+        let is_app = matches!(c.kuro_bbs_source.as_deref(), Some("ios" | "android"));
+        let token_mode = has_token.then(|| if is_app { "app".into() } else { "h5".into() });
+        let note = if has_token {
+            if is_app {
+                "已启用库街区 App 模式（Windows DPAPI 本地加密），支持完整声骸与副词条直拉。"
+            } else {
+                "Token 已通过 Windows DPAPI 加密保存于本地（网页模式；改用手机号验证码登录可解锁声骸副词条直拉）。"
+            }
+        } else {
+            "尚未绑定库街区 Token；推荐使用手机号验证码登录以解锁完整声骸副词条同步。"
+        };
         KuroBbsStatus {
-            has_token, bound_uid: c.kuro_bbs_uid, last_sync_at: c.last_sync_at, endpoint: KURO_API_BASE.into(),
-            note: if has_token { "Token 已通过 Windows DPAPI 加密保存于本地。" } else { "尚未绑定库街区 Token；可随时配置同步或使用本地声骸录入。" }.into(),
+            has_token,
+            token_mode,
+            bound_uid: c.kuro_bbs_uid,
+            last_sync_at: c.last_sync_at,
+            endpoint: KURO_API_BASE.into(),
+            note: note.into(),
         }
     }
 
@@ -270,6 +294,164 @@ impl KuroBbsConnector {
     pub fn clear_token(&self, vault: &CredentialVault) -> KuroBbsStatus {
         vault.clear_kuro_credentials();
         self.get_status(vault)
+    }
+
+    pub async fn send_sms_code(
+        &self,
+        http: &HttpClients,
+        mobile: &str,
+        dev_code: Option<&str>,
+        gee_test_data: Option<&str>,
+    ) -> KuroSmsResult {
+        self.send_sms_code_with_base(http, mobile, dev_code, gee_test_data, KURO_API_BASE)
+            .await
+    }
+
+    pub async fn send_sms_code_with_base(
+        &self,
+        http: &HttpClients,
+        mobile: &str,
+        dev_code: Option<&str>,
+        gee_test_data: Option<&str>,
+        api_base: &str,
+    ) -> KuroSmsResult {
+        let phone = mobile.trim();
+        if phone.len() != 11 || !phone.chars().all(|c| c.is_ascii_digit()) {
+            return KuroSmsResult {
+                success: false,
+                need_gee_test: false,
+                dev_code: None,
+                message: "请输入有效的 11 位中国大陆手机号。".into(),
+            };
+        }
+        let dc = resolve_dev_code(dev_code);
+        let gt = gee_test_data.unwrap_or("").trim();
+        let form = [("mobile", phone), ("geeTestData", gt)];
+        match self
+            .post_api(http, api_base, "/user/getSmsCode", &form, "", Some(&dc), None, 15, SRC_IOS_ONLY)
+            .await
+        {
+            Ok(res) if res.ok && res.code == Some(200) => {
+                let need_gt = parse_json_field(res.data.as_ref())
+                    .and_then(|d| d.get("geeTest").and_then(Value::as_bool))
+                    .unwrap_or(false);
+                if need_gt {
+                    KuroSmsResult {
+                        success: false,
+                        need_gee_test: true,
+                        dev_code: Some(dc),
+                        message: "请完成极验滑块安全验证以发送短信验证码".into(),
+                    }
+                } else {
+                    KuroSmsResult {
+                        success: true,
+                        need_gee_test: false,
+                        dev_code: Some(dc),
+                        message: "短信验证码已发送，请查收并输入 6 位验证码。".into(),
+                    }
+                }
+            }
+            Ok(res) => {
+                let msg = if !res.ok {
+                    classify_api_error(None, res.msg.as_deref(), Some(res.http_status))
+                } else {
+                    classify_api_error(res.code, res.msg.as_deref(), None)
+                };
+                KuroSmsResult {
+                    success: false,
+                    need_gee_test: false,
+                    dev_code: Some(dc),
+                    message: msg,
+                }
+            }
+            Err(e) => KuroSmsResult {
+                success: false,
+                need_gee_test: false,
+                dev_code: Some(dc),
+                message: classify_fetch_err(&e, "发送短信验证码"),
+            },
+        }
+    }
+
+    pub async fn login_with_sms_code(
+        &self,
+        http: &HttpClients,
+        vault: &CredentialVault,
+        mobile: &str,
+        code: &str,
+        dev_code: Option<&str>,
+        uid: Option<&str>,
+    ) -> KuroLoginResult {
+        self.login_with_sms_code_with_base(http, vault, mobile, code, dev_code, uid, KURO_API_BASE)
+            .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn login_with_sms_code_with_base(
+        &self,
+        http: &HttpClients,
+        vault: &CredentialVault,
+        mobile: &str,
+        code: &str,
+        dev_code: Option<&str>,
+        uid: Option<&str>,
+        api_base: &str,
+    ) -> KuroLoginResult {
+        let phone = mobile.trim();
+        let sms = code.trim();
+        if phone.len() != 11 || !phone.chars().all(|c| c.is_ascii_digit()) {
+            return KuroLoginResult::err("请输入有效的 11 位中国大陆手机号。");
+        }
+        if !(4..=8).contains(&sms.len()) || !sms.chars().all(|c| c.is_ascii_digit()) {
+            return KuroLoginResult::err("请输入 4–8 位数字短信验证码。");
+        }
+        let dc = resolve_dev_code(dev_code);
+        let form = [("mobile", phone), ("code", sms), ("devCode", dc.as_str())];
+        match self
+            .post_api(http, api_base, "/user/sdkLogin", &form, "", Some(&dc), None, 15, SRC_IOS_ONLY)
+            .await
+        {
+            Ok(res) if res.ok && res.code == Some(200) => {
+                let data = parse_json_field(res.data.as_ref());
+                let token = data
+                    .as_ref()
+                    .and_then(|d| d.get("token").and_then(Value::as_str))
+                    .map(sanitize_kuro_token)
+                    .filter(|t| is_valid_captured_token(t));
+                let Some(tok) = token else {
+                    return KuroLoginResult::err("库街区登录响应缺少有效 Token，请重新获取验证码后再试。");
+                };
+                let user_id = data
+                    .as_ref()
+                    .and_then(|d| val_str(d.get("userId")))
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
+                if let Err(e) = vault.save_kuro_session_with_source(
+                    &tok,
+                    Some(&dc),
+                    uid,
+                    user_id.as_deref(),
+                    None,
+                    Some("ios"),
+                ) {
+                    return KuroLoginResult::err(format!("保存加密凭证失败：{e}"));
+                }
+                KuroLoginResult {
+                    success: true,
+                    has_token: Some(true),
+                    message: "库街区 App 模式登录成功（已解锁声骸副词条直拉），正在自动同步...".into(),
+                }
+            }
+            Ok(res) => {
+                let msg = if !res.ok {
+                    classify_api_error(None, res.msg.as_deref(), Some(res.http_status))
+                } else {
+                    classify_api_error(res.code, res.msg.as_deref(), None)
+                };
+                KuroLoginResult::err(msg)
+            }
+            Err(e) => KuroLoginResult::err(classify_fetch_err(&e, "库街区验证码登录")),
+        }
     }
 
     /// Pure source-isolated headers: `ios`/`android` omit `Origin`/`Referer`; `devCode`/`did` are 40-char hex, never `SOLIS-*`.
@@ -286,7 +468,9 @@ impl KuroBbsConnector {
         let clean_tok = sanitize_kuro_token(token);
         let mut h = HeaderMap::new();
         put_hdr(&mut h, "source", source.as_str());
-        put_hdr(&mut h, "token", &clean_tok);
+        if !clean_tok.is_empty() {
+            put_hdr(&mut h, "token", &clean_tok);
+        }
         put_hdr(&mut h, "devcode", &dc);
         put_hdr(&mut h, "did", &dc);
         if let Some(b) = bat.map(str::trim).filter(|s| !s.is_empty()) {
@@ -381,8 +565,10 @@ impl KuroBbsConnector {
         Ok(last)
     }
 
-    async fn fetch_mine_user_id(&self, http: &HttpClients, api_base: &str, token: &str, dev_code: Option<&str>) -> Option<String> {
-        let res = self.post_api(http, api_base, "/user/mineV2", &[], token, dev_code, None, 10, SRC_H5_FIRST).await.ok()?;
+    async fn fetch_mine_user_id(
+        &self, http: &HttpClients, api_base: &str, token: &str, dev_code: Option<&str>, sources: &[KuroSource],
+    ) -> Option<String> {
+        let res = self.post_api(http, api_base, "/user/mineV2", &[], token, dev_code, None, 10, sources).await.ok()?;
         if !res.ok || res.code != Some(200) {
             return None;
         }
@@ -392,9 +578,10 @@ impl KuroBbsConnector {
             .filter(|s| !s.is_empty())
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn resolve_bound_role(
         &self, http: &HttpClients, api_base: &str, token: &str, dev_code: Option<&str>,
-        preferred_uid: Option<&str>, saved_user_id: Option<&str>,
+        preferred_uid: Option<&str>, saved_user_id: Option<&str>, sources: &[KuroSource],
     ) -> Result<BoundRole, String> {
         let pref = preferred_uid.map(str::trim).filter(|s| !s.is_empty());
         let saved_uid = saved_user_id.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
@@ -402,7 +589,7 @@ impl KuroBbsConnector {
             role_id: u.into(), server_id: DEFAULT_CN_SERVER_ID.into(), role_name: None, user_id: saved_uid.clone(), game_level: None,
         });
 
-        let mut resolved = match self.post_api(http, api_base, "/user/role/findRoleList", &[("gameId", "3")], token, dev_code, None, 12, SRC_H5_FIRST).await {
+        let mut resolved = match self.post_api(http, api_base, "/user/role/findRoleList", &[("gameId", "3")], token, dev_code, None, 12, sources).await {
             Err(e) => fallback().ok_or_else(|| format!("[findRoleList] {}", classify_fetch_err(&e, "获取库街区绑定角色")))?,
             Ok(res) if !res.ok => fallback().ok_or_else(|| format!("[findRoleList] {}", classify_api_error(res.code, res.msg.as_deref(), Some(res.http_status))))?,
             Ok(res) if res.code == Some(200) => {
@@ -440,19 +627,19 @@ impl KuroBbsConnector {
         };
 
         if resolved.user_id.is_none() {
-            resolved.user_id = self.fetch_mine_user_id(http, api_base, token, dev_code).await;
+            resolved.user_id = self.fetch_mine_user_id(http, api_base, token, dev_code, sources).await;
         }
         Ok(resolved)
     }
 
     async fn request_box_token(
-        &self, http: &HttpClients, api_base: &str, token: &str, dev_code: Option<&str>, role: &BoundRole,
+        &self, http: &HttpClients, api_base: &str, token: &str, dev_code: Option<&str>, role: &BoundRole, sources: &[KuroSource],
     ) -> Result<String, String> {
         let mut form = vec![("serverId", role.server_id.as_str()), ("roleId", role.role_id.as_str())];
         if let Some(uid) = role.user_id.as_deref().filter(|s| !s.is_empty()) {
             form.push(("userId", uid));
         }
-        let res = self.post_api(http, api_base, "/aki/roleBox/requestToken", &form, token, dev_code, None, 12, SRC_H5_FIRST)
+        let res = self.post_api(http, api_base, "/aki/roleBox/requestToken", &form, token, dev_code, None, 12, sources)
             .await
             .map_err(|e| format!("network:{e}"))?;
         if res.ok && res.code == Some(200) {
@@ -474,15 +661,16 @@ impl KuroBbsConnector {
     pub async fn fetch_widget_summary_with_base(&self, http: &HttpClients, vault: &CredentialVault, target_uid: Option<&str>, api_base: &str) -> KuroWidgetResponse {
         let creds = vault.get_kuro_credentials();
         let Some(token) = creds.kuro_bbs_token.as_deref().filter(|s| !s.trim().is_empty()) else {
-            return fail_widget(None, "尚未绑定库街区 Token。请点击「网页一键登录」自动提取并加密保存。");
+            return fail_widget(None, "尚未绑定库街区 Token。请使用手机号验证码登录或网页登录绑定。");
         };
         let dc = creds.kuro_bbs_dev_code.as_deref();
-        let role = match self.resolve_bound_role(http, api_base, token, dc, target_uid.or(creds.kuro_bbs_uid.as_deref()), creds.kuro_bbs_user_id.as_deref()).await {
+        let sources = preferred_sources(creds.kuro_bbs_source.as_deref());
+        let role = match self.resolve_bound_role(http, api_base, token, dc, target_uid.or(creds.kuro_bbs_uid.as_deref()), creds.kuro_bbs_user_id.as_deref(), sources).await {
             Ok(r) => r,
             Err(m) => return fail_widget(None, m),
         };
         let widget_form = [("gameId", "3"), ("serverId", role.server_id.as_str()), ("roleId", role.role_id.as_str())];
-        let res = match self.post_api(http, api_base, "/gamer/widget/game3/getData", &widget_form, token, dc, None, 15, SRC_H5_FIRST).await {
+        let res = match self.post_api(http, api_base, "/gamer/widget/game3/getData", &widget_form, token, dc, None, 15, sources).await {
             Ok(r) => r,
             Err(e) => return fail_widget(Some(role.role_id), classify_fetch_err(&e, "库街区总览同步")),
         };
@@ -505,12 +693,12 @@ impl KuroBbsConnector {
             return ok;
         }
         // Fallback on 10901 / HTML WAF / widget failure -> requestToken (or saved bat) + akiBox/baseData
-        let (bat, rt_err) = match self.request_box_token(http, api_base, token, dc, &role).await {
+        let (bat, rt_err) = match self.request_box_token(http, api_base, token, dc, &role, sources).await {
             Ok(t) => (Some(t), None),
             Err(e) => (creds.kuro_bbs_bat.clone().filter(|s| !s.trim().is_empty()), Some(e)),
         };
         let box_form = build_rolebox_form(&role, &[]);
-        let base_res = self.post_api(http, api_base, "/aki/roleBox/akiBox/baseData", &box_form, token, dc, bat.as_deref(), 15, SRC_H5_FIRST).await;
+        let base_res = self.post_api(http, api_base, "/aki/roleBox/akiBox/baseData", &box_form, token, dc, bat.as_deref(), 15, sources).await;
         if let Ok(ref br) = base_res {
             if let Some(ok) = try_commit(br, "已通过战绩通道同步账号总览与波片") {
                 return ok;
@@ -702,7 +890,7 @@ impl KuroBbsConnector {
         }
         let synced_count = parsed.synced_resonators.as_ref().map(Vec::len).unwrap_or(parsed.imported_builds.len());
         parsed.message = format!(
-            "已通过网页培养通道同步 {synced_count} 位共鸣者与装备数据（网页登录暂不开放声骸副词条直拉，声骸可手录或离线 JSON 导入）。"
+            "已通过网页培养通道同步 {synced_count} 位共鸣者与装备数据（网页登录暂不开放声骸副词条直拉；改用「手机号验证码登录」即可直接同步完整声骸与副词条）。"
         );
         Some(parsed)
     }
@@ -714,20 +902,21 @@ impl KuroBbsConnector {
     pub async fn sync_resonators_with_base(&self, http: &HttpClients, vault: &CredentialVault, target_uid: Option<&str>, api_base: &str) -> KuroSyncResult {
         let creds = vault.get_kuro_credentials();
         let Some(token) = creds.kuro_bbs_token.as_deref().filter(|s| !s.trim().is_empty()) else {
-            return fail_sync(None, None, "未配置库街区 Token。请点击「网页一键登录」自动提取并加密保存。");
+            return fail_sync(None, None, "未配置库街区 Token。请使用手机号验证码登录或网页登录绑定。");
         };
         let dc = creds.kuro_bbs_dev_code.as_deref();
-        let role = match self.resolve_bound_role(http, api_base, token, dc, target_uid.or(creds.kuro_bbs_uid.as_deref()), creds.kuro_bbs_user_id.as_deref()).await {
+        let sources = preferred_sources(creds.kuro_bbs_source.as_deref());
+        let role = match self.resolve_bound_role(http, api_base, token, dc, target_uid.or(creds.kuro_bbs_uid.as_deref()), creds.kuro_bbs_user_id.as_deref(), sources).await {
             Ok(r) => r,
             Err(m) => return fail_sync(None, None, m),
         };
-        let (bat, rt_err) = match self.request_box_token(http, api_base, token, dc, &role).await {
+        let (bat, rt_err) = match self.request_box_token(http, api_base, token, dc, &role, sources).await {
             Ok(t) => (Some(t), None),
             Err(e) => (creds.kuro_bbs_bat.clone().filter(|s| !s.trim().is_empty()), Some(e)),
         };
         let form = build_rolebox_form(&role, &[]);
-        let _ = self.post_api(http, api_base, "/aki/roleBox/akiBox/refreshData", &form, token, dc, bat.as_deref(), 10, SRC_H5_FIRST).await;
-        let list_res = match self.post_api(http, api_base, "/aki/roleBox/akiBox/roleData", &form, token, dc, bat.as_deref(), 15, SRC_H5_FIRST).await {
+        let _ = self.post_api(http, api_base, "/aki/roleBox/akiBox/refreshData", &form, token, dc, bat.as_deref(), 10, sources).await;
+        let list_res = match self.post_api(http, api_base, "/aki/roleBox/akiBox/roleData", &form, token, dc, bat.as_deref(), 15, sources).await {
             Ok(r) => r,
             Err(e) => {
                 if let Some(mut calc_ok) = self.sync_via_h5_calculator(http, api_base, token, dc, &role).await {
@@ -766,7 +955,7 @@ impl KuroBbsConnector {
             let char_id = val_str(item.get("roleId").or_else(|| item.get("id"))).unwrap_or_default();
             if idx < 12 && !char_id.is_empty() {
                 let dform = build_rolebox_form(&role, &[("id", char_id.as_str()), ("channelId", "19"), ("countryCode", "1")]);
-                if let Ok(d_res) = self.post_api(http, api_base, "/aki/roleBox/akiBox/getRoleDetail", &dform, token, dc, bat.as_deref(), 12, SRC_H5_FIRST).await {
+                if let Ok(d_res) = self.post_api(http, api_base, "/aki/roleBox/akiBox/getRoleDetail", &dform, token, dc, bat.as_deref(), 12, sources).await {
                     if d_res.ok && d_res.code == Some(200) {
                         if let Some(Value::Object(d_map)) = parse_json_field(d_res.data.as_ref()) {
                             let mut merged = item.as_object().cloned().unwrap_or_default();

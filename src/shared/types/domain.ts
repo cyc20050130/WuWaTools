@@ -242,6 +242,11 @@ export interface GameInstallInfo {
 
 export interface KuroBbsStatus {
   hasToken: boolean; boundUid?: string; lastSyncAt?: string; endpoint: string; note: string
+  tokenMode?: 'app' | 'h5'
+}
+
+export interface KuroSmsResult {
+  success: boolean; needGeeTest: boolean; devCode?: string; message: string
 }
 
 export interface ImportProgressEvent {
@@ -355,6 +360,8 @@ export interface SolisApi {
   fetchKuroWidget: (uid?: string) => Promise<{ success: boolean; message: string; uid?: string; profileCreated?: boolean; widget?: KuroWidgetSummary }>
   importKuroWidgetJson: (uid: string, jsonText: string) => Promise<{ success: boolean; uid?: string; message: string; widget?: KuroWidgetSummary }>
   openKuroLoginWindow: (uid?: string) => Promise<{ success: boolean; message: string; hasToken?: boolean }>
+  sendKuroSmsCode: (mobile: string, devCode?: string) => Promise<KuroSmsResult>
+  loginKuroSmsCode: (params: { mobile: string; code: string; devCode?: string; uid?: string }) => Promise<{ success: boolean; message: string; hasToken?: boolean }>
   syncKuroResonators: (uid?: string) => Promise<KuroSyncResult>
   importKuroJsonPayload: (uid: string, jsonText: string) => Promise<KuroSyncResult>
 

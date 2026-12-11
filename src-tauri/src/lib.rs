@@ -146,6 +146,7 @@ pub fn run() {
             commands::import_gacha_text, commands::open_import_dialog, commands::export_gacha,
             commands::save_png_data_url, commands::copy_png_to_clipboard,
             commands::get_kuro_status, commands::save_kuro_token, commands::clear_kuro_token,
+            commands::send_kuro_sms_code, commands::login_kuro_sms_code,
             commands::fetch_kuro_widget, commands::import_kuro_widget_json, commands::open_kuro_login_window,
             commands::sync_kuro_resonators, commands::import_kuro_json_payload, commands::ocr_echo_screenshot,
             commands::get_all_resonator_art, commands::import_art_from_pixiv_or_url,

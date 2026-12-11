@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { DEFAULT_VERSION_WINDOWS, applyCatalogOverride, getCatalogMeta, getCatalogRevision } from '@shared/data/wuwaCatalog'
 import type {
   AppearanceSettings, BackupSyncResult, EchoItem, EchoWeightConfig, GameEnvironmentSnapshot, GameInstallInfo,
-  GitHubReleaseInfo, HotRulesBundle, ImportProgressEvent, ImportResult, KuroBbsStatus,
+  GitHubReleaseInfo, HotRulesBundle, ImportProgressEvent, ImportResult, KuroBbsStatus, KuroSmsResult,
   KuroWidgetSummary, PlannerInput, ProfileSummary, RemoteCatalogSyncResult, ResonatorArtEntry,
   ResonatorArtMap, ResonatorBuild, SnapshotMeta, UidProfile, UpdateDownloadProgress, ViewTab, WebDavStatus
 } from '@shared/types/domain'
@@ -98,6 +98,8 @@ interface SolisState {
   saveKuroToken: (params: { token: string; devCode?: string; uid?: string }) => Promise<void>
   clearKuroToken: () => Promise<void>
   openKuroLoginWindow: () => Promise<void>
+  sendKuroSmsCode: (mobile: string, devCode?: string) => Promise<KuroSmsResult | null>
+  loginKuroSmsCode: (mobile: string, code: string, devCode?: string) => Promise<boolean>
   fetchKuroWidget: () => Promise<void>
   importKuroWidgetJson: (jsonText: string) => Promise<void>
   syncKuroResonators: () => Promise<void>
@@ -493,6 +495,46 @@ export const useSolisStore = create<SolisState>((set, get) => {
       const res = await window.solisApi.importKuroJsonPayload(get().activeProfile?.uid ?? '', jsonText)
       if (res.success) { set({ kuroLastError: null }); await get().refreshActiveProfile(); get().pushToast('success', res.message) }
       else { set({ kuroLastError: res.message }); get().pushToast('error', res.message) }
+    },
+
+    sendKuroSmsCode: async (mobile, devCode) => {
+      if (!window.solisApi) { get().pushToast('info', '手机号验证码登录仅在桌面端可用'); return null }
+      try {
+        const res = await window.solisApi.sendKuroSmsCode(mobile.trim(), devCode)
+        get().pushToast(res.success ? 'success' : 'warning', res.message)
+        return res
+      } catch (err) {
+        get().pushToast('error', err instanceof Error ? err.message : String(err))
+        return null
+      }
+    },
+
+    loginKuroSmsCode: async (mobile, code, devCode) => {
+      if (!window.solisApi) { get().pushToast('info', '手机号验证码登录仅在桌面端可用'); return false }
+      try {
+        const res = await window.solisApi.loginKuroSmsCode({
+          mobile: mobile.trim(),
+          code: code.trim(),
+          devCode,
+          uid: get().activeProfile?.uid
+        })
+        if (res.success) {
+          set({ kuroLastError: null })
+          await get().refreshKuroStatus()
+          get().pushToast('success', res.message)
+          await get().fetchKuroWidget()
+          await get().syncKuroResonators()
+          return true
+        }
+        set({ kuroLastError: res.message })
+        get().pushToast('error', res.message)
+        return false
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        set({ kuroLastError: msg })
+        get().pushToast('error', msg)
+        return false
+      }
     },
 
     importArtFromPixivOrUrl: async (params) => {

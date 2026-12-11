@@ -1034,13 +1034,14 @@ describe('Property Suite 5: Static Architectural & Tauri v2 Security Invariants'
     expect(backupRsSrc).toContain('https')
     expect(backupRsSrc).toMatch(/kuroBbsToken|kuro_bbs_token|webdavPassword|webdav_password/i)
 
-    // 1-to-1 IPC command parity between renderer bridge and Tauri generate_handler![] (52 commands incl. P1 catalog + P2 OCR + P3 backup/WebDAV/tray)
+    // 1-to-1 IPC command parity between renderer bridge and Tauri generate_handler![] (54 commands incl. App SMS login)
     const invoked = [...new Set([...bridgeSrc.matchAll(/invoke(?:<[^>]+>)?\('([a-z0-9_]+)'/g)].map((m) => m[1]))]
-    expect(invoked.length).toBeGreaterThanOrEqual(52)
+    expect(invoked.length).toBeGreaterThanOrEqual(54)
     for (const cmd of [
       'get_catalog_override', 'sync_remote_catalog', 'ocr_echo_screenshot',
       'export_encrypted_backup', 'import_encrypted_backup', 'get_webdav_status',
-      'save_webdav_config', 'sync_webdav', 'test_waveplate_notification'
+      'save_webdav_config', 'sync_webdav', 'test_waveplate_notification',
+      'send_kuro_sms_code', 'login_kuro_sms_code'
     ]) {
       expect(invoked).toContain(cmd)
     }

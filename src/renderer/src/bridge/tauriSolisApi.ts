@@ -85,6 +85,8 @@ export function installTauriSolisApi(): void {
     fetchKuroWidget: (uid) => invoke('fetch_kuro_widget', { uid }),
     importKuroWidgetJson: (uid, jsonText) => invoke('import_kuro_widget_json', { uid, jsonText }),
     openKuroLoginWindow: (uid) => invoke('open_kuro_login_window', { uid }),
+    sendKuroSmsCode: (mobile, devCode) => invoke('send_kuro_sms_code', { mobile, devCode }),
+    loginKuroSmsCode: ({ mobile, code, devCode, uid }) => invoke('login_kuro_sms_code', { mobile, code, devCode, uid }),
     syncKuroResonators: (uid) => invoke('sync_kuro_resonators', { uid }),
     importKuroJsonPayload: (uid, jsonText) => invoke('import_kuro_json_payload', { uid, jsonText }),
 

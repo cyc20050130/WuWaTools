@@ -2861,3 +2861,165 @@ async fn prop_9_encrypted_backup_aead_and_webdav_sync() {
     assert_eq!(restored["profiles"][0]["uid"], "108880001");
     assert_eq!(restored["profiles"][0]["label"], "漂泊者·爱弥斯");
 }
+
+// ============================================================================
+// Suite 10: KuroBBS App SMS Login (source: "ios") & Full RoleBox Echo Sync
+// ============================================================================
+
+#[tokio::test]
+async fn prop_10_kuro_app_sms_login_and_ios_rolebox_echo_sync() {
+    use std::sync::Mutex;
+
+    let tmp = TempDirGuard::new("kuro_app_sms");
+    let vault = CredentialVault::new(tmp.path().to_path_buf());
+    let http = HttpClients::new();
+
+    // Invalid inputs rejected cleanly without calling network
+    let bad_phone = KuroBbsConnector.send_sms_code_with_base(&http, "12345", None, None, "http://127.0.0.1:1").await;
+    assert!(!bad_phone.success && !bad_phone.need_gee_test);
+    let bad_code = KuroBbsConnector
+        .login_with_sms_code_with_base(&http, &vault, "13800138000", "ab", None, None, "http://127.0.0.1:1")
+        .await;
+    assert!(!bad_code.success);
+
+    let seen_sources: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(Vec::new()));
+    let seen_c = Arc::clone(&seen_sources);
+    let captured_dc: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let dc_c = Arc::clone(&captured_dc);
+
+    let (base_url, handle) = spawn_mock_server(move |req| {
+        let src = req.headers.get("source").cloned().unwrap_or_default();
+        let dc_hdr = req.headers.get("devcode").cloned().unwrap_or_default();
+        seen_c.lock().unwrap().push((req.path.clone(), src.clone()));
+        let params: HashMap<String, String> = url::form_urlencoded::parse(req.body.as_bytes()).into_owned().collect();
+
+        if req.path == "/user/getSmsCode" {
+            assert_eq!(src, "ios", "getSmsCode must use source=ios");
+            assert!(!req.headers.contains_key("origin"), "ios must omit Origin");
+            assert!(!req.headers.contains_key("token"), "unauthenticated getSmsCode must omit empty token");
+            assert_eq!(dc_hdr.len(), 40, "devCode must be 40-char hex");
+            let gt = params.get("geeTestData").map(String::as_str).unwrap_or("");
+            if gt.is_empty() {
+                *dc_c.lock().unwrap() = Some(dc_hdr);
+                return MockHttpResponse::json(200, &json!({ "code": 200, "data": { "geeTest": true } }));
+            }
+            assert_eq!(Some(dc_hdr.as_str()), dc_c.lock().unwrap().as_deref());
+            return MockHttpResponse::json(200, &json!({ "code": 200, "data": { "geeTest": false } }));
+        }
+        if req.path == "/user/sdkLogin" {
+            assert_eq!(src, "ios", "sdkLogin must use source=ios");
+            assert!(!req.headers.contains_key("origin"), "ios must omit Origin");
+            assert_eq!(params.get("devCode").map(String::as_str), Some(dc_hdr.as_str()));
+            assert_eq!(Some(dc_hdr.as_str()), dc_c.lock().unwrap().as_deref());
+            return MockHttpResponse::json(
+                200,
+                &json!({
+                    "code": 200,
+                    "data": {
+                        "token": "app_ios_token_abcdef1234567890_valid",
+                        "userId": "77889900"
+                    }
+                }),
+            );
+        }
+        if req.path == "/user/role/findRoleList" {
+            assert_eq!(src, "ios", "App session must hit findRoleList with source=ios first");
+            return MockHttpResponse::json(
+                200,
+                &json!({
+                    "code": 200,
+                    "data": [{ "gameId": 3, "roleId": "109990001", "userId": "77889900", "serverId": "76402e5b20be2c39f095a152090afddc", "roleName": "漂泊者" }]
+                }),
+            );
+        }
+        if req.path == "/aki/roleBox/requestToken" {
+            assert_eq!(src, "ios", "App session must hit requestToken with source=ios first");
+            return MockHttpResponse::json(200, &json!({ "code": 200, "data": { "accessToken": "ios-bat-999" } }));
+        }
+        if req.path == "/aki/roleBox/akiBox/refreshData" {
+            assert_eq!(src, "ios");
+            return MockHttpResponse::json(200, &json!({ "code": 200, "data": true }));
+        }
+        if req.path == "/aki/roleBox/akiBox/roleData" {
+            assert_eq!(src, "ios", "App session must hit roleData with source=ios first");
+            assert_eq!(req.headers.get("b-at").map(String::as_str), Some("ios-bat-999"));
+            return MockHttpResponse::json(
+                200,
+                &json!({ "code": 200, "data": { "roleList": [{ "roleId": 1210, "roleName": "爱弥斯", "level": 90 }] } }),
+            );
+        }
+        if req.path == "/aki/roleBox/akiBox/getRoleDetail" {
+            assert_eq!(src, "ios", "App session must hit getRoleDetail with source=ios first");
+            return MockHttpResponse::json(
+                200,
+                &json!({
+                    "code": 200,
+                    "data": {
+                        "role": { "roleName": "爱弥斯", "level": 90, "chainUnlockNum": 2 },
+                        "weaponData": { "weapon": { "weaponName": "永远的启明星" }, "level": 90, "resonLevel": 1 },
+                        "phantomData": {
+                            "equipPhantomList": [
+                                {
+                                    "phantomProp": { "name": "星耀巨像", "cost": 4 },
+                                    "level": 25,
+                                    "fetterDetail": { "name": "长路启航之星" },
+                                    "mainProps": [{ "attributeName": "暴击伤害", "attributeValue": "44%" }],
+                                    "subProps": [
+                                        { "attributeName": "暴击", "attributeValue": "9.3%" },
+                                        { "attributeName": "暴击伤害", "attributeValue": "18.6%" }
+                                    ]
+                                }
+                            ]
+                        }
+                    }
+                }),
+            );
+        }
+        MockHttpResponse::json(404, &json!({}))
+    })
+    .await;
+
+    // 1. First getSmsCode triggers GeeTest and returns stable devCode
+    let r1 = KuroBbsConnector
+        .send_sms_code_with_base(&http, "13800138000", None, None, &base_url)
+        .await;
+    assert!(!r1.success && r1.need_gee_test, "expected need_gee_test=true: {r1:?}");
+    let dc = r1.dev_code.clone().expect("missing dev_code");
+    assert_eq!(dc.len(), 40);
+
+    // 2. Retrying getSmsCode with GeeTest validate payload + same devCode sends SMS!
+    let r2 = KuroBbsConnector
+        .send_sms_code_with_base(&http, "13800138000", Some(&dc), Some("{\"lot_number\":\"ok\"}"), &base_url)
+        .await;
+    assert!(r2.success && !r2.need_gee_test, "expected SMS sent: {r2:?}");
+
+    // 3. login_with_sms_code persists kuro_bbs_source = Some("ios") and sets status.token_mode = Some("app")
+    let login = KuroBbsConnector
+        .login_with_sms_code_with_base(&http, &vault, "13800138000", "654321", Some(&dc), None, &base_url)
+        .await;
+    assert!(login.success, "sdkLogin failed: {}", login.message);
+    let creds = vault.get_kuro_credentials();
+    assert_eq!(creds.kuro_bbs_source.as_deref(), Some("ios"));
+    assert_eq!(creds.kuro_bbs_dev_code.as_deref(), Some(dc.as_str()));
+    assert_eq!(creds.kuro_bbs_user_id.as_deref(), Some("77889900"));
+    let status = KuroBbsConnector.get_status(&vault);
+    assert!(status.has_token);
+    assert_eq!(status.token_mode.as_deref(), Some("app"));
+
+    // 4. Subsequent sync_resonators goes straight via source=ios -> requestToken -> roleData -> getRoleDetail with FULL Echoes + Substats!
+    let sync = KuroBbsConnector
+        .sync_resonators_with_base(&http, &vault, None, &base_url)
+        .await;
+    handle.abort();
+
+    assert!(sync.success, "App sync_resonators failed: {}", sync.message);
+    assert_eq!(sync.imported_echoes.len(), 1);
+    assert_eq!(sync.imported_echoes[0].sonata_set, "长路启航之星");
+    assert_eq!(sync.imported_echoes[0].substats.len(), 2);
+    assert_eq!(sync.imported_builds["aemeath"].resonance_chain, 2);
+    assert_eq!(sync.imported_builds["aemeath"].weapon_name, "永远的启明星");
+
+    // Verify ZERO H5 calls were attempted for this App session
+    let seen = seen_sources.lock().unwrap().clone();
+    assert!(seen.iter().all(|(_, s)| s == "ios"), "expected all calls to use source=ios, got: {seen:?}");
+}
