@@ -176,6 +176,20 @@ impl RemoteCatalogSyncResult {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct OcrEchoResult {
+    pub success: bool, pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")] pub raw_text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")] pub echo: Option<EchoItem>,
+    #[serde(skip_serializing_if = "Option::is_none")] pub confidence: Option<f64>,
+}
+impl OcrEchoResult {
+    pub fn err(message: impl Into<String>) -> Self {
+        Self { success: false, message: message.into(), raw_text: None, echo: None, confidence: None }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct GameGraphicsSettings {
     #[serde(skip_serializing_if = "Option::is_none")] pub resolution_x: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")] pub resolution_y: Option<u32>,

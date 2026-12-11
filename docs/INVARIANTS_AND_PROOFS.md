@@ -3,7 +3,7 @@
 > **Scope**: End-to-end performance engineering, formal verification of implicit invariants, concrete counterexample hunting, and deterministic property-based regression coverage across the TypeScript pure engines (`src/shared/*`), the Tauri v2 native Rust backend (`src-tauri/src/*`), and the renderer/CSS/WebGL layer (`src/renderer/*`).
 > **Architecture Evolution**: Electron baseline `560fa0c` (`v0.8.6-beta`) → Optimized Electron (`v0.9.0-beta`) → **Tauri v2 Native Rust (`v1.0.0-beta.1`)**.
 > **Verification Harnesses**:
-> - **TypeScript** (`tests/properties.test.ts`, `tests/benchmarks.test.ts`, plus 4 unit/contract suites): 6 files, **25 tests** (5 Mulberry32 seeded property suites with shrinking + static CSS/Shader/Rust-contract verification).
+> - **TypeScript** (`tests/properties.test.ts`, `tests/benchmarks.test.ts`, plus 4 unit/contract suites): 6 files, **28 tests** (5 Mulberry32 seeded property suites with shrinking — DP brute-force differential, `computeVersionBudget` monotonicity, Gacha conservation/radix, Echo monotonicity/Try-On/Top-$K$/5-echo Branch-and-Bound differential optimality, Catalog single-source schema & hot-reload idempotency + static CSS/Shader/Rust-contract verification).
 > - **Rust** (`src-tauri/src/proptests.rs`): **14 tests** (13 SplitMix64 seeded property suites — **3,700+ randomized trials** with shrinking, live local TCP HTTP/1.1 mock servers covering KuroBBS `10901`/`userId`/`web-static` & 3-tier updater rate-limit bypass, real Windows DPAPI, same-ms snapshot pruning verification, and 20 MB UTF-8/UTF-16LE log scans + 1 native microbenchmark suite).
 
 ---
@@ -28,6 +28,7 @@ All timings are **median wall-clock milliseconds** measured via `performance.now
 | **Echo Scoring** — `evaluateResonatorBuild` (200×, 5k inv) | `46.824 ms` | **`0.611 ms`** | **76.6×** | 327,332 evals/s | Early-exit 5-slot resolver (eliminates 5,000-entry `Map` alloc per call) |
 | **Echo Scoring** — `compareEmbryoTryOn` (200×, 5k inv) | `95.966 ms` | **`1.535 ms`** | **62.5×** | 130,293 diffs/s | Incremental 1-slot rescore reusing 4 unchanged slots (zero inventory copy) |
 | **Echo Scoring** — `scoreEchoItem` (5,000 echoes) | `9.205 ms` | **`2.010 ms`** | **4.6×** | 2.49M echoes/s | Binary tier lookup + `WeakMap` `maxTheoretical` + numeric rounding |
+| **Echo Scoring** — `solveOptimalEchoLoadout` (5,000 echoes, Cost $\le 12$) | *($\binom{5000}{5} \approx 2.6\times 10^{16}$)* | **`2.983 ms`** | **Exact Global** | 335 solves/s | Pigeonhole Dominance Pruning + 0-1 Knapsack UB + integer-tenth Branch-and-Bound |
 | **Catalog Lookups** — 150,000 `getResonator*`/`getWeapon*` | `3.528 ms` | **`2.029 ms`** | **1.7×** | 73.9M ops/s | Module-level $O(1)$ `Map` indices replacing `.find()` |
 
 ### 1.2 Native Rust Backend (`src-tauri/src/*`) vs Electron Node/JS Baseline
@@ -181,6 +182,30 @@ For any `perMachine` NSIS Windows installer whose embedded PE manifest declares 
 
 ---
 
+### Theorem 2.9 — Exact Global Optimality of Pigeonhole Dominance Pruning & Knapsack Branch-and-Bound (`solveOptimalEchoLoadout`)
+
+Let $\mathcal{I}$ be an echo inventory, $\mathcal{R}$ the resonator's recommended/preferred Sonata set(s), and $C_{\max} \in [0, 20]$ (default $12$). For any feasible subset $S \subseteq \mathcal{I}$ ($|S| \le 5$, $\sum_{e \in S} \text{cost}(e) \le C_{\max}$), represent each echo's score as an exact integer tenth $s_{10}(e) = \text{round}(10 \cdot \text{scoreEchoItem}(e, W).\text{score}) \in \mathbb{Z}_{\ge 0}$, define distinct-name Sonata counts $c(\sigma, S) = |\{\text{norm}(e.\text{name}) : e \in S,\; e.\text{sonataSet} = \sigma\}|$, and define the monotone set-bonus function:
+$$\text{bonus}_{10}(S) = \begin{cases} 180 & \exists \sigma \in \mathcal{R},\; c(\sigma, S) \ge 5 \\ 80 & \text{else if } |\{\sigma : c(\sigma, S) \ge 2\}| \ge 2 \\ 40 & \text{else if } \exists \sigma \in \mathcal{R},\; c(\sigma, S) \ge 2 \\ 0 & \text{otherwise.} \end{cases}$$
+The objective is $F(S) = \sum_{e \in S} s_{10}(e) + \text{bonus}_{10}(S) \in \mathbb{Z}_{\ge 0}$ (zero floating-point drift).
+
+**Part A (Pigeonhole Dominance Reduction).** Let $K_c = \min(5, \lfloor C_{\max}/c \rfloor)$ and construct the pruned candidate pool $\mathcal{C} \subseteq \mathcal{I}$ as the union of:
+1. $\text{GlobalTop}_{K_c}(c)$: the top $K_c$ highest-$s_{10}$ echoes of cost $c$ across all sets.
+2. $\text{Top}_5^{\text{distinct}}(c, \sigma)$ for every $\sigma \in \mathcal{R}$: the top $5$ highest-$s_{10}$ distinct-name representatives of `(cost = c, sonataSet = σ)`.
+3. $\text{Top}_2^{\text{distinct}}(c, \sigma)$ for every $\sigma \notin \mathcal{R}$: the top $2$ highest-$s_{10}$ distinct-name representatives of `(cost = c, sonataSet = σ)`.
+
+*Proof that $\max_{S \subseteq \mathcal{C}} F(S) = \max_{S \subseteq \mathcal{I}} F(S)$*: Let $S^* \subseteq \mathcal{I}$ maximize $F(S)$ and, among all maximizers, maximize $|S^* \cap \mathcal{C}|$. Suppose for contradiction $\exists e^* \in S^* \setminus \mathcal{C}$ of cost $c$ and set $\sigma$:
+- **Case 1 (Set-Neutral Role)**: Either $S^* \setminus \{e^*\}$ already contains an echo with the same `(σ, norm(name))`, or $\sigma \notin \mathcal{R}$ and $c(\sigma, S^* \setminus \{e^*\}) \ge 2$. Then removing $e^*$ does not reduce $\text{bonus}_{10}$ below what any cost-$c$ replacement yields. Since $|S^* \cap \text{cost}_c| \le K_c$ and $e^* \notin \text{GlobalTop}_{K_c}(c)$, by Pigeonhole there exists $e' \in \text{GlobalTop}_{K_c}(c) \setminus S^*$ with $s_{10}(e') \ge s_{10}(e^*)$. Replacing $e^* \to e'$ preserves feasibility, maintains or increases $\text{bonus}_{10}$ (by monotonicity), keeps $F(S') \ge F(S^*)$, and strictly increases $|S' \cap \mathcal{C}|$ — contradiction!
+- **Case 2 (Distinct-Name Set Role, $\sigma \in \mathcal{R}$)**: Since $|S^* \setminus \{e^*\}| \le 4$, at most $4$ names of set $\sigma$ (even across different costs!) appear in $S^* \setminus \{e^*\}$. Because $e^* \notin \text{Top}_5^{\text{distinct}}(c, \sigma)$ and all $5$ echoes in $\text{Top}_5^{\text{distinct}}(c, \sigma)$ have pairwise distinct names, by Pigeonhole at least one $e' \in \text{Top}_5^{\text{distinct}}(c, \sigma)$ has a name absent from $S^* \setminus \{e^*\}$ and satisfies $s_{10}(e') \ge s_{10}(e^*)$. Swapping $e^* \to e'$ preserves exact cost and $c(\sigma, \cdot)$ while strictly increasing $|S' \cap \mathcal{C}|$ — contradiction!
+- **Case 3 (Distinct-Name Set Role, $\sigma \notin \mathcal{R}$)**: $e^*$ is needed for $c(\sigma, S^*) = 2$, so $S^* \setminus \{e^*\}$ contains exactly $1$ other echo of set $\sigma$. Among the $2$ distinct-name representatives in $\text{Top}_2^{\text{distinct}}(c, \sigma)$, at most $1$ shares that name; the remaining $e'$ satisfies $s_{10}(e') \ge s_{10}(e^*)$ and preserves $c(\sigma, \cdot) = 2$ — contradiction!
+
+**Part B (Admissible Branch-and-Bound Pruning).** Define the suffix 0-1 knapsack DP table $\text{UB}[i][r][w] = \max\{\sum_{e \in T} s_{10}(e) : T \subseteq \mathcal{C}[i..N-1],\; |T| \le r,\; \text{cost}(T) \le w\}$, computed in $O(N \cdot 5 \cdot C_{\max})$ time. For any partial selection $S$ at index $i$ with $r = 5 - |S|$ slots and $w = C_{\max} - \text{cost}(S)$ remaining, every valid completion $T \subseteq \mathcal{C}[i..N-1]$ satisfies:
+$$F(S \cup T) = \sum_{e \in S} s_{10}(e) + \sum_{e \in T} s_{10}(e) + \text{bonus}_{10}(S \cup T) \le \sum_{e \in S} s_{10}(e) + \text{UB}[i][r][w] + \text{maxReachableBonus}_{10}(S, i, r).$$
+Hence pruning whenever the RHS $\le \text{bestScore}_{10}$ never discards a strictly better solution.
+
+*Verification*: Differentially verified across 50 randomized adversarial trials (10–14 echoes with frequent cross-cost duplicate names) against an independent exhaustive $\sum_{k=0}^5 \binom{N}{k}$ brute-force enumerator with **exact bit-for-bit `optimalScore === bruteBest`** (`tests/properties.test.ts` Suite 3), and solves 5,000-echo inventories in **`2.983 ms`** (`tests/benchmarks.test.ts`). $\blacksquare$
+
+---
+
 ## 3. Implicit Invariants Inventory & Proofs by Subsystem
 
 ### 3.1 DP Planner (`src/shared/engines/dpPlanner.ts`)
@@ -193,6 +218,7 @@ For any `perMachine` NSIS Windows installer whose embedded PE manifest declares 
 | **DP-4** | **Guarantee & Copy Monotonicity**: $P_{\text{guar}} \ge P_{50/50}$ and $P(c + 1, w) \le P(c, w)$. | $X_{50/50} = X_{\text{guar}} + Z$ ($Z \ge 0$ a.s.); extra copy adds independent $Y \ge 1$ a.s. **Proved.** |
 | **DP-5** | **Boundary Exactness**: $(c=w=0)\implies P=1$; $(p_c=79, g=\text{true}, c=1, w=0, B=1)\implies P=1$; $(B=0, c+w>0)\implies P=0$. | Direct evaluation: $F_{79} = [0, 1]$ and $\text{PMF}[0] = 0$ for $c + w > 0$. **Proved.** |
 | **DP-6** | **Adversarial Numeric Resilience**: `NaN`, `±Infinity`, negative inputs never throw, hang, or emit `NaN`. | `nonNegInt`/`nonNegNum` sanitization + `p + step <= p` guard. *(Fixed CE-1, CE-2, CE-3.)* **Proved.** |
+| **DP-7** | **Version Budget Monotonicity & Conservation**: `totalAstrites === sum(breakdown)`, `totalPulls === floor(totalAstrites/160) + existingTides`, monotone in `versionDays`/`existingAstrites`/`luniteSubscription`/`pioneerPodcast`/`towerStars`, `p50 <= p80 <= p90 <= p95`. | Non-negative linear accumulation + IFR/CDF monotonicity (`computeVersionBudget`). Verified across 150 randomized trials (`tests/properties.test.ts` Suite 1). **Proved.** |
 
 ### 3.2 Gacha Analytics (`src/shared/engines/gachaAnalytics.ts`)
 
@@ -213,7 +239,8 @@ For any `perMachine` NSIS Windows installer whose embedded PE manifest declares 
 | **ES-2** | **Substat & Weight Monotonicity**: $v_1 \le v_2 \implies S(v_1) \le S(v_2)$; $w_1 \le w_2 \implies S(w_1) \le S(w_2)$. | Composition of non-decreasing clamping, non-negative multiplication, and monotone rounding. **Proved.** |
 | **ES-3** | **Theoretical Ceiling**: For $\le 5$ distinct substats with $0 \le v_s \le T^{\max}_{k_s}$, $\text{score} \le \text{maxTheoretical} + 0.1$. | Each $u_s \le 12.2$; sum of $\le 5$ clamped weights $\le$ top-5 clamped weights (`computeMaxTheoretical`). *(Fixed CE-10.)* **Proved.** |
 | **ES-4** | **Embryo Try-On Exactness**: `deltaX === round1(candidate.X - current.X)` and same-ID candidate updates always use `candidateEcho`. | Direct slot substitution `nextEq[safeSlot] = candidateEcho` without stale inventory lookup. *(Fixed CE-9.)* **Proved.** |
-| **ES-5** | **Top-$K$ Ordering & Limit Safety**: Non-increasing scores, length $\le \max(0, \lfloor\text{limit}\rfloor)$, exact match with brute force. | Theorem 2.3 + `Math.max(0, Math.floor(limit))` guard *(fixed CE-11)*. **Proved.** |
+| **ES-5** | **Top-$K$ Ordering & Limit Safety**: Non-increasing scores, length $\le \max(0, \lfloor\text{limit}\rfloor)$, exact match with brute force (including after runtime catalog hot-reload!). | Theorem 2.3 + `Math.max(0, Math.floor(limit))` guard *(fixed CE-11)* + `syncCatalogCache()` revision sync *(fixed CE-18)*. **Proved.** |
+| **ES-6** | **Optimal 5-Echo Global Exactness & Distinct-Name Sonata Rule**: `solveOptimalEchoLoadout` matches exhaustive $\sum_{k=0}^5\binom{N}{k}$ brute force bit-for-bit, enforces `totalCost <= maxCost`, and counts duplicate echo names at most once per Sonata set. | Theorem 2.9 (Pigeonhole Dominance + Knapsack UB + integer-tenth Branch-and-Bound). Differentially verified across 50 adversarial trials (`tests/properties.test.ts` Suite 3). **Proved.** |
 
 ### 3.4 Rust Storage, DPAPI, ArtCache & HTTP (`src-tauri/src/{storage,http}.rs`)
 
@@ -237,11 +264,11 @@ For any `perMachine` NSIS Windows installer whose embedded PE manifest declares 
 
 ---
 
-## 4. Complete Counterexample Ledger (33 Uncovered & Resolved)
+## 4. Complete Counterexample Ledger (34 Uncovered & Resolved)
 
 Every counterexample below was discovered by probing the codebase against our formal invariants, then fixed and locked behind deterministic property tests in `tests/properties.test.ts` and `src-tauri/src/proptests.rs`.
 
-### 4.1 Part A — TypeScript Engines & Electron Baseline (`560fa0c` → `v0.9.0-beta`, 17 Counterexamples)
+### 4.1 Part A — TypeScript Engines & Shared Layer (`560fa0c` → `v1.1.0`, 18 Counterexamples)
 
 | # | File | Broken Invariant | Minimal Counterexample | Resolution & Owner |
 |---|---|---|---|---|
@@ -262,6 +289,7 @@ Every counterexample below was discovered by probing the codebase against our fo
 | **CE-15** | `src/main/index.ts` | Offline import idempotency (`KB-1`) | Offline JSON import prepended echoes without replacing old `kuro_*` echoes (duplicates on re-import) | Enabled idempotent `kuro_*` replacement (`reliability-craft`) |
 | **CE-16** | `kuroBbsConnector.ts` | Timestamp safety (`KB-1`) | `refreshTimeStamp > 8.64e15` threw `RangeError: Invalid time value` | Clamped `|tsMs| <= 8.64e15` with safe fallback (`reliability-craft`) |
 | **CE-17** | `updateConnector.ts` | Pre-release ordering (`UP-1`) | `isNewerVersion('0.8.6-beta.2', '0.8.6-beta.1')` returned `false`; `+build-1` misread as pre-release | Stripped `+build` before `-` & full SemVer 2.0.0 pre-release ordering (`reliability-craft`) |
+| **CE-18** | `echoScoring.ts` | Hot-reload cache coherency (`ES-5`) | Module-load `FIVE_STAR_RES`, `W_MATRIX`, and fixed-length `RAW_RES` became stale (dropping newly added 5★ resonators) after `applyCatalogOverride(...)` mutated `RESONATOR_CATALOG` at runtime | Added `getCatalogRevision()` + `syncCatalogCache()` lazy rebuild in `scoreEchoItem` & `rankAccountTopEchoes`, locked via 60-trial hot-reload property test (`perf-prover`) |
 
 ### 4.2 Part B — Tauri v2 Native Rust Backend Audit (`v1.0.0-beta.1` → `v1.0.0-beta.4`, 16 Counterexamples)
 

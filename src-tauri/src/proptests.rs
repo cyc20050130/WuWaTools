@@ -2528,3 +2528,168 @@ async fn prop_7_catalog_single_source_and_remote_hot_reload() {
     assert_eq!(recovered.resonator_count(), base_count);
     assert_eq!(recovered.match_resonator("爱弥斯").unwrap().id, "aemeath");
 }
+
+// ============================================================================
+// Suite 8: Zero-Dependency Bilingual Echo OCR Parser & Fuzz Safety
+// ============================================================================
+
+#[test]
+fn prop_8_echo_ocr_parser_bilingual_and_fuzz() {
+    use crate::connectors::echo_ocr::parse_echo_ocr_text;
+
+    // 1. Realistic CN Cost-4 Lv25 Echo screenshot (with fixed 2nd ATK 150 + 5 substats incl. % vs flat disambiguation)
+    let cn_cost4 = "\
+角
+COST 4
++25
+浮星祛暗
+暴击 22.0%
+攻击 150
+暴击 9.3%
+暴击伤害 18.6%
+攻击 9.4%
+攻击 40
+共鸣技能伤害加成 10.1%
+";
+    let p_cn4 = parse_echo_ocr_text(cn_cost4);
+    assert_eq!(p_cn4.echo.name, "角");
+    assert_eq!(p_cn4.echo.cost, 4);
+    assert_eq!(p_cn4.echo.level, 25);
+    assert_eq!(p_cn4.echo.sonata_set, "浮星祛暗");
+    assert_eq!(p_cn4.echo.main_stat_key, "crit_rate");
+    assert!((p_cn4.echo.main_stat_value - 22.0).abs() < 1e-6);
+    assert_eq!(p_cn4.echo.substats.len(), 5);
+    let cn4_keys: Vec<&str> = p_cn4.echo.substats.iter().map(|s| s.key.as_str()).collect();
+    assert_eq!(cn4_keys, vec!["crit_rate", "crit_dmg", "atk_pct", "atk_flat", "skill_dmg"]);
+    assert_eq!(p_cn4.echo.note.as_deref(), Some("ocr"));
+    assert!(p_cn4.echo.id.starts_with("ocr_"));
+    assert!(p_cn4.confidence >= 0.99);
+
+    // 2. Realistic Global EN Cost-3 Lv25 Echo screenshot (two-column split-line OCR output!)
+    let en_cost3 = "\
+Capitaneus
+Cost 3
++25
+Windward Pilgrimage
+Aero DMG Bonus
+30.0%
+ATK
+100
+Crit. Rate
+8.7%
+Crit. DMG
+17.4%
+HP
+10.1%
+Basic Attack DMG Bonus
+9.4%
+Energy Regen
+10.0%
+";
+    let p_en3 = parse_echo_ocr_text(en_cost3);
+    assert_eq!(p_en3.echo.cost, 3);
+    assert_eq!(p_en3.echo.level, 25);
+    assert_eq!(p_en3.echo.sonata_set, "愿戴荣光之旅");
+    assert_eq!(p_en3.echo.main_stat_key, "aero_dmg");
+    assert!((p_en3.echo.main_stat_value - 30.0).abs() < 1e-6);
+    let en3_keys: Vec<&str> = p_en3.echo.substats.iter().map(|s| s.key.as_str()).collect();
+    assert_eq!(en3_keys, vec!["crit_rate", "crit_dmg", "hp_pct", "basic_dmg", "energy_regen"]);
+    assert!(p_en3.confidence >= 0.99);
+
+    // 3. Global EN Cost-1 Lv25 Echo (with fixed HP 2,280 skipped, keeping flat HP 390 + DEF 50 substats)
+    let en_cost1 = "\
+Whisperin Core
+COST 1
++25
+Trailblazing Star
+ATK 18.0%
+HP 2,280
+Crit. Rate 7.5%
+Crit. DMG 15.0%
+HP 390
+DEF 50
+Resonance Liberation DMG Bonus 8.6%
+";
+    let p_en1 = parse_echo_ocr_text(en_cost1);
+    assert_eq!(p_en1.echo.cost, 1);
+    assert_eq!(p_en1.echo.sonata_set, "长路启航之星");
+    assert_eq!(p_en1.echo.main_stat_key, "atk_pct");
+    assert!((p_en1.echo.main_stat_value - 18.0).abs() < 1e-6);
+    let en1_keys: Vec<&str> = p_en1.echo.substats.iter().map(|s| s.key.as_str()).collect();
+    assert_eq!(en1_keys, vec!["crit_rate", "crit_dmg", "hp_flat", "def_flat", "liberation_dmg"]);
+
+    // 4. Cropped CN screenshot omitting COST & fixed 2nd stat: cost inferred from Crit DMG main stat, flat ATK 40 kept!
+    let cropped = "暴击伤害 44%\n攻击 40\n生命 8.6%\n重击伤害加成 9.4%\n";
+    let p_crop = parse_echo_ocr_text(cropped);
+    assert_eq!(p_crop.echo.cost, 4);
+    assert_eq!(p_crop.echo.main_stat_key, "crit_dmg");
+    let crop_keys: Vec<&str> = p_crop.echo.substats.iter().map(|s| s.key.as_str()).collect();
+    assert_eq!(crop_keys, vec!["atk_flat", "hp_pct", "heavy_dmg"]);
+
+    // 4b. Actual Windows WinRT OcrEngine spaced-CJK + spaced-decimal output!
+    let winrt_raw = "COST 4\n+ 25\n浮 星 祛 暗\n暴 击 22 ． 0 ％\n攻 击 1 50\n暴 击 伤 害 1 8 ． 6 ％\n共 鸣 效 率 1 0 ． 0 ％\n";
+    let p_winrt = parse_echo_ocr_text(winrt_raw);
+    assert_eq!(p_winrt.echo.cost, 4);
+    assert_eq!(p_winrt.echo.level, 25);
+    assert_eq!(p_winrt.echo.sonata_set, "浮星祛暗");
+    assert_eq!(p_winrt.echo.main_stat_key, "crit_rate");
+    assert!((p_winrt.echo.main_stat_value - 22.0).abs() < 1e-6);
+    assert_eq!(p_winrt.echo.substats.len(), 2);
+    assert_eq!(p_winrt.echo.substats[0].key, "crit_dmg");
+    assert!((p_winrt.echo.substats[0].value - 18.6).abs() < 1e-6);
+    assert_eq!(p_winrt.echo.substats[1].key, "energy_regen");
+    assert!((p_winrt.echo.substats[1].value - 10.0).abs() < 1e-6);
+
+    // 5. 200-trial randomized noisy/corrupt Unicode OCR fuzzing
+    let fuzz_tokens = [
+        "暴击", "暴击伤害", "攻击", "生命", "防御", "共鸣效率", "气动伤害加成",
+        "Crit. Rate", "Crit. DMG", "ATK", "HP", "DEF", "COST", "1", "3", "4", "99",
+        "+25", "+999", "0%", "NaN", "Infinity", "22.0%", "2,280", "150", "40",
+        "浮星祛暗", "Eternal Radiance", "🔥💀\0\r\n", "：％＋，", "   ", "99999999%",
+    ];
+    for_all(
+        "parse_echo_ocr_text fuzz safety & bounded invariants",
+        200,
+        8001,
+        |rng, _| {
+            let line_count = rng.range_usize(0, 18);
+            let mut text = String::new();
+            for _ in 0..line_count {
+                let parts = rng.range_usize(1, 4);
+                for p in 0..parts {
+                    if p > 0 {
+                        text.push(' ');
+                    }
+                    text.push_str(rng.pick(&fuzz_tokens));
+                }
+                text.push('\n');
+            }
+            text
+        },
+        |raw, _| {
+            let res = parse_echo_ocr_text(raw);
+            if !matches!(res.echo.cost, 1 | 3 | 4) {
+                return Err(format!("invalid cost: {}", res.echo.cost));
+            }
+            if res.echo.level > 25 {
+                return Err(format!("level out of bounds: {}", res.echo.level));
+            }
+            if res.echo.substats.len() > 5 {
+                return Err(format!("too many substats: {}", res.echo.substats.len()));
+            }
+            if !res.echo.main_stat_value.is_finite() || res.echo.main_stat_value <= 0.0 {
+                return Err(format!("invalid main_stat_value: {}", res.echo.main_stat_value));
+            }
+            for s in &res.echo.substats {
+                if !s.value.is_finite() || s.value <= 0.0 {
+                    return Err(format!("invalid substat value: {s:?}"));
+                }
+            }
+            if !res.confidence.is_finite() || !(0.0..=1.0).contains(&res.confidence) {
+                return Err(format!("confidence out of [0,1]: {}", res.confidence));
+            }
+            Ok(())
+        },
+        no_shrink,
+    );
+}

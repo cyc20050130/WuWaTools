@@ -1,7 +1,8 @@
 import { RESONATOR_CATALOG, SUBSTAT_META, getCatalogRevision, getResonatorById, getWeaponByName, makeWeights } from '../data/wuwaCatalog'
 import type {
   BuildScoreReport, DiagnosticWarning, EchoGrade, EchoItem, EchoItemScore, EchoSubstat,
-  EchoWeightConfig, EmbryoTryOnDiff, ResonatorBuild, ResonatorMeta, SubstatEvaluation, SubstatKey, TopEchoRankingItem
+  EchoWeightConfig, EmbryoTryOnDiff, OptimalLoadoutOptions, OptimalLoadoutResult,
+  ResonatorBuild, ResonatorMeta, SubstatEvaluation, SubstatKey, TopEchoRankingItem
 } from '../types/domain'
 
 const SUBSTAT_SCORE_UNIT = 12.2
@@ -346,4 +347,428 @@ export function rankAccountTopEchoes(
 
 export function getSubstatTierOptions(key: SubstatKey): number[] {
   return SUBSTAT_META[key].tiers
+}
+
+// ============================================================================
+// P2: Exact Cost-Constrained 5-Echo Branch-and-Bound Solver + Expected DPS Index
+// ============================================================================
+
+const SET_BONUS_REC_5PC_10 = 180 // +18.0
+const SET_BONUS_2PC_2PC_10 = 80  // +8.0
+const SET_BONUS_REC_2PC_10 = 40  // +4.0
+
+function normEchoName(name: string): string {
+  return name.trim().toLowerCase()
+}
+
+/**
+ * Counts active Sonata sets using real Wuthering Waves distinct-echo-name rules:
+ * duplicate echoes with the same name only count once toward their Sonata set.
+ */
+export function computeDistinctActiveSets(
+  echoes: readonly EchoItem[]
+): { name: string; count: number; bonus: '5pc' | '2pc' | 'none' }[] {
+  const seenPerSet = new Map<string, Set<string>>()
+  for (let i = 0; i < echoes.length; i++) {
+    const e = echoes[i]
+    if (!e || !e.sonataSet) continue
+    let names = seenPerSet.get(e.sonataSet)
+    if (!names) { names = new Set(); seenPerSet.set(e.sonataSet, names) }
+    names.add(normEchoName(e.name) || `__unnamed_${e.id}`)
+  }
+  return Array.from(seenPerSet.entries())
+    .map(([name, names]) => {
+      const count = names.size
+      return { name, count, bonus: (count >= 5 ? '5pc' : count >= 2 ? '2pc' : 'none') as '5pc' | '2pc' | 'none' }
+    })
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+}
+
+function evalSetBonus10FromActive(
+  activeSets: readonly { name: string; count: number; bonus: '5pc' | '2pc' | 'none' }[],
+  recSetNames: ReadonlySet<string>
+): number {
+  let num2pc = 0, hasRec2pc = false
+  for (let i = 0; i < activeSets.length; i++) {
+    const s = activeSets[i]
+    const isRec = recSetNames.has(s.name)
+    if (isRec && s.count >= 5) return SET_BONUS_REC_5PC_10
+    if (s.count >= 2) {
+      num2pc++
+      if (isRec) hasRec2pc = true
+    }
+  }
+  if (num2pc >= 2) return SET_BONUS_2PC_2PC_10
+  if (hasRec2pc) return SET_BONUS_REC_2PC_10
+  return 0
+}
+
+/**
+ * Computes Expected Relative DPS Multiplier:
+ * (1 + clamp(cr, 0, 1) * (cd - 1)) * (1 + scalePct / 100) * (1 + dmgBonus / 100)
+ */
+export function computeExpectedDpsIndex(
+  meta: ResonatorMeta,
+  echoes: readonly EchoItem[],
+  weaponName?: string,
+  preferredSet?: string
+): number {
+  const wm = getWeaponByName(weaponName ?? meta.signatureWeapon ?? '')
+  const scalePctKey = `${meta.scalingStat}_pct`
+  const scaleFlatKey = `${meta.scalingStat}_flat`
+  const elemDmgKey = `${meta.element}_dmg`
+  const flatDivisor = meta.scalingStat === 'hp' ? 150 : meta.scalingStat === 'def' ? 12 : 9
+
+  let cr = meta.baseCritRate + (wm?.substatKey === 'crit_rate' ? wm.substatValue : 0)
+  let cd = meta.baseCritDmg + (wm?.substatKey === 'crit_dmg' ? wm.substatValue : 0)
+  let scalePct = wm?.substatKey === scalePctKey ? wm.substatValue : 0
+  let dmgBonus = 0
+
+  for (let i = 0; i < echoes.length; i++) {
+    const e = echoes[i]
+    if (!e) continue
+    const mv = Number.isFinite(e.mainStatValue) && e.mainStatValue > 0 ? e.mainStatValue : 0
+    if (e.mainStatKey === 'crit_rate') cr += mv
+    else if (e.mainStatKey === 'crit_dmg') cd += mv
+    else if (e.mainStatKey === scalePctKey) scalePct += mv
+    else if (e.mainStatKey === elemDmgKey) dmgBonus += mv
+    for (let j = 0; j < e.substats.length; j++) {
+      const s = e.substats[j]
+      if (!Number.isFinite(s.value) || s.value <= 0) continue
+      if (s.key === 'crit_rate') cr += s.value
+      else if (s.key === 'crit_dmg') cd += s.value
+      else if (s.key === scalePctKey) scalePct += s.value
+      else if (s.key === scaleFlatKey) scalePct += s.value / flatDivisor
+      else if (s.key === meta.primaryDmgType) dmgBonus += s.value
+    }
+  }
+
+  const recSetNames = new Set(preferredSet ? [preferredSet] : meta.recommendedSets)
+  const activeSets = computeDistinctActiveSets(echoes)
+  const setBonus10 = evalSetBonus10FromActive(activeSets, recSetNames)
+  if (setBonus10 >= SET_BONUS_REC_5PC_10) dmgBonus += 30
+  else if (setBonus10 >= SET_BONUS_2PC_2PC_10) dmgBonus += 20
+  else if (setBonus10 >= SET_BONUS_REC_2PC_10) dmgBonus += 10
+
+  const crFrac = Math.max(0, Math.min(1, cr / 100))
+  const cdMult = Math.max(1, cd / 100)
+  const dps = (1 + crFrac * (cdMult - 1)) * (1 + Math.max(0, scalePct) / 100) * (1 + Math.max(0, dmgBonus) / 100)
+  return Math.round(dps * 1000) / 1000
+}
+
+/**
+ * Exact Cost-Constrained (<= maxCost, default 12) 5-Echo Branch-and-Bound Loadout Solver.
+ * Guarantees exact global optimal score under distinct-name Sonata counting via
+ * Pigeonhole Dominance Pruning + 0-1 Knapsack Upper Bound + Tight Set-Bonus Bound.
+ */
+export function solveOptimalEchoLoadout(
+  resonatorId: string,
+  inventory: EchoItem[],
+  options?: OptimalLoadoutOptions
+): OptimalLoadoutResult {
+  const t0 = performance.now()
+  syncCatalogCache()
+  const meta = getResonatorById(resonatorId) ?? RESONATOR_CATALOG[0]
+  const weights: EchoWeightConfig = options?.customWeights
+    ? makeWeights({ ...meta.defaultWeights, ...options.customWeights })
+    : meta.defaultWeights
+  const maxCost = Number.isFinite(options?.maxCost) ? Math.max(0, Math.min(20, Math.floor(options!.maxCost!))) : 12
+  const allowOthers = options?.allowEquippedByOthers ?? true
+  const recSetNames = new Set(options?.preferredSet?.trim() ? [options.preferredSet.trim()] : meta.recommendedSets)
+
+  // Evaluate current equipped loadout baseline
+  const curEquipped: EchoItem[] = []
+  if (options?.currentEquippedIds && options.currentEquippedIds.length > 0) {
+    const resolved = resolveEquipped(options.currentEquippedIds, inventory)
+    for (const e of resolved) if (e) curEquipped.push(e)
+  }
+  const curActiveSets = computeDistinctActiveSets(curEquipped)
+  let curRaw10 = 0
+  for (const e of curEquipped) curRaw10 += Math.round(scoreEchoItem(e, weights).score * 10)
+  const currentScore10 = curRaw10 + evalSetBonus10FromActive(curActiveSets, recSetNames)
+  const currentScore = currentScore10 / 10
+  const currentDpsIndex = computeExpectedDpsIndex(meta, curEquipped, options?.weaponName, options?.preferredSet)
+
+  if (inventory.length === 0 || maxCost === 0) {
+    return {
+      resonatorId: meta.id, selectedEchoes: [], selectedIds: [], totalCost: 0, activeSets: [],
+      setBonusScore: 0, currentScore, optimalScore: 0, scoreDelta: r1(-currentScore),
+      currentDpsIndex, optimalDpsIndex: computeExpectedDpsIndex(meta, [], options?.weaponName, options?.preferredSet),
+      dpsGainPct: 0, computeTimeMs: r2(performance.now() - t0)
+    }
+  }
+
+  // Step 1: Filter eligible echoes & zero-alloc exact integer-tenth scoring (bit-for-bit identical to scoreEchoItem)
+  interface ScoredCand {
+    echo: EchoItem; cost: number; s10: number; setId: number; nameId: number; isRec: boolean
+  }
+  const wVec = new Float64Array(13)
+  for (let k = 0; k < 13; k++) wVec[k] = clampW(weights[SUBSTAT_KEYS[k]])
+
+  const setNameToId = new Map<string, number>()
+  const setIsRec: boolean[] = []
+  const setNameMaps: Map<string, number>[] = []
+  let nextNameId = 0
+  const allScored: ScoredCand[] = []
+
+  for (let i = 0; i < inventory.length; i++) {
+    const e = inventory[i]
+    if (!e || e.cost <= 0 || e.cost > maxCost) continue
+    if (!allowOthers && e.equippedBy && e.equippedBy !== meta.id) continue
+    const subs = e.substats
+    let rawSum = 0
+    for (let s = 0; s < subs.length; s++) {
+      const kIdx = KEY_IDX[subs[s].key]
+      if (kIdx === undefined) continue
+      const w = wVec[kIdx]
+      if (w === 0) continue
+      const v = subs[s].value, maxT = MAX_TIERS[kIdx]
+      const ratio = Number.isFinite(v) && maxT > 0 ? (v <= 0 ? 0 : v / maxT >= 1.05 ? 1.05 : v / maxT) : 0
+      rawSum += r2(ratio * w * SUBSTAT_SCORE_UNIT)
+    }
+    const s10 = Math.round(r1(rawSum) * 10)
+    const sonata = e.sonataSet || ''
+    let setId = setNameToId.get(sonata)
+    let nameMap: Map<string, number>
+    if (setId === undefined) {
+      setId = setNameToId.size
+      setNameToId.set(sonata, setId)
+      setIsRec.push(recSetNames.has(sonata))
+      nameMap = new Map()
+      setNameMaps.push(nameMap)
+    } else {
+      nameMap = setNameMaps[setId]
+    }
+    const normN = normEchoName(e.name) || `__unnamed_${e.id}`
+    let nameId = nameMap.get(normN)
+    if (nameId === undefined) { nameId = nextNameId++; nameMap.set(normN, nameId) }
+    allScored.push({ echo: e, cost: e.cost, s10, setId, nameId, isRec: setIsRec[setId] })
+  }
+
+  if (allScored.length === 0) {
+    const optDps = computeExpectedDpsIndex(meta, [], options?.weaponName, options?.preferredSet)
+    return {
+      resonatorId: meta.id, selectedEchoes: [], selectedIds: [], totalCost: 0, activeSets: [],
+      setBonusScore: 0, currentScore, optimalScore: 0, scoreDelta: r1(-currentScore),
+      currentDpsIndex, optimalDpsIndex: optDps,
+      dpsGainPct: currentDpsIndex > 0 ? r1(((optDps - currentDpsIndex) / currentDpsIndex) * 100) : 0,
+      computeTimeMs: r2(performance.now() - t0)
+    }
+  }
+
+  // Sort globally descending by s10 (tie-break by lower cost)
+  allScored.sort((a, b) => b.s10 - a.s10 || a.cost - b.cost)
+
+  // Step 2: Provably Exact Pigeonhole Dominance Pruning (zero string allocations, flat typed arrays)
+  // Keeps union of:
+  //  (a) Global top-K_c echoes per cost (free fillers, K_c = min(5, floor(maxCost/c)))
+  //  (b) Top-5 distinct-name representatives per (cost, recommendedSet)
+  //  (c) Top-2 distinct-name representatives per (cost, nonRecommendedSet)
+  const cands: ScoredCand[] = []
+  const costStride = maxCost + 1
+  const globalCostCount = new Uint8Array(costStride)
+  const seenCostName = new Uint8Array(nextNameId * costStride)
+  const perCostSetDistinct = new Uint8Array(setIsRec.length * costStride)
+
+  for (let i = 0; i < allScored.length; i++) {
+    const c = allScored[i]
+    let keep = false
+    const kCost = Math.min(5, Math.floor(maxCost / c.cost))
+    if (globalCostCount[c.cost] < kCost) {
+      globalCostCount[c.cost]++
+      keep = true
+    }
+    const cnIdx = c.nameId * costStride + c.cost
+    if (seenCostName[cnIdx] === 0) {
+      seenCostName[cnIdx] = 1
+      const csIdx = c.setId * costStride + c.cost
+      const cap = c.isRec ? 5 : 2
+      if (perCostSetDistinct[csIdx] < cap) {
+        perCostSetDistinct[csIdx]++
+        keep = true
+      }
+    }
+    if (keep) cands.push(c)
+  }
+
+  const N = cands.length
+  const numSets = setIsRec.length
+  const numNames = nextNameId
+
+  // Step 3: Exact 0-1 Knapsack Suffix Upper Bound Table UB[idx][remSlots][remCost]
+  const strideC = maxCost + 1
+  const strideS = 6 * strideC
+  const UB = new Int32Array((N + 1) * strideS)
+  for (let i = N - 1; i >= 0; i--) {
+    const c = cands[i].cost, v = cands[i].s10
+    const curBase = i * strideS, nxtBase = (i + 1) * strideS
+    for (let s = 1; s <= 5; s++) {
+      const sOff = s * strideC, prevSOff = (s - 1) * strideC
+      for (let w = 0; w <= maxCost; w++) {
+        let best = UB[nxtBase + sOff + w]
+        if (w >= c) {
+          const take = v + UB[nxtBase + prevSOff + (w - c)]
+          if (take > best) best = take
+        }
+        UB[curBase + sOff + w] = best
+      }
+    }
+  }
+
+  // Also precompute per-set remaining count from suffix [i..N) for tight set-bonus upper bound
+  const remRecAvail = new Int16Array((N + 1) * numSets)
+  for (let i = N - 1; i >= 0; i--) {
+    const base = i * numSets, nxt = (i + 1) * numSets
+    for (let s = 0; s < numSets; s++) remRecAvail[base + s] = remRecAvail[nxt + s]
+    remRecAvail[base + cands[i].setId]++
+  }
+
+  // Step 4: Branch-and-Bound DFS with exact pruning
+  let bestScore10 = -1
+  let bestPick: number[] = []
+  const curPick = new Int32Array(5)
+  const setCount = new Int8Array(numSets)
+  const nameRef = new Int8Array(numNames)
+
+  let curNum2pc = 0
+  let curRec2pc = 0
+  let curRec5pc = 0
+
+  function currentBonus10(): number {
+    if (curRec5pc > 0) return SET_BONUS_REC_5PC_10
+    if (curNum2pc >= 2) return SET_BONUS_2PC_2PC_10
+    if (curRec2pc > 0) return SET_BONUS_REC_2PC_10
+    return 0
+  }
+
+  function maxReachableBonus10(idx: number, remSlots: number): number {
+    if (curRec5pc > 0) return SET_BONUS_REC_5PC_10
+    if (remSlots === 0) return currentBonus10()
+    const base = idx * numSets
+    // Can any recommended set reach 5 distinct echoes?
+    let canRec2 = curRec2pc > 0
+    for (let s = 0; s < numSets; s++) {
+      if (!setIsRec[s]) continue
+      const avail = remRecAvail[base + s]
+      const maxC = setCount[s] + (avail < remSlots ? avail : remSlots)
+      if (maxC >= 5) return SET_BONUS_REC_5PC_10
+      if (maxC >= 2) canRec2 = true
+    }
+    if (curNum2pc >= 2) return SET_BONUS_2PC_2PC_10
+    if (curNum2pc === 1) {
+      if (remSlots >= 2) return SET_BONUS_2PC_2PC_10
+      // With 1 slot left, need an existing set with count == 1 that has >=1 remaining candidate
+      for (let s = 0; s < numSets; s++) {
+        if (setCount[s] === 1 && remRecAvail[base + s] > 0) return SET_BONUS_2PC_2PC_10
+      }
+      return canRec2 ? SET_BONUS_REC_2PC_10 : 0
+    }
+    // curNum2pc === 0: need 2 sets to reach 2pc
+    let singleSetsWithAvail = 0
+    for (let s = 0; s < numSets; s++) {
+      if (setCount[s] === 1 && remRecAvail[base + s] > 0) singleSetsWithAvail++
+    }
+    const minSlotsFor2x2 = singleSetsWithAvail >= 2 ? 2 : singleSetsWithAvail === 1 ? 3 : 4
+    if (remSlots >= minSlotsFor2x2) return SET_BONUS_2PC_2PC_10
+    return canRec2 ? SET_BONUS_REC_2PC_10 : 0
+  }
+
+  // Greedy warm-start: (1) pure best-score feasible subset + (2) best recommended-set feasible subset
+  const seedFromIndices = (list: number[]): void => {
+    let remC = maxCost, raw10 = 0
+    const chosen: number[] = []
+    for (const idx of list) {
+      if (chosen.length === 5) break
+      if (cands[idx].cost <= remC) {
+        remC -= cands[idx].cost
+        raw10 += cands[idx].s10
+        chosen.push(idx)
+      }
+    }
+    const active = computeDistinctActiveSets(chosen.map((k) => cands[k].echo))
+    const tot = raw10 + evalSetBonus10FromActive(active, recSetNames)
+    if (tot > bestScore10) { bestScore10 = tot; bestPick = chosen }
+  }
+  seedFromIndices(Array.from({ length: N }, (_, i) => i))
+  for (let s = 0; s < numSets; s++) {
+    if (!setIsRec[s]) continue
+    const recFirst: number[] = []
+    const seenN = new Set<number>()
+    for (let i = 0; i < N; i++) {
+      if (cands[i].setId === s && !seenN.has(cands[i].nameId)) { seenN.add(cands[i].nameId); recFirst.push(i) }
+    }
+    seedFromIndices(recFirst)
+  }
+
+  function dfs(idx: number, picked: number, remCost: number, curRaw10: number): void {
+    const curTot = curRaw10 + currentBonus10()
+    if (curTot > bestScore10) {
+      bestScore10 = curTot
+      bestPick = Array.from(curPick.subarray(0, picked))
+    }
+    const remSlots = 5 - picked
+    if (remSlots === 0 || idx >= N || remCost === 0) return
+
+    const maxUb = curRaw10 + UB[idx * strideS + remSlots * strideC + remCost] + maxReachableBonus10(idx, remSlots)
+    if (maxUb <= bestScore10) return
+
+    for (let i = idx; i < N; i++) {
+      const c = cands[i]
+      if (c.cost > remCost) continue
+      // Branch upper bound check starting at i
+      if (curRaw10 + UB[i * strideS + remSlots * strideC + remCost] + maxReachableBonus10(i, remSlots) <= bestScore10) {
+        return
+      }
+      // Include cands[i]
+      curPick[picked] = i
+      const nid = c.nameId, sid = c.setId
+      const prevNameRef = nameRef[nid]
+      nameRef[nid] = prevNameRef + 1
+      let incSet = false
+      if (prevNameRef === 0) {
+        incSet = true
+        const nextCnt = setCount[sid] + 1
+        setCount[sid] = nextCnt
+        if (nextCnt === 2) { curNum2pc++; if (c.isRec) curRec2pc++ }
+        else if (nextCnt === 5 && c.isRec) curRec5pc++
+      }
+
+      dfs(i + 1, picked + 1, remCost - c.cost, curRaw10 + c.s10)
+
+      // Backtrack
+      nameRef[nid] = prevNameRef
+      if (incSet) {
+        const prevCnt = setCount[sid]
+        setCount[sid] = prevCnt - 1
+        if (prevCnt === 2) { curNum2pc--; if (c.isRec) curRec2pc-- }
+        else if (prevCnt === 5 && c.isRec) curRec5pc--
+      }
+    }
+  }
+
+  dfs(0, 0, maxCost, 0)
+
+  const selectedEchoes = bestPick.map((k) => cands[k].echo).sort((a, b) => b.cost - a.cost)
+  const totalCost = selectedEchoes.reduce((s, e) => s + e.cost, 0)
+  const activeSets = computeDistinctActiveSets(selectedEchoes)
+  const setBonusScore = evalSetBonus10FromActive(activeSets, recSetNames) / 10
+  const optimalScore = bestScore10 / 10
+  const optimalDpsIndex = computeExpectedDpsIndex(meta, selectedEchoes, options?.weaponName, options?.preferredSet)
+  const dpsGainPct = currentDpsIndex > 0 ? r1(((optimalDpsIndex - currentDpsIndex) / currentDpsIndex) * 100) : 0
+
+  return {
+    resonatorId: meta.id,
+    selectedEchoes,
+    selectedIds: selectedEchoes.map((e) => e.id),
+    totalCost,
+    activeSets,
+    setBonusScore,
+    currentScore,
+    optimalScore,
+    scoreDelta: r1(optimalScore - currentScore),
+    currentDpsIndex,
+    optimalDpsIndex,
+    dpsGainPct,
+    computeTimeMs: r2(performance.now() - t0)
+  }
 }

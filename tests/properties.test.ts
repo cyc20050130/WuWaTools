@@ -17,13 +17,15 @@ import {
   getWeaponByName,
   makeWeights
 } from '../src/shared/data/wuwaCatalog'
-import { computeExactDPPlanner } from '../src/shared/engines/dpPlanner'
+import { computeExactDPPlanner, computeVersionBudget } from '../src/shared/engines/dpPlanner'
 import {
   compareEmbryoTryOn,
+  computeDistinctActiveSets,
   evaluateResonatorBuild,
   evaluateSubstat,
   rankAccountTopEchoes,
-  scoreEchoItem
+  scoreEchoItem,
+  solveOptimalEchoLoadout
 } from '../src/shared/engines/echoScoring'
 import {
   analyzeGachaRecords,
@@ -334,6 +336,79 @@ describe('Property Suite 1: DP Planner Mathematical Axioms & Reference Proof', (
     }
     expect(getWuWaFiveStarRateAtPull(Number.NaN)).toBe(0)
   })
+
+  it('proves computeVersionBudget breakdown exactness, monotonicity & NaN/Infinity resilience (150 trials)', () => {
+    forAll(
+      'computeVersionBudget monotonicity & bounds',
+      150,
+      5003,
+      (rng) => ({
+        existingAstrites: rng.int(0, 30000),
+        existingRadiantTides: rng.int(0, 40),
+        existingForgingTides: rng.int(0, 20),
+        versionDays: rng.int(0, 60),
+        dailyActivity: rng.bool(),
+        luniteSubscription: rng.bool(),
+        pioneerPodcast: rng.bool(),
+        towerStars: rng.int(0, 30),
+        whimperingWastesAstrites: rng.int(0, 1600),
+        eventsAndExplorationAstrites: rng.int(0, 10000),
+        targetCopies: rng.int(0, 4),
+        targetWeaponCopies: rng.int(0, 2),
+        currentPity: rng.int(0, 79),
+        currentWeaponPity: rng.int(0, 79),
+        isGuaranteed: rng.bool(),
+        bannerType: rng.pick(['character', 'weapon'] as const),
+        extraDays: rng.int(1, 21),
+        extraAstrites: rng.int(160, 4800),
+        extraStars: rng.int(0, 15)
+      }),
+      (s) => {
+        const base = computeVersionBudget(s)
+        const bd = base.breakdown
+        expect(base.totalAstrites).toBe(bd.daily + bd.lunite + bd.podcast + bd.endgame + bd.events + bd.existing)
+        expect(base.totalPulls).toBe(Math.floor(base.totalAstrites / 160) + base.existingTidePulls)
+        expect(base.dpSummary.targetSuccessProbability).toBeGreaterThanOrEqual(0)
+        expect(base.dpSummary.targetSuccessProbability).toBeLessThanOrEqual(1)
+        expect(base.dpSummary.p50).toBeLessThanOrEqual(base.dpSummary.p80)
+        expect(base.dpSummary.p80).toBeLessThanOrEqual(base.dpSummary.p90)
+        expect(base.dpSummary.p90).toBeLessThanOrEqual(base.dpSummary.p95)
+        expect(Number.isFinite(base.dpSummary.expectedPulls)).toBe(true)
+
+        // Monotonicity in versionDays
+        const moreDays = computeVersionBudget({ ...s, versionDays: s.versionDays + s.extraDays })
+        expect(moreDays.totalAstrites).toBeGreaterThanOrEqual(base.totalAstrites)
+        expect(moreDays.totalPulls).toBeGreaterThanOrEqual(base.totalPulls)
+        expect(moreDays.dpSummary.targetSuccessProbability).toBeGreaterThanOrEqual(base.dpSummary.targetSuccessProbability)
+
+        // Monotonicity in existingAstrites
+        const moreAst = computeVersionBudget({ ...s, existingAstrites: s.existingAstrites + s.extraAstrites })
+        expect(moreAst.totalPulls).toBeGreaterThanOrEqual(base.totalPulls)
+        expect(moreAst.dpSummary.targetSuccessProbability).toBeGreaterThanOrEqual(base.dpSummary.targetSuccessProbability)
+
+        // Monotonicity in Lunite Subscription & Pioneer Podcast
+        const withSubs = computeVersionBudget({ ...s, luniteSubscription: true, pioneerPodcast: true })
+        const withoutSubs = computeVersionBudget({ ...s, luniteSubscription: false, pioneerPodcast: false })
+        expect(withSubs.totalAstrites).toBeGreaterThanOrEqual(withoutSubs.totalAstrites)
+        expect(withSubs.dpSummary.targetSuccessProbability).toBeGreaterThanOrEqual(withoutSubs.dpSummary.targetSuccessProbability)
+
+        // Monotonicity in Tower stars
+        const moreStars = computeVersionBudget({ ...s, towerStars: Math.min(30, s.towerStars + s.extraStars) })
+        expect(moreStars.totalAstrites).toBeGreaterThanOrEqual(base.totalAstrites)
+      }
+    )
+
+    // Adversarial NaN/Infinity/negative inputs must never throw or leak NaN
+    const adv = computeVersionBudget({
+      existingAstrites: Number.NaN, existingRadiantTides: -5, existingForgingTides: Number.POSITIVE_INFINITY,
+      versionDays: -10, dailyActivity: true, luniteSubscription: true, pioneerPodcast: false,
+      towerStars: Number.NaN, whimperingWastesAstrites: -100, eventsAndExplorationAstrites: Number.NEGATIVE_INFINITY,
+      targetCopies: 1, currentPity: 999, isGuaranteed: false, bannerType: 'character'
+    })
+    expect(Number.isFinite(adv.totalAstrites)).toBe(true)
+    expect(adv.totalPulls).toBe(0)
+    expect(Number.isFinite(adv.dpSummary.targetSuccessProbability)).toBe(true)
+  })
 })
 
 // ============================================================================
@@ -542,6 +617,108 @@ describe('Property Suite 3: Echo Scoring Monotonicity, Bounds & Top-K Parity', (
         }
       }
     )
+  })
+
+  it('differentially proves solveOptimalEchoLoadout matches exhaustive C(N,5) brute force with distinct-name Sonata counting (50 trials)', () => {
+    forAll(
+      'solveOptimalEchoLoadout exact global optimality',
+      50,
+      7003,
+      (rng) => {
+        const meta = rng.pick(RESONATOR_CATALOG)
+        const n = rng.int(10, 14)
+        const maxCost = rng.pick([10, 12])
+        const preferredSet = rng.bool(0.4) ? rng.pick(meta.recommendedSets) : undefined
+        // Deliberately use a small echo name pool + small set pool so duplicate names (including across different costs!) trigger frequently
+        const setPool = [
+          ...meta.recommendedSets,
+          SONATA_SETS[0],
+          SONATA_SETS[1],
+          SONATA_SETS[2]
+        ]
+        const namePool = ['声骸甲', '声骸乙', '声骸丙', '声骸丁', '声骸戊', '声骸己', '声骸庚']
+        const inv: EchoItem[] = Array.from({ length: n }, (_, i) => ({
+          ...genEchoItem(rng, `opt_${i}`),
+          name: rng.pick(namePool),
+          sonataSet: rng.pick(setPool)
+        }))
+        const currentEquippedIds = inv.slice(0, 5).map((e) => e.id)
+        return { meta, inv, maxCost, preferredSet, currentEquippedIds }
+      },
+      ({ meta, inv, maxCost, preferredSet, currentEquippedIds }) => {
+        const res = solveOptimalEchoLoadout(meta.id, inv, {
+          maxCost,
+          preferredSet,
+          currentEquippedIds
+        })
+
+        // Feasibility invariants
+        expect(res.selectedEchoes.length).toBeLessThanOrEqual(5)
+        expect(res.totalCost).toBeLessThanOrEqual(maxCost)
+        expect(res.selectedEchoes.reduce((s, e) => s + e.cost, 0)).toBe(res.totalCost)
+        expect(Number.isFinite(res.optimalDpsIndex)).toBe(true)
+        expect(res.optimalDpsIndex).toBeGreaterThan(0)
+        expect(res.scoreDelta).toBe(Math.round((res.optimalScore - res.currentScore) * 10) / 10)
+
+        // Independent exhaustive brute-force enumerator over all subsets of size <= 5 with sum(cost) <= maxCost
+        const recSets = new Set(preferredSet ? [preferredSet] : meta.recommendedSets)
+        const s10 = inv.map((e) => Math.round(scoreEchoItem(e, meta.defaultWeights).score * 10))
+
+        const evalSubset10 = (idxs: number[]): number => {
+          let raw = 0
+          const bySet = new Map<string, Set<string>>()
+          for (const k of idxs) {
+            raw += s10[k]
+            const e = inv[k]
+            let names = bySet.get(e.sonataSet)
+            if (!names) { names = new Set(); bySet.set(e.sonataSet, names) }
+            names.add(e.name.trim().toLowerCase())
+          }
+          let num2pc = 0, hasRec2pc = false, bonus = 0
+          for (const [sn, names] of bySet) {
+            const cnt = names.size
+            const isRec = recSets.has(sn)
+            if (isRec && cnt >= 5) { bonus = 180; break }
+            if (cnt >= 2) { num2pc++; if (isRec) hasRec2pc = true }
+          }
+          if (bonus === 0) bonus = num2pc >= 2 ? 80 : hasRec2pc ? 40 : 0
+          return raw + bonus
+        }
+
+        let bruteBest10 = 0
+        const chosen: number[] = []
+        const bruteDfs = (start: number, remCost: number): void => {
+          const val = evalSubset10(chosen)
+          if (val > bruteBest10) bruteBest10 = val
+          if (chosen.length === 5) return
+          for (let i = start; i < inv.length; i++) {
+            if (inv[i].cost <= remCost) {
+              chosen.push(i)
+              bruteDfs(i + 1, remCost - inv[i].cost)
+              chosen.pop()
+            }
+          }
+        }
+        bruteDfs(0, maxCost)
+
+        // Exact global optimality parity!
+        expect(res.optimalScore).toBe(bruteBest10 / 10)
+
+        // Distinct-name Sonata counting invariant
+        const expectedSets = computeDistinctActiveSets(res.selectedEchoes)
+        expect(res.activeSets).toEqual(expectedSets)
+      }
+    )
+
+    // Explicit duplicate-name test: 5 echoes of the SAME set with identical name count as only 1 (NOT 5pc!)
+    const dupEchoes: EchoItem[] = Array.from({ length: 5 }, (_, i) => ({
+      id: `dup_${i}`, name: '相同声骸名', cost: 1, level: 25,
+      sonataSet: '愿戴荣光之旅', mainStatKey: 'hp_pct', mainStatValue: 22.8,
+      substats: [{ key: 'crit_rate', value: 10.5 }, { key: 'crit_dmg', value: 21.0 }]
+    }))
+    const dupRes = solveOptimalEchoLoadout('cartethyia', dupEchoes)
+    expect(dupRes.activeSets).toEqual([{ name: '愿戴荣光之旅', count: 1, bonus: 'none' }])
+    expect(dupRes.setBonusScore).toBe(0)
   })
 })
 
@@ -769,7 +946,7 @@ describe('Property Suite 5: Static Architectural & Tauri v2 Security Invariants'
     expect(src).toContain('document.hidden')
   })
 
-  it('verifies Tauri v2 Rust backend security, single-source catalog decoupling & 45-command parity', () => {
+  it('verifies Tauri v2 Rust backend security, single-source catalog decoupling & 46-command parity', () => {
     const tauriRoot = path.resolve(__dirname, '../src-tauri/src')
     const commandsSrc = fs.readFileSync(path.join(tauriRoot, 'commands.rs'), 'utf-8')
     const httpSrc = fs.readFileSync(path.join(tauriRoot, 'http.rs'), 'utf-8')
@@ -828,11 +1005,12 @@ describe('Property Suite 5: Static Architectural & Tauri v2 Security Invariants'
     const catalogRsSrc = fs.readFileSync(catalogRsPath, 'utf-8')
     expect(catalogRsSrc).toContain('include_str!("../../../src/shared/data/catalog.json")')
 
-    // 1-to-1 IPC command parity between renderer bridge and Tauri generate_handler![] (45 commands incl. P1 catalog hot-update)
+    // 1-to-1 IPC command parity between renderer bridge and Tauri generate_handler![] (46 commands incl. P1 catalog + P2 OCR)
     const invoked = [...new Set([...bridgeSrc.matchAll(/invoke(?:<[^>]+>)?\('([a-z0-9_]+)'/g)].map((m) => m[1]))]
-    expect(invoked.length).toBeGreaterThanOrEqual(45)
+    expect(invoked.length).toBeGreaterThanOrEqual(46)
     expect(invoked).toContain('get_catalog_override')
     expect(invoked).toContain('sync_remote_catalog')
+    expect(invoked).toContain('ocr_echo_screenshot')
     for (const cmd of invoked) {
       expect(libSrc).toContain(cmd)
     }

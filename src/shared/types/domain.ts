@@ -139,6 +139,56 @@ export interface TopEchoRankingItem {
   score: number; grade: EchoGrade; evaluation: EchoItemScore
 }
 
+export interface OptimalLoadoutOptions {
+  customWeights?: Partial<Record<SubstatKey, number>>
+  currentEquippedIds?: (string | null)[]
+  preferredSet?: string
+  maxCost?: number
+  allowEquippedByOthers?: boolean
+  weaponName?: string
+}
+
+export interface OptimalLoadoutResult {
+  resonatorId: string
+  selectedEchoes: EchoItem[]
+  selectedIds: string[]
+  totalCost: number
+  activeSets: { name: string; count: number; bonus: '5pc' | '2pc' | 'none' }[]
+  setBonusScore: number
+  currentScore: number
+  optimalScore: number
+  scoreDelta: number
+  currentDpsIndex: number
+  optimalDpsIndex: number
+  dpsGainPct: number
+  computeTimeMs: number
+}
+
+export interface OcrEchoResult {
+  success: boolean; message: string; rawText?: string; echo?: EchoItem; confidence?: number
+}
+
+export interface VersionBudgetInput {
+  existingAstrites: number; existingRadiantTides: number; existingForgingTides: number
+  versionDays: number; dailyActivity: boolean; luniteSubscription: boolean; pioneerPodcast: boolean
+  towerStars: number; whimperingWastesAstrites: number; eventsAndExplorationAstrites: number
+  targetCopies: number; currentPity: number; isGuaranteed: boolean; bannerType: 'character' | 'weapon'
+  targetWeaponCopies?: number; currentWeaponPity?: number
+}
+
+export interface VersionBudgetBreakdown {
+  daily: number; lunite: number; podcast: number; endgame: number; events: number; existing: number
+}
+
+export interface VersionBudgetSummary {
+  breakdown: VersionBudgetBreakdown
+  totalAstrites: number; existingTidePulls: number; astritePulls: number; totalPulls: number
+  dpSummary: {
+    targetSuccessProbability: number; expectedPulls: number
+    p50: number; p80: number; p90: number; p95: number; cdfCurve: PlannerCdfPoint[]
+  }
+}
+
 export interface SyncedResonatorSummary { id: string; name: string; level: number; chain: number; element: WuWaElement }
 
 export interface UidProfile {
@@ -272,6 +322,7 @@ export interface SolisApi {
 
   getCatalogOverride: () => Promise<CatalogBundle | null>
   syncRemoteCatalog: (customUrl?: string) => Promise<RemoteCatalogSyncResult>
+  ocrEchoScreenshot: () => Promise<OcrEchoResult>
 
   discoverGameInstalls: () => Promise<GameInstallInfo[]>
   pickGameDirectory: () => Promise<GameInstallInfo | null>

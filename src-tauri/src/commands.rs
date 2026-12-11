@@ -11,8 +11,8 @@ use crate::models::{
     ConnectorDescriptor, DeleteProfileResponse, ExportFormat, FileResult, GameEnvironmentSnapshot,
     GameInstallInfo, GitHubReleaseInfo, HotRulesBundle, ImportProgressEvent, ImportResult,
     KuroBbsStatus, KuroLoginResult, KuroSyncResult, KuroWidgetResponse, ListProfilesResponse,
-    RemoteCatalogSyncResult, ResonatorArtMap, SaveProfileResponse, ServerRegion, SnapshotMeta,
-    UidProfile, UpdateDownloadProgress,
+    OcrEchoResult, RemoteCatalogSyncResult, ResonatorArtMap, SaveProfileResponse, ServerRegion,
+    SnapshotMeta, UidProfile, UpdateDownloadProgress,
 };
 use crate::storage::{sanitize_uid_input, ArtCache, CredentialVault, ProfileStore};
 use base64::Engine;
@@ -577,6 +577,22 @@ pub fn import_kuro_json_payload(state: State<'_, AppState>, uid: String, json_te
         }
     }
     res
+}
+
+#[tauri::command]
+pub async fn ocr_echo_screenshot() -> OcrEchoResult {
+    let Some(h) = rfd::AsyncFileDialog::new()
+        .set_title("选择声骸属性截图（支持简中 / 国际服英文）")
+        .add_filter("图片文件", &["png", "jpg", "jpeg", "webp", "bmp"])
+        .pick_file()
+        .await
+    else {
+        return OcrEchoResult::err("已取消选择声骸截图。");
+    };
+    let path = h.path().to_path_buf();
+    tokio::task::spawn_blocking(move || crate::connectors::echo_ocr::ocr_echo_from_image(&path))
+        .await
+        .unwrap_or_else(|_| OcrEchoResult::err("OCR 后台任务异常中断。"))
 }
 
 // --- Resonator Art Cache, GitHub Releases Updater & Shell ---

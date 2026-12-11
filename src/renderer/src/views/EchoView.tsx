@@ -2,8 +2,8 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { motion, AnimatePresence } from 'motion/react'
 import {
-  AlertTriangle, ArrowRight, CheckCircle2, CloudDownload, Edit3, ImagePlus,
-  Plus, RefreshCw, RotateCcw, Scale, Sliders, Sparkles, Trash2, Trophy, X, Zap
+  AlertTriangle, ArrowRight, CheckCircle2, CloudDownload, Edit3, ImagePlus, Loader2,
+  Plus, RefreshCw, RotateCcw, Scale, ScanLine, Sliders, Sparkles, Trash2, Trophy, Wand2, X, Zap
 } from 'lucide-react'
 import { EchoEnhanceSimulatorModal } from '@renderer/components/effects/EchoEnhanceSimulatorModal'
 import { ElementSigil } from '@renderer/components/wuwa/WuWaEmblems'
@@ -14,8 +14,8 @@ import {
   ELEMENT_LABELS, MAIN_STAT_LABELS, RESONATOR_CATALOG, SONATA_SETS,
   SUBSTAT_META, WEAPON_CATALOG, getResonatorById
 } from '@shared/data/wuwaCatalog'
-import { compareEmbryoTryOn, evaluateResonatorBuild, rankAccountTopEchoes, scoreEchoItem } from '@shared/engines/echoScoring'
-import type { EchoCost, EchoItem, EchoItemScore, EchoSubstat, EchoWeightConfig, MainStatKey, ResonatorBuild, SubstatKey } from '@shared/types/domain'
+import { compareEmbryoTryOn, evaluateResonatorBuild, rankAccountTopEchoes, scoreEchoItem, solveOptimalEchoLoadout } from '@shared/engines/echoScoring'
+import type { EchoCost, EchoItem, EchoItemScore, EchoSubstat, EchoWeightConfig, MainStatKey, OptimalLoadoutResult, ResonatorBuild, SubstatKey } from '@shared/types/domain'
 import { GRADE_COLORS, SegmentedPills, TIER_COLORS, getRollTierPill } from './viewHelpers'
 
 type LabTab = null | 'tryon' | 'top20' | 'weights' | 'kuro'
@@ -127,10 +127,14 @@ export function EchoView() {
   const [candSort, setCandSort] = useState<'score' | 'cost'>('score')
   const [top20Scope, setTop20Scope] = useState<'global' | 'current'>('global')
   const [top20Cost, setTop20Cost] = useState<0 | EchoCost>(0)
-  const [editing, setEditing] = useState<{ echo: EchoItem; equipSlotIndex?: number } | null>(null)
+  const [editing, setEditing] = useState<{ echo: EchoItem; equipSlotIndex?: number; ocrConfidence?: number } | null>(null)
   const [enhanceOpen, setEnhanceOpen] = useState(false)
   const [tokenInput, setTokenInput] = useState('')
   const [syncingKuro, setSyncingKuro] = useState(false)
+  const [optimalResult, setOptimalResult] = useState<OptimalLoadoutResult | null>(null)
+  const [ocrScanning, setOcrScanning] = useState(false)
+
+  useEffect(() => { setOptimalResult(null) }, [selectedResonatorId])
 
   useEffect(() => {
     if (!editing) return
@@ -237,6 +241,41 @@ export function EchoView() {
     pushToast('success', `已换装 ${selectedCand.name}`)
   }
 
+  const handleSolveOptimal = () => {
+    if (inventory.length === 0) { pushToast('info', '仓库暂无声骸，请先同步库街区或录入声骸'); return }
+    const res = solveOptimalEchoLoadout(meta.id, inventory, {
+      customWeights: weights,
+      currentEquippedIds: currentBuild.equippedEchoIds.filter((x): x is string => Boolean(x)),
+      maxCost: 12,
+      allowEquippedByOthers: true
+    })
+    setOptimalResult(res)
+  }
+
+  const handleApplyOptimal = async () => {
+    if (!optimalResult) return
+    const nextIds: (string | null)[] = [0, 1, 2, 3, 4].map((i) => optimalResult.selectedIds[i] ?? null)
+    await updateResonatorBuild(meta.id, (prev) => ({ ...prev, equippedEchoIds: nextIds }))
+    setOptimalResult(null)
+    pushToast('success', `已应用最优配装（COST ${optimalResult.totalCost}/12 · ${optimalResult.optimalScore.toFixed(1)} 分）`)
+  }
+
+  const handleOcrEcho = async () => {
+    if (!window.solisApi?.ocrEchoScreenshot) { pushToast('info', '截图 OCR 仅在桌面端可用'); return }
+    if (ocrScanning) return
+    setOcrScanning(true)
+    try {
+      const res = await window.solisApi.ocrEchoScreenshot()
+      if (res.success && res.echo) {
+        const emptySlot = currentBuild.equippedEchoIds.findIndex((id) => !id)
+        setEditing({ echo: res.echo, equipSlotIndex: emptySlot >= 0 ? emptySlot : undefined, ocrConfidence: res.confidence })
+        pushToast('success', res.message)
+      } else if (!res.message.includes('取消')) {
+        pushToast('warning', res.message)
+      }
+    } finally { setOcrScanning(false) }
+  }
+
   const elem = ELEMENT_LABELS[meta.element] ?? { label: '气动', color: '#34d399' }
   const visual = resolveResonatorVisual(meta.id, artMap, skinMap)
   const issues = report.diagnostics.filter((d) => d.severity !== 'ok')
@@ -263,20 +302,81 @@ export function EchoView() {
           </select>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {kuroStats.echoes > 0 && (
-            <span className="hidden items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 font-mono-num text-[11px] tabular-nums text-emerald-300 lg:flex">
+            <span className="hidden items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 font-mono-num text-[11px] tabular-nums text-emerald-300 xl:flex">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />库街区 {kuroStats.resonators} 角色 · {kuroStats.echoes} 声骸
             </span>
           )}
-          <button onClick={() => setEnhanceOpen(true)} className="flex items-center gap-1.5 rounded-full border border-[var(--solis-border)] bg-[var(--solis-accent-soft)] px-3.5 py-1.5 text-xs font-semibold text-[var(--solis-accent)] transition hover:brightness-110">
+          <button onClick={handleSolveOptimal} className="flex items-center gap-1.5 rounded-full border border-[var(--solis-secondary)]/45 bg-[var(--solis-secondary)]/10 px-3 py-1.5 text-xs font-semibold text-[var(--solis-secondary)] transition hover:brightness-110">
+            <Wand2 className="h-3.5 w-3.5" /> 一键最优配装
+          </button>
+          <button onClick={() => setEnhanceOpen(true)} className="flex items-center gap-1.5 rounded-full border border-[var(--solis-border)] bg-[var(--solis-accent-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--solis-accent)] transition hover:brightness-110">
             <Zap className="h-3.5 w-3.5" /> 调谐模拟
+          </button>
+          <button disabled={ocrScanning} onClick={() => void handleOcrEcho()} className="flex items-center gap-1.5 rounded-full border border-[var(--solis-border-subtle)] bg-white/[0.05] px-3 py-1.5 text-xs font-semibold text-[var(--solis-text)] transition hover:border-[var(--solis-border)] disabled:opacity-50">
+            {ocrScanning ? <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--solis-accent)]" /> : <ScanLine className="h-3.5 w-3.5 text-[var(--solis-accent)]" />}
+            {ocrScanning ? '识别中...' : '截图 OCR'}
           </button>
           <button onClick={() => openNewEditor()} className="solis-btn flex items-center gap-1 bg-[var(--solis-accent)] px-3.5 py-1.5 text-xs font-semibold text-black">
             <Plus className="h-3.5 w-3.5" /> 录入
           </button>
         </div>
       </div>
+
+      <AnimatePresence>
+        {optimalResult && (
+          <motion.div initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={SOLIS_SPRINGS.snappy} className="solis-card border-[var(--solis-secondary)]/45 p-4 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="flex items-center gap-1.5 font-bold text-[var(--solis-secondary)]"><Wand2 className="h-4 w-4" />最优配装方案 · {meta.name}</span>
+                <span className="font-mono-num rounded-full border border-[var(--solis-border-subtle)] bg-black/25 px-2.5 py-0.5 text-[11px] tabular-nums">COST {optimalResult.totalCost}/12</span>
+                {optimalResult.activeSets.filter((s) => s.bonus !== 'none').map((s) => (
+                  <span key={s.name} className="rounded-full border border-[var(--solis-border)] bg-[var(--solis-accent-soft)] px-2.5 py-0.5 text-[11px] text-[var(--solis-accent)]">
+                    {s.name} {s.bonus === '5pc' ? '5件' : '2件'}
+                  </span>
+                ))}
+                <span className="font-mono-num text-[10px] text-[var(--solis-text-dim)] tabular-nums">{optimalResult.computeTimeMs.toFixed(1)} ms</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button onClick={() => void handleApplyOptimal()} className="solis-btn bg-[var(--solis-secondary)] px-3.5 py-1.5 font-bold text-black hover:brightness-110">应用最优配装</button>
+                <button aria-label="关闭最优配装" onClick={() => setOptimalResult(null)} className="rounded-lg p-1 text-[var(--solis-text-muted)] hover:bg-white/10"><X className="h-4 w-4" /></button>
+              </div>
+            </div>
+
+            <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-12">
+              <div className="flex items-center gap-4 rounded-xl border border-[var(--solis-border-subtle)] bg-black/20 px-4 py-2.5 font-mono-num tabular-nums lg:col-span-4">
+                <div>
+                  <div className="text-[10px] text-[var(--solis-text-dim)]">总评分对比</div>
+                  <div className="mt-0.5 flex items-center gap-1.5 text-sm font-bold">
+                    <span className="text-[var(--solis-text-muted)]">{optimalResult.currentScore.toFixed(1)}</span>
+                    <ArrowRight className="h-3.5 w-3.5 text-[var(--solis-accent)]" />
+                    <span className="text-[var(--solis-accent)]">{optimalResult.optimalScore.toFixed(1)}</span>
+                    <span className={`text-xs ${optimalResult.scoreDelta >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                      ({optimalResult.scoreDelta >= 0 ? '+' : ''}{optimalResult.scoreDelta.toFixed(1)})
+                    </span>
+                  </div>
+                </div>
+                <div className="ml-auto text-right">
+                  <div className="text-[10px] text-[var(--solis-text-dim)]">期望伤害预估</div>
+                  <div className={`mt-0.5 text-sm font-black ${optimalResult.dpsGainPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                    {optimalResult.dpsGainPct >= 0 ? '+' : ''}{optimalResult.dpsGainPct.toFixed(1)}%
+                  </div>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 lg:col-span-8">
+                {optimalResult.selectedEchoes.map((e, i) => (
+                  <div key={`${e.id}_${i}`} className="flex items-center gap-1.5 rounded-lg border border-[var(--solis-border-subtle)] bg-white/[0.04] px-2.5 py-1.5">
+                    <span className="font-mono-num text-[10px] font-bold text-[var(--solis-accent)]">C{e.cost}</span>
+                    <span className="max-w-[110px] truncate font-medium">{e.name}</span>
+                    <span className="text-[10px] text-[var(--solis-text-dim)]">{MAIN_STAT_LABELS[e.mainStatKey] ?? e.mainStatKey}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
         <div className="solis-card group flex flex-col overflow-hidden xl:col-span-4">
@@ -536,7 +636,14 @@ export function EchoView() {
               <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setEditing(null)} className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4 backdrop-blur-xl">
                 <motion.div initial={{ scale: 0.96, y: 12 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.96, y: 8 }} transition={SOLIS_SPRINGS.snappy} onClick={(e) => e.stopPropagation()} className="solis-card w-full max-w-lg p-5">
                   <div className="mb-4 flex items-center justify-between">
-                    <span className="text-sm font-bold">编辑声骸</span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-bold">编辑声骸</span>
+                      {editing.ocrConfidence !== undefined && (
+                        <span className="font-mono-num rounded-full border border-[var(--solis-secondary)]/45 bg-[var(--solis-secondary)]/15 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[var(--solis-secondary)]">
+                          OCR 置信度 {Math.round(editing.ocrConfidence * 100)}%
+                        </span>
+                      )}
+                    </div>
                     <button onClick={() => setEditing(null)} className="rounded-full p-1 text-[var(--solis-text-muted)] hover:bg-white/10"><X className="h-4 w-4" /></button>
                   </div>
 

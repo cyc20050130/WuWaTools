@@ -1,5 +1,8 @@
 import { getTheoreticalFiveStarPmfF64, SURVIVAL_FROM_ZERO } from './gachaAnalytics'
-import type { PlannerCdfPoint, PlannerDPResult, PlannerInput } from '../types/domain'
+import type {
+  PlannerCdfPoint, PlannerDPResult, PlannerInput,
+  VersionBudgetInput, VersionBudgetSummary
+} from '../types/domain'
 
 const BASE_RATE = 0.008
 const BASE_KEEP = 0.992
@@ -95,7 +98,7 @@ function convolveFpLinear(src: Float64Array, len: number, p: number, out: Float6
 
 const SCRATCH_A = new Float64Array(2048)
 const SCRATCH_B = new Float64Array(2048)
-interface CachedDist { cdf: Float64Array; p50: number; p80: number; p95: number; expectedPulls: number }
+interface CachedDist { cdf: Float64Array; p50: number; p80: number; p90: number; p95: number; expectedPulls: number }
 const DIST_CACHE = new Map<number, CachedDist>()
 
 function getDistribution(c: number, w: number, g: boolean, pc: number, pw: number): CachedDist {
@@ -115,13 +118,15 @@ function getDistribution(c: number, w: number, g: boolean, pc: number, pw: numbe
   else { pmfLen = convolveFpLinear(SCRATCH_A, convolveKernelFp(a, b, p1, SCRATCH_A), p2, SCRATCH_B); pmf = SCRATCH_B }
 
   const cdf = new Float64Array(pmfLen)
-  let acc = 0, p50 = pmfLen - 1, p80 = pmfLen - 1, p95 = pmfLen - 1, f50 = false, f80 = false, f95 = false
+  let acc = 0, p50 = pmfLen - 1, p80 = pmfLen - 1, p90 = pmfLen - 1, p95 = pmfLen - 1
+  let f50 = false, f80 = false, f90 = false, f95 = false
   for (let n = 0; n < pmfLen; n++) {
     acc += pmf[n]
     const v = acc > 1 ? 1 : acc
     cdf[n] = v
     if (!f50 && v >= 0.5) { p50 = n; f50 = true }
     if (!f80 && v >= 0.8) { p80 = n; f80 = true }
+    if (!f90 && v >= 0.9) { p90 = n; f90 = true }
     if (!f95 && v >= 0.95) { p95 = n; f95 = true }
   }
   cdf[pmfLen - 1] = 1
@@ -130,7 +135,7 @@ function getDistribution(c: number, w: number, g: boolean, pc: number, pw: numbe
     (c > 0 ? EXPECTED_F[pc] : 0) + (w > 0 ? EXPECTED_F[pw] : 0) +
     ((c > 1 ? c - 1 : 0) + (w > 1 ? w - 1 : 0)) * EXPECTED_F[0] + b * EXPECTED_M
 
-  const dist: CachedDist = { cdf, p50, p80, p95, expectedPulls: Math.round(expectedPulls * 10) / 10 }
+  const dist: CachedDist = { cdf, p50, p80, p90, p95, expectedPulls: Math.round(expectedPulls * 10) / 10 }
   if (DIST_CACHE.size >= 256) {
     const oldest = DIST_CACHE.keys().next().value
     if (oldest !== undefined) DIST_CACHE.delete(oldest)
@@ -186,5 +191,80 @@ export function computeExactDPPlanner(input: PlannerInput): PlannerDPResult {
     targetSuccessProbability: Math.round(rawProb * 10000) / 10000,
     p50Pulls: dist.p50, p80Pulls: dist.p80, p95Pulls: dist.p95, expectedPulls: dist.expectedPulls,
     cdfCurve, computeTimeMs: Math.round((performance.now() - t0) * 100) / 100
+  }
+}
+
+export const runDpPlanner = computeExactDPPlanner
+
+/**
+ * Version Astrite Budget Calculator linked directly to the exact DP Planner.
+ * Strictly monotone in versionDays, astrites, tides, subscriptions, and towerStars.
+ */
+export function computeVersionBudget(input: VersionBudgetInput): VersionBudgetSummary {
+  const days = nonNegInt(input.versionDays)
+  const existing = Math.round(nonNegNum(input.existingAstrites))
+  const daily = input.dailyActivity ? days * 60 : 0
+  const lunite = input.luniteSubscription ? days * 90 : 0
+  const podcast = input.pioneerPodcast ? 1480 : 0
+  const clampedStars = Math.min(30, nonNegNum(input.towerStars))
+  const towerResets = days === 0 ? 0 : Math.max(1, Math.floor((days + 13) / 28))
+  const towerAstrites = towerResets * Math.round((clampedStars / 30) * 700)
+  const endgame = towerAstrites + Math.round(nonNegNum(input.whimperingWastesAstrites))
+  const events = Math.round(nonNegNum(input.eventsAndExplorationAstrites))
+
+  const totalAstrites = existing + daily + lunite + podcast + endgame + events
+  const astritePulls = Math.floor(totalAstrites / 160)
+  const radiantTides = nonNegInt(input.existingRadiantTides)
+  const forgingTides = nonNegInt(input.existingForgingTides)
+  const existingTidePulls = radiantTides + forgingTides
+  const totalPulls = astritePulls + existingTidePulls
+
+  const isWeaponOnly = input.bannerType === 'weapon'
+  const targetChars = isWeaponOnly ? 0 : Math.min(7, nonNegInt(input.targetCopies))
+  const targetWeapons = isWeaponOnly
+    ? Math.min(5, nonNegInt(input.targetCopies))
+    : Math.min(5, nonNegInt(input.targetWeaponCopies ?? 0))
+  const charPity = isWeaponOnly ? 0 : Math.min(79, nonNegInt(input.currentPity))
+  const weaponPity = isWeaponOnly
+    ? Math.min(79, nonNegInt(input.currentPity))
+    : Math.min(79, nonNegInt(input.currentWeaponPity ?? 0))
+
+  const dp = computeExactDPPlanner({
+    astrite: totalAstrites,
+    radiantTide: radiantTides,
+    forgingTide: forgingTides,
+    afterglowCoral: 0,
+    useCoralForPulls: false,
+    daysUntilEnd: 0,
+    hasLuniteSub: false,
+    hasPodcast: false,
+    towerPeriods: 0,
+    eventAstrite: 0,
+    currentCharPity: charPity,
+    isCharGuaranteed: Boolean(input.isGuaranteed),
+    currentWeaponPity: weaponPity,
+    targetCharCopies: targetChars,
+    targetWeaponCopies: targetWeapons
+  })
+
+  const p90 = targetChars === 0 && targetWeapons === 0
+    ? 0
+    : getDistribution(targetChars, targetWeapons, Boolean(input.isGuaranteed), charPity, weaponPity).p90
+
+  return {
+    breakdown: { daily, lunite, podcast, endgame, events, existing },
+    totalAstrites,
+    existingTidePulls,
+    astritePulls,
+    totalPulls,
+    dpSummary: {
+      targetSuccessProbability: dp.targetSuccessProbability,
+      expectedPulls: dp.expectedPulls,
+      p50: dp.p50Pulls,
+      p80: dp.p80Pulls,
+      p90,
+      p95: dp.p95Pulls,
+      cdfCurve: dp.cdfCurve
+    }
   }
 }

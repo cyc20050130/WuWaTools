@@ -92,6 +92,7 @@ export function installTauriSolisApi(): void {
     importArtFromPixivOrUrl: (params) => invoke('import_art_from_pixiv_or_url', params),
     pickLocalCharacterArt: (params) => invoke('pick_local_character_art', params),
     clearResonatorArt: (resonatorId, slot) => invoke('clear_resonator_art', { resonatorId, slot }),
+    ocrEchoScreenshot: () => invoke('ocr_echo_screenshot'),
 
     checkForUpdates: () => invoke('check_for_updates'),
     downloadAndInstallUpdate: (downloadUrl, assetName, expectedSha256) =>

@@ -1,4 +1,5 @@
 pub mod catalog;
+pub mod echo_ocr;
 pub mod game_gacha;
 pub mod kuro_bbs;
 pub mod updater;

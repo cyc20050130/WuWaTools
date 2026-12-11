@@ -12,7 +12,8 @@ import {
   compareEmbryoTryOn,
   evaluateResonatorBuild,
   rankAccountTopEchoes,
-  scoreEchoItem
+  scoreEchoItem,
+  solveOptimalEchoLoadout
 } from '../src/shared/engines/echoScoring'
 import {
   analyzeGachaRecords,
@@ -216,12 +217,20 @@ describe('Performance Benchmarks (Heavy Production Workloads)', () => {
     const evalBuildMs = measureMedianMs(() => {
       for (let i = 0; i < 200; i++) sink += evaluateResonatorBuild(build, ECHOES_5K).totalScore
     }, 7, 1)
+    const optSolveMs = measureMedianMs(() => {
+      const opt = solveOptimalEchoLoadout('cartethyia', ECHOES_5K, {
+        currentEquippedIds: build.equippedEchoIds,
+        weaponName: build.weaponName
+      })
+      sink += opt.optimalScore
+    }, 7, 1)
 
     console.log(
-      `[BENCH] Echo Scoring (5k): score5k=${score5kMs.toFixed(3)}ms | top20=${top20Ms.toFixed(3)}ms | tryOn200x=${tryOnMs.toFixed(3)}ms | evalBuild200x=${evalBuildMs.toFixed(3)}ms | sink=${sink.toFixed(1)}`
+      `[BENCH] Echo Scoring (5k): score5k=${score5kMs.toFixed(3)}ms | top20=${top20Ms.toFixed(3)}ms | tryOn200x=${tryOnMs.toFixed(3)}ms | evalBuild200x=${evalBuildMs.toFixed(3)}ms | optSolve5k=${optSolveMs.toFixed(3)}ms | sink=${sink.toFixed(1)}`
     )
     expect(top20Ms).toBeLessThan(10)
     expect(tryOnMs).toBeLessThan(10)
+    expect(optSolveMs).toBeLessThan(20)
   })
 
   it('benchmarks Catalog Lookups: 150,000 O(1) resonator & weapon lookups', () => {
