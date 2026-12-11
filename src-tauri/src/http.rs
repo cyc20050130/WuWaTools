@@ -37,7 +37,7 @@ pub fn detect_system_proxy_url() -> Option<String> {
         }
     }
     #[cfg(windows)]
-    { return read_windows_system_proxy(); }
+    { read_windows_system_proxy() }
     #[cfg(not(windows))]
     None
 }

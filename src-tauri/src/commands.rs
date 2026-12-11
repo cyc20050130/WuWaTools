@@ -596,12 +596,27 @@ pub async fn check_for_updates(state: State<'_, AppState>) -> Result<GitHubRelea
 }
 
 #[tauri::command]
-pub async fn download_and_install_update(app: AppHandle, state: State<'_, AppState>, download_url: String, asset_name: String) -> Result<FileResult, String> {
+pub async fn download_and_install_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    download_url: String,
+    asset_name: String,
+    expected_sha256: Option<String>,
+) -> Result<FileResult, String> {
     let updater = GitHubUpdateConnector::new(state.app_version.clone(), state.repo_slug.clone());
     let app_ev = app.clone();
-    let res = updater.download_and_install_update(&state.http, &download_url, &asset_name, &std::env::temp_dir(), move |p: UpdateDownloadProgress| {
-        let _ = app_ev.emit(EVENT_UPDATER_PROGRESS, p);
-    }).await;
+    let res = updater
+        .download_and_install_update(
+            &state.http,
+            &download_url,
+            &asset_name,
+            expected_sha256.as_deref(),
+            &std::env::temp_dir(),
+            move |p: UpdateDownloadProgress| {
+                let _ = app_ev.emit(EVENT_UPDATER_PROGRESS, p);
+            },
+        )
+        .await;
     if res.success {
         let app_exit = app.clone();
         tauri::async_runtime::spawn(async move {

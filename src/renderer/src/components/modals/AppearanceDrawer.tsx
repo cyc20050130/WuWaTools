@@ -9,6 +9,7 @@ import {
   Palette,
   RefreshCw,
   RotateCcw,
+  ShieldCheck,
   Sparkles
 } from 'lucide-react'
 import { ModalShell } from './ModalShell'
@@ -153,7 +154,7 @@ export function AppearanceDrawer() {
         <div className="flex items-center justify-between gap-2">
           <div>
             <div className="font-semibold">客户端更新</div>
-            <div className="font-mono-num text-[10px] text-[var(--solis-text-dim)]">当前 v{updateInfo?.currentVersion ?? '1.0.0-beta.6'}</div>
+            <div className="font-mono-num text-[10px] text-[var(--solis-text-dim)]">当前 v{updateInfo?.currentVersion ?? '1.0.0'}</div>
           </div>
           <button disabled={checkingUpdate || busy} onClick={() => void checkForUpdates(false)} className="flex items-center gap-1.5 rounded-lg border border-[var(--solis-border)] bg-[var(--solis-accent-soft)] px-3 py-1.5 text-[11px] font-semibold text-[var(--solis-accent)] disabled:opacity-50">
             <RefreshCw className={`h-3 w-3 ${checkingUpdate ? 'animate-spin' : ''}`} />{checkingUpdate ? '检查中...' : '检查更新'}
@@ -180,6 +181,12 @@ export function AppearanceDrawer() {
                   <div>
                     <div className="font-bold text-emerald-300">发现新版本 v{updateInfo.latestVersion}</div>
                     {updateInfo.assetSize ? <div className="font-mono-num text-[10px] text-[var(--solis-text-dim)]">安装包约 {fmtMb(updateInfo.assetSize)}</div> : null}
+                    {updateInfo.sha256 && (
+                      <div className="mt-0.5 inline-flex items-center gap-1 font-mono-num text-[10px] text-emerald-300/85" title={`SHA-256: ${updateInfo.sha256}`}>
+                        <ShieldCheck className="h-3 w-3 shrink-0" />
+                        <span>SHA-256 校验就绪 · {updateInfo.sha256.slice(0, 12)}…</span>
+                      </div>
+                    )}
                   </div>
                   {updateInfo.releaseUrl && (
                     <button onClick={() => openUrl(updateInfo.releaseUrl)} className="inline-flex items-center gap-1 text-[10px] text-[var(--solis-text-muted)] hover:text-[var(--solis-text)]">

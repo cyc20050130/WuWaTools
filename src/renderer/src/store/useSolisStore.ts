@@ -514,7 +514,7 @@ export const useSolisStore = create<SolisState>((set, get) => {
       }
       const st = get().updateProgress?.status
       if (st === 'downloading' || st === 'launching') return
-      const res = await window.solisApi.downloadAndInstallUpdate(info.downloadUrl, info.assetName)
+      const res = await window.solisApi.downloadAndInstallUpdate(info.downloadUrl, info.assetName, info.sha256)
       get().pushToast(res.success ? 'success' : 'error', res.message)
     }
   }

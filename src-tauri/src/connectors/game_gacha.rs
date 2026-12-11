@@ -48,7 +48,7 @@ const DRIVE_PREFIXES: &[(&str, &str, ServerRegion)] = &[
 fn strip_all_boms(text: &str) -> &str { text.trim_start_matches('\u{feff}') }
 
 fn decode_utf16le_slice(bytes: &[u8]) -> String {
-    let pairs = bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]]));
+    let pairs = bytes.as_chunks::<2>().0.iter().map(|&c| u16::from_le_bytes(c));
     let decoded: String = char::decode_utf16(pairs).map(|r| r.unwrap_or(char::REPLACEMENT_CHARACTER)).collect();
     strip_all_boms(&decoded).replace('\0', "")
 }
@@ -88,8 +88,8 @@ pub struct ParsedGachaUrl {
 
 pub fn parse_gacha_record_url(raw_url: &str) -> Option<ParsedGachaUrl> {
     let trimmed = strip_all_boms(raw_url).trim()
-        .trim_start_matches(|c: char| matches!(c, '"' | '\'' | '`' | '(' | '<' | '['))
-        .trim_end_matches(|c: char| matches!(c, '"' | '\'' | '`' | ')' | '>' | ']' | ',' | ';'));
+        .trim_start_matches(['"', '\'', '`', '(', '<', '['])
+        .trim_end_matches(['"', '\'', '`', ')', '>', ']', ',', ';']);
     let query = &trimmed[trimmed.find('?')? + 1..];
     let (mut player_id, mut svr_id, mut record_id, mut card_pool_id, mut lang, mut svr_area) =
         (String::new(), String::new(), String::new(), String::new(), String::new(), String::new());
@@ -132,7 +132,7 @@ pub fn extract_latest_gacha_url_from_log(log_content: &str) -> Option<String> {
             if end > 0 {
                 let prefix_len = clean.len() - pos - tail.len();
                 let cand = clean[pos..pos + prefix_len + end]
-                    .trim_end_matches(|c: char| matches!(c, '"' | '\'' | '`' | ')' | '>' | ']' | ',' | ';'));
+                    .trim_end_matches(['"', '\'', '`', ')', '>', ']', ',', ';']);
                 if parse_gacha_record_url(cand).is_some() { return Some(cand.into()); }
             }
         }
@@ -327,7 +327,7 @@ impl LocalGameConnector {
             let meta = e.metadata().ok().filter(|m| m.is_file() && matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp"))?;
             Some((e.file_name().to_string_lossy().to_string(), path, ext, meta.modified().unwrap_or(SystemTime::UNIX_EPOCH), meta.len()))
         }).collect();
-        items.sort_by(|a, b| b.3.cmp(&a.3));
+        items.sort_by_key(|a| std::cmp::Reverse(a.3));
         let screenshot_count = items.len();
         let recent_screenshots = items.into_iter().take(12).map(|(file_name, full_path, ext, mtime, size_bytes)| {
             let thumbnail_data_url = (size_bytes <= MAX_THUMBNAIL_BYTES).then(|| fs::read(&full_path).ok()).flatten().map(|bytes| {

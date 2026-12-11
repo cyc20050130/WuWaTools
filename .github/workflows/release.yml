@@ -22,10 +22,11 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Setup Rust stable (MSVC)
+      - name: Setup Rust stable (MSVC + Clippy)
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
+          components: clippy
 
       - name: Rust Cache
         uses: swatinem/rust-cache@v2
@@ -35,16 +36,17 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Typecheck, Vitest & Rust Tests
+      - name: Typecheck, Vitest, Clippy & Rust Tests
         run: |
           npm run typecheck
           npm run test
-          cargo test --manifest-path src-tauri/Cargo.toml
+          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+          cargo test --manifest-path src-tauri/Cargo.toml --lib
 
       - name: Build Tauri v2 Windows NSIS Installer
         run: npx tauri build --bundles nsis
 
-      - name: Stage NSIS Installer, Generate latest.json & Publish GitHub Release
+      - name: Stage NSIS Installer, Generate latest.json (with SHA-256) & Publish GitHub Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -63,6 +65,7 @@ jobs:
           Copy-Item -Path $exeSrc.FullName -Destination $exePath -Force
           $exe = Get-Item -Path $exePath
           if ($exe.Length -lt 1000000) { throw "Staged installer unexpectedly small: $($exe.Length) bytes" }
+          $sha256 = (Get-FileHash -Path $exe.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 
           $tag = "${{ github.ref_name }}"
           if ($tag -notmatch '^[vV]\d') {
@@ -77,6 +80,7 @@ jobs:
             version     = $ver
             assetName   = $exe.Name
             assetSize   = $exe.Length
+            sha256      = $sha256
             downloadUrl = "https://github.com/$repo/releases/download/$tag/$($exe.Name)"
             releaseUrl  = "https://github.com/$repo/releases/tag/$tag"
             publishedAt = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
@@ -111,4 +115,4 @@ jobs:
           if (-not $liveExe -or -not $liveManifest) {
             throw "Live release $tag missing required assets! Found: $($assets | ConvertTo-Json -Compress)"
           }
-          Write-Host "Verified live release $tag assets: $($assets.name -join ', ') (exe=$($liveExe.size) bytes)"
+          Write-Host "Verified live release $tag assets: $($assets.name -join ', ') (exe=$($liveExe.size) bytes, sha256=$sha256)"

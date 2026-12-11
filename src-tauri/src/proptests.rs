@@ -141,6 +141,7 @@ fn for_all<T, G, P, S>(
     }
 }
 
+#[allow(clippy::ptr_arg)]
 fn shrink_string(s: &String) -> Vec<String> {
     let chars: Vec<char> = s.chars().collect();
     if chars.is_empty() {
@@ -888,7 +889,8 @@ async fn prop_3b_gacha_api_7_banners_retry_and_classification() {
     for trial in 0..16 {
         let is_global = rng.bool_p(0.5);
         let inject_500 = trial % 4 == 0;
-        let per_banner: Vec<Vec<(bool, String, i64, String, String)>> = (0..7)
+        type MockBannerItem = (bool, String, i64, String, String);
+        let per_banner: Vec<Vec<MockBannerItem>> = (0..7)
             .map(|_| {
                 let n = rng.range_usize(0, 4);
                 (0..n)
@@ -967,7 +969,7 @@ async fn prop_3b_gacha_api_7_banners_retry_and_classification() {
                 offset += 1;
                 assert_eq!(got.card_pool_type, (b_idx + 1).to_string());
                 assert_eq!(got.resource_type, if *is_char { "角色" } else { "武器" });
-                assert!(matches!(got.quality_level, 3 | 4 | 5));
+                assert!(matches!(got.quality_level, 3..=5));
                 assert_eq!(got.name, *name);
             }
         }
@@ -1897,7 +1899,7 @@ async fn prop_5b_updater_rejects_bad_urls_and_falls_back_releases() {
         };
         let mut saw_error = false;
         let res = updater
-            .download_update_inner(&http, url, asset, tmp.path(), false, |p| {
+            .download_update_inner(&http, url, asset, None, tmp.path(), false, |p| {
                 if p.status == "error" {
                     saw_error = true;
                 }
@@ -1948,18 +1950,20 @@ async fn prop_5b_updater_rejects_bad_urls_and_falls_back_releases() {
     assert_eq!(info.asset_name.as_deref(), Some("WuWaTools_1.1.0_x64-setup.exe"));
     assert_eq!(list_connector_descriptors().len(), 4);
 
-    // RCE-16 Tier 1: GitHub CDN `latest.json` succeeds even when `api.github.com` returns 403 rate limit
-    let (tier1_base, tier1_handle) = spawn_mock_server(|req| {
+    // RCE-16 Tier 1: GitHub CDN `latest.json` (with sha256) succeeds even when `api.github.com` returns 403 rate limit
+    let valid_manifest_sha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let (tier1_base, tier1_handle) = spawn_mock_server(move |req| {
         if req.path.ends_with("/releases/latest/download/latest.json") {
             return MockHttpResponse::json(
                 200,
                 &json!({
-                    "tagName": "v1.0.0-beta.4",
-                    "version": "1.0.0-beta.4",
-                    "assetName": "WuWa.Tools_1.0.0-beta.4_x64-setup.exe",
+                    "tagName": "v1.0.0",
+                    "version": "1.0.0",
+                    "assetName": "WuWa.Tools_1.0.0_x64-setup.exe",
                     "assetSize": 8_843_244u64,
-                    "downloadUrl": "https://github.com/cyc20050130/WuWaTools/releases/download/v1.0.0-beta.4/WuWa.Tools_1.0.0-beta.4_x64-setup.exe",
-                    "releaseUrl": "https://github.com/cyc20050130/WuWaTools/releases/tag/v1.0.0-beta.4",
+                    "sha256": valid_manifest_sha.to_ascii_uppercase(),
+                    "downloadUrl": "https://github.com/cyc20050130/WuWaTools/releases/download/v1.0.0/WuWa.Tools_1.0.0_x64-setup.exe",
+                    "releaseUrl": "https://github.com/cyc20050130/WuWaTools/releases/tag/v1.0.0",
                     "releaseNotes": "Zero-rate-limit CDN update",
                     "publishedAt": "2026-12-10T12:50:00Z"
                 }),
@@ -1980,12 +1984,13 @@ async fn prop_5b_updater_rejects_bad_urls_and_falls_back_releases() {
     let tier1_info = tier1_updater.check_for_updates(&http).await;
     tier1_handle.abort();
     assert!(tier1_info.checked && tier1_info.has_update && tier1_info.error.is_none());
-    assert_eq!(tier1_info.latest_version, "1.0.0-beta.4");
+    assert_eq!(tier1_info.latest_version, "1.0.0");
     assert_eq!(
         tier1_info.asset_name.as_deref(),
-        Some("WuWa.Tools_1.0.0-beta.4_x64-setup.exe")
+        Some("WuWa.Tools_1.0.0_x64-setup.exe")
     );
     assert_eq!(tier1_info.asset_size, Some(8_843_244));
+    assert_eq!(tier1_info.sha256.as_deref(), Some(valid_manifest_sha));
 
     // RCE-16 Tier 2: Web `releases/latest` 302 redirect -> `expanded_assets/<tag>` succeeds when latest.json=404 & API=403
     let (tier2_base, tier2_handle) = spawn_mock_server(|req| {
@@ -2030,6 +2035,41 @@ async fn prop_5b_updater_rejects_bad_urls_and_falls_back_releases() {
         tier2_info.download_url.as_deref(),
         Some("https://github.com/cyc20050130/WuWaTools/releases/download/v1.0.0-beta.3/WuWa.Tools_1.0.0-beta.3_x64-setup.exe")
     );
+
+    // P0 SHA-256 updater integrity: valid digest succeeds; tampered payload fails & deletes temp .exe
+    let payload_ok = "MZ_FAKE_WUWA_NSIS_INSTALLER_PAYLOAD_V1_0_0";
+    let expected_sha256: String = {
+        use sha2::{Digest, Sha256};
+        Sha256::digest(payload_ok.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+    };
+    let (dl_base, dl_handle) = spawn_mock_server(move |req| {
+        if req.path == "/good.exe" {
+            MockHttpResponse { status: 200, content_type: "application/octet-stream".into(), body: payload_ok.into(), extra_headers: Vec::new() }
+        } else {
+            MockHttpResponse { status: 200, content_type: "application/octet-stream".into(), body: "TAMPERED_MALICIOUS_BYTES".into(), extra_headers: Vec::new() }
+        }
+    })
+    .await;
+
+    let ok_res = updater
+        .download_update_for_test(&http, &format!("{dl_base}/good.exe"), "WuWa_good.exe", Some(&expected_sha256.to_ascii_uppercase()), tmp.path(), |_| {})
+        .await;
+    assert!(ok_res.success, "valid SHA-256 should succeed: {}", ok_res.message);
+    assert!(tmp.path().join("WuWa_good.exe").exists());
+
+    let mut bad_err_emitted = false;
+    let bad_res = updater
+        .download_update_for_test(&http, &format!("{dl_base}/tampered.exe"), "WuWa_bad.exe", Some(&expected_sha256), tmp.path(), |p| {
+            if p.status == "error" && p.message.as_deref().unwrap_or("").contains("SHA-256") {
+                bad_err_emitted = true;
+            }
+        })
+        .await;
+    dl_handle.abort();
+    assert!(!bad_res.success, "tampered payload must fail SHA-256 verification");
+    assert!(bad_err_emitted, "error progress event must mention SHA-256");
+    assert!(bad_res.message.contains("SHA-256"));
+    assert!(!tmp.path().join("WuWa_bad.exe").exists(), "tampered .exe must be deleted from disk");
 }
 
 // ============================================================================

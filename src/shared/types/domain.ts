@@ -216,7 +216,7 @@ export interface KuroSyncResult {
 export interface GitHubReleaseInfo {
   checked: boolean; hasUpdate: boolean; currentVersion: string; latestVersion: string
   releaseName?: string; releaseUrl?: string; downloadUrl?: string; assetName?: string
-  assetSize?: number; publishedAt?: string; notes?: string; repoSlug: string; error?: string
+  assetSize?: number; sha256?: string; publishedAt?: string; notes?: string; repoSlug: string; error?: string
 }
 
 export interface UpdateDownloadProgress {
@@ -284,7 +284,7 @@ export interface SolisApi {
   clearResonatorArt: (resonatorId: string, slot?: 'avatar' | 'splash') => Promise<ResonatorArtMap>
 
   checkForUpdates: () => Promise<GitHubReleaseInfo>
-  downloadAndInstallUpdate: (downloadUrl: string, assetName: string) => Promise<SolisFileResult>
+  downloadAndInstallUpdate: (downloadUrl: string, assetName: string, expectedSha256?: string) => Promise<SolisFileResult>
   onUpdateProgress: (callback: (p: UpdateDownloadProgress) => void) => () => void
   openExternalUrl: (url: string) => Promise<boolean>
 }

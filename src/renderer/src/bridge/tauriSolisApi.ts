@@ -92,7 +92,8 @@ export function installTauriSolisApi(): void {
     clearResonatorArt: (resonatorId, slot) => invoke('clear_resonator_art', { resonatorId, slot }),
 
     checkForUpdates: () => invoke('check_for_updates'),
-    downloadAndInstallUpdate: (downloadUrl, assetName) => invoke('download_and_install_update', { downloadUrl, assetName }),
+    downloadAndInstallUpdate: (downloadUrl, assetName, expectedSha256) =>
+      invoke('download_and_install_update', { downloadUrl, assetName, expectedSha256 }),
     onUpdateProgress: (cb) => subscribeEvent('updater:progress', cb),
     openExternalUrl: (url) => invoke('open_external_url', { url })
   }

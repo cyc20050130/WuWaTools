@@ -1,6 +1,7 @@
 use crate::http::{is_timeout_error, HttpClients};
 use crate::models::{FileResult, GitHubReleaseInfo, UpdateDownloadProgress};
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
@@ -145,6 +146,13 @@ pub(crate) fn extract_exe_from_expanded_assets(
     None
 }
 
+/// Normalizes and validates a 64-character hexadecimal SHA-256 digest string.
+pub fn normalize_sha256_hex(raw: &str) -> Option<String> {
+    let clean = raw.trim();
+    (clean.len() == 64 && clean.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| clean.to_ascii_lowercase())
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct LatestManifest {
@@ -157,6 +165,7 @@ struct LatestManifest {
     #[serde(default, alias = "asset_name")] asset_name: Option<String>,
     #[serde(default, alias = "download_url")] download_url: Option<String>,
     #[serde(default, alias = "asset_size")] asset_size: Option<u64>,
+    #[serde(default)] sha256: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -223,7 +232,7 @@ impl GitHubUpdateConnector {
             current_version: self.current_version.clone(), latest_version: self.current_version.clone(),
             release_name: None,
             release_url: (!self.repo_slug.is_empty()).then(|| format!("https://github.com/{}/releases", self.repo_slug)),
-            download_url: None, asset_name: None, asset_size: None, published_at: None, notes: None,
+            download_url: None, asset_name: None, asset_size: None, sha256: None, published_at: None, notes: None,
             repo_slug: self.repo_slug.clone(), error: Some(error.into()),
         }
     }
@@ -242,6 +251,7 @@ impl GitHubUpdateConnector {
             download_url: exe.and_then(|a| a.browser_download_url.clone()).or_else(|| data.html_url.clone()),
             asset_name: exe.and_then(|a| a.name.clone()),
             asset_size: exe.and_then(|a| a.size),
+            sha256: None,
             published_at: data.published_at.clone(),
             notes: data.body.as_deref().map(|b| b.chars().take(600).collect()),
             repo_slug: self.repo_slug.clone(),
@@ -316,6 +326,7 @@ impl GitHubUpdateConnector {
             download_url: Some(download_url),
             asset_name: Some(asset_name),
             asset_size: m.asset_size,
+            sha256: m.sha256.as_deref().and_then(normalize_sha256_hex),
             published_at: m.published_at,
             notes: m.release_notes.as_deref().map(|b| b.chars().take(600).collect()),
             repo_slug: self.repo_slug.clone(),
@@ -377,6 +388,7 @@ impl GitHubUpdateConnector {
             download_url: Some(download_url),
             asset_name: Some(asset_name),
             asset_size: None,
+            sha256: None,
             published_at: None,
             notes: None,
             repo_slug: self.repo_slug.clone(),
@@ -446,26 +458,81 @@ impl GitHubUpdateConnector {
     }
 
     pub async fn download_and_install_update<F: FnMut(UpdateDownloadProgress)>(
-        &self, http: &HttpClients, download_url: &str, asset_name: &str, temp_dir: &Path, on_progress: F,
+        &self,
+        http: &HttpClients,
+        download_url: &str,
+        asset_name: &str,
+        expected_sha256: Option<&str>,
+        temp_dir: &Path,
+        on_progress: F,
     ) -> FileResult {
-        self.download_update_inner(http, download_url, asset_name, temp_dir, true, on_progress).await
+        self.download_update_inner(http, download_url, asset_name, expected_sha256, temp_dir, true, on_progress).await
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn download_update_inner<F: FnMut(UpdateDownloadProgress)>(
-        &self, http: &HttpClients, download_url: &str, asset_name: &str, temp_dir: &Path, launch: bool, mut on_progress: F,
+        &self,
+        http: &HttpClients,
+        download_url: &str,
+        asset_name: &str,
+        expected_sha256: Option<&str>,
+        temp_dir: &Path,
+        launch: bool,
+        on_progress: F,
+    ) -> FileResult {
+        self.download_update_core(http, download_url, asset_name, expected_sha256, temp_dir, launch, false, on_progress).await
+    }
+
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn download_update_for_test<F: FnMut(UpdateDownloadProgress)>(
+        &self,
+        http: &HttpClients,
+        download_url: &str,
+        asset_name: &str,
+        expected_sha256: Option<&str>,
+        temp_dir: &Path,
+        on_progress: F,
+    ) -> FileResult {
+        self.download_update_core(http, download_url, asset_name, expected_sha256, temp_dir, false, true, on_progress).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn download_update_core<F: FnMut(UpdateDownloadProgress)>(
+        &self,
+        http: &HttpClients,
+        download_url: &str,
+        asset_name: &str,
+        expected_sha256: Option<&str>,
+        temp_dir: &Path,
+        launch: bool,
+        allow_loopback_http: bool,
+        mut on_progress: F,
     ) -> FileResult {
         let clean_url = download_url.trim();
-        let url_ok = url::Url::parse(clean_url).map(|u| u.scheme().eq_ignore_ascii_case("https") && u.host_str().is_some()).unwrap_or(false);
+        let is_test_loopback = allow_loopback_http && clean_url.starts_with("http://127.0.0.1:");
+        let url_ok = is_test_loopback
+            || url::Url::parse(clean_url)
+                .map(|u| u.scheme().eq_ignore_ascii_case("https") && u.host_str().is_some())
+                .unwrap_or(false);
         if !url_ok {
             return emit_err(&mut on_progress, 0, 0, "无效的更新下载地址（仅支持 HTTPS）。".into());
         }
+        let expected_norm = match expected_sha256.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(raw) => match normalize_sha256_hex(raw) {
+                Some(h) => Some(h),
+                None => return emit_err(&mut on_progress, 0, 0, "更新包 SHA-256 完整性校验失败，已自动删除异常文件".into()),
+            },
+            None => None,
+        };
         let Some(safe_name) = sanitize_exe_filename(asset_name) else {
             return emit_err(&mut on_progress, 0, 0, "安装包格式不受支持，请前往 GitHub Releases 页面手动下载。".into());
         };
         let dest_path = temp_dir.join(&safe_name);
         on_progress(UpdateDownloadProgress { percent: 0, transferred: 0, total: 0, status: "downloading".into(), message: Some("正在连接 GitHub 下载节点...".into()) });
 
-        let mut resp = match http.proxy_client().get(clean_url).timeout(Duration::from_secs(600))
+        let client = if is_test_loopback { http.direct_client() } else { http.proxy_client() };
+        let mut resp = match client.get(clean_url).timeout(Duration::from_secs(600))
             .header("User-Agent", "WuWaTools-Desktop").header("Accept", "application/octet-stream").send().await
         {
             Ok(r) if r.status().is_success() => r,
@@ -479,10 +546,12 @@ impl GitHubUpdateConnector {
             Err(e) => return emit_err(&mut on_progress, 0, total, format!("下载更新包失败：无法创建临时文件 ({e})")),
         };
 
+        let mut hasher = Sha256::new();
         let (mut transferred, mut last_emit) = (0u64, Instant::now() - Duration::from_millis(200));
         loop {
             match resp.chunk().await {
                 Ok(Some(chunk)) => {
+                    hasher.update(&chunk);
                     if let Err(e) = file.write_all(&chunk).await {
                         drop(file);
                         let _ = std::fs::remove_file(&dest_path);
@@ -491,7 +560,7 @@ impl GitHubUpdateConnector {
                     transferred += chunk.len() as u64;
                     if last_emit.elapsed() >= Duration::from_millis(120) || (total > 0 && transferred >= total) {
                         last_emit = Instant::now();
-                        let pct = if total > 0 { (transferred.saturating_mul(100) / total).min(99) as u8 } else { 0 };
+                        let pct = transferred.saturating_mul(100).checked_div(total).map_or(0, |v| v.min(99) as u8);
                         on_progress(UpdateDownloadProgress {
                             percent: pct, transferred, total, status: "downloading".into(),
                             message: Some(if total > 0 { format!("正在下载更新包 ({pct}%)...") } else { "正在下载更新包...".into() }),
@@ -513,6 +582,19 @@ impl GitHubUpdateConnector {
             return emit_err(&mut on_progress, transferred, total, format!("下载更新包失败：刷新缓冲区失败 ({e})"));
         }
         drop(file);
+
+        if let Some(expected_hex) = expected_norm {
+            let actual_hex: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
+            if !actual_hex.eq_ignore_ascii_case(&expected_hex) {
+                let _ = std::fs::remove_file(&dest_path);
+                return emit_err(
+                    &mut on_progress,
+                    transferred,
+                    total,
+                    "更新包 SHA-256 完整性校验失败，已自动删除异常文件".into(),
+                );
+            }
+        }
 
         on_progress(UpdateDownloadProgress {
             percent: 100, transferred, total: if total > 0 { total } else { transferred },

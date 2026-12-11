@@ -274,6 +274,7 @@ pub struct GitHubReleaseInfo {
     #[serde(skip_serializing_if = "Option::is_none")] pub download_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")] pub asset_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")] pub asset_size: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")] pub sha256: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")] pub published_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")] pub notes: Option<String>,
     pub repo_slug: String,

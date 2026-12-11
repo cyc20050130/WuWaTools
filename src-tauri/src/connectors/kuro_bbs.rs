@@ -804,7 +804,7 @@ impl KuroBbsConnector {
         let mut sorted = parse_json_field(list_res.data.as_ref())
             .and_then(|v| v.get("roleList").and_then(Value::as_array).cloned())
             .unwrap_or_default();
-        sorted.sort_by(|a, b| to_u32(b.get("level"), 0).cmp(&to_u32(a.get("level"), 0)));
+        sorted.sort_by_key(|a| std::cmp::Reverse(to_u32(a.get("level"), 0)));
         let mut combined = Vec::with_capacity(sorted.len());
         for (idx, item) in sorted.into_iter().enumerate() {
             let char_id = val_str(item.get("roleId").or_else(|| item.get("id"))).unwrap_or_default();
