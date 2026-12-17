@@ -21,6 +21,7 @@ const SALT_LEN: usize = 16;
 const NONCE_LEN: usize = 12;
 const KEY_LEN: usize = 32;
 const MAX_WEBDAV_BODY_BYTES: usize = 25 * 1024 * 1024;
+const MAX_ENCRYPTED_BACKUP_BYTES: usize = 35 * 1024 * 1024;
 const DEFAULT_BACKUP_FILE_NAME: &str = "wuwatools-backup.solisbak";
 const DECRYPT_ERR_MSG: &str = "备份口令错误或文件已损坏，解密失败";
 
@@ -131,6 +132,9 @@ pub fn decrypt_backup_bundle(raw_text: &str, passphrase: &str) -> Result<Value, 
     if passphrase.trim().is_empty() {
         return Err("请输入备份口令后再解密。".into());
     }
+    if raw_text.len() > MAX_ENCRYPTED_BACKUP_BYTES {
+        return Err(DECRYPT_ERR_MSG.to_string());
+    }
     let env: EncryptedBackupEnvelope = serde_json::from_str(strip_bom(raw_text).trim())
         .map_err(|_| DECRYPT_ERR_MSG.to_string())?;
 
@@ -142,10 +146,15 @@ pub fn decrypt_backup_bundle(raw_text: &str, passphrase: &str) -> Result<Value, 
         return Err(DECRYPT_ERR_MSG.to_string());
     }
 
+    // Bound base64 field lengths before allocation to prevent DoS from crafted envelopes.
+    let (salt_s, nonce_s, ct_s) = (env.salt_b64.trim(), env.nonce_b64.trim(), env.ciphertext_b64.trim());
+    if salt_s.len() > 32 || nonce_s.len() > 24 || ct_s.is_empty() || ct_s.len() > MAX_ENCRYPTED_BACKUP_BYTES {
+        return Err(DECRYPT_ERR_MSG.to_string());
+    }
     let b64 = base64::engine::general_purpose::STANDARD;
-    let salt = b64.decode(env.salt_b64.trim()).map_err(|_| DECRYPT_ERR_MSG.to_string())?;
-    let nonce_bytes = b64.decode(env.nonce_b64.trim()).map_err(|_| DECRYPT_ERR_MSG.to_string())?;
-    let ciphertext = b64.decode(env.ciphertext_b64.trim()).map_err(|_| DECRYPT_ERR_MSG.to_string())?;
+    let salt = b64.decode(salt_s).map_err(|_| DECRYPT_ERR_MSG.to_string())?;
+    let nonce_bytes = b64.decode(nonce_s).map_err(|_| DECRYPT_ERR_MSG.to_string())?;
+    let ciphertext = b64.decode(ct_s).map_err(|_| DECRYPT_ERR_MSG.to_string())?;
     if salt.len() != SALT_LEN || nonce_bytes.len() != NONCE_LEN || ciphertext.is_empty() {
         return Err(DECRYPT_ERR_MSG.to_string());
     }
@@ -196,12 +205,40 @@ fn resolve_webdav_target_url(url: &str) -> String {
     }
 }
 
-fn select_webdav_client(http: &HttpClients, url: &str) -> reqwest::Client {
-    if url.starts_with("http://127.0.0.1") || url.starts_with("http://localhost") {
-        http.direct_client()
-    } else {
-        http.proxy_client()
+fn build_webdav_client(http: &HttpClients, target_url: &str) -> reqwest::Client {
+    let is_loopback = target_url.starts_with("http://127.0.0.1") || target_url.starts_with("http://localhost");
+    let origin = url::Url::parse(target_url)
+        .ok()
+        .map(|u| (u.scheme().to_ascii_lowercase(), u.host_str().unwrap_or("").to_ascii_lowercase(), u.port_or_known_default()));
+    // Prevent Basic Auth credential leakage across hosts or HTTPS->HTTP downgrade on redirects.
+    let policy = reqwest::redirect::Policy::custom(move |attempt| {
+        if attempt.previous().len() >= 5 {
+            return attempt.error("WebDAV 重定向次数过多");
+        }
+        let next = attempt.url();
+        let next_origin = (
+            next.scheme().to_ascii_lowercase(),
+            next.host_str().unwrap_or("").to_ascii_lowercase(),
+            next.port_or_known_default(),
+        );
+        if !is_loopback && next_origin.0 != "https" {
+            return attempt.error("WebDAV 重定向降级为非 HTTPS 协议，已拒绝");
+        }
+        if origin.as_ref() != Some(&next_origin) {
+            return attempt.error("WebDAV 拒绝跨主机重定向以防止凭据泄露");
+        }
+        attempt.follow()
+    });
+    let mut builder = reqwest::Client::builder()
+        .redirect(policy)
+        .connect_timeout(Duration::from_secs(12))
+        .timeout(Duration::from_secs(30));
+    if is_loopback {
+        builder = builder.no_proxy();
     }
+    builder.build().unwrap_or_else(|_| {
+        if is_loopback { http.direct_client() } else { http.proxy_client() }
+    })
 }
 
 fn classify_webdav_http_status(status: u16, is_download: bool) -> String {
@@ -245,7 +282,7 @@ pub(crate) async fn webdav_upload_unchecked(
     encrypted_body: String,
 ) -> Result<(), String> {
     let target = resolve_webdav_target_url(url);
-    let client = select_webdav_client(http, &target);
+    let client = build_webdav_client(http, &target);
     let resp = client
         .put(&target)
         .timeout(Duration::from_secs(30))
@@ -281,7 +318,7 @@ pub(crate) async fn webdav_download_unchecked(
     password: &str,
 ) -> Result<String, String> {
     let target = resolve_webdav_target_url(url);
-    let client = select_webdav_client(http, &target);
+    let client = build_webdav_client(http, &target);
     let resp = client
         .get(&target)
         .timeout(Duration::from_secs(30))
@@ -359,7 +396,7 @@ pub fn send_windows_toast(title: &str, body: &str) -> Result<(), String> {
         .creation_flags(CREATE_NO_WINDOW)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::null())
         .spawn()
         .map_err(|e| format!("无法发送桌面通知：{e}"))?;
 
@@ -377,6 +414,7 @@ pub fn send_windows_toast(title: &str, body: &str) -> Result<(), String> {
             }
             Err(e) => {
                 let _ = child.kill();
+                let _ = child.wait();
                 return Err(format!("桌面通知状态异常：{e}"));
             }
         }

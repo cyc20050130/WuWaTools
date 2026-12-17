@@ -259,6 +259,27 @@ fn preferred_sources(saved_source: Option<&str>) -> &'static [KuroSource] {
     }
 }
 
+/// Normalizes Chinese mainland mobile inputs (strips spaces, `-`, `()`, leading `+86`/`86` prefix).
+pub fn normalize_cn_mobile(raw: &str) -> Option<String> {
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| !c.is_whitespace() && !matches!(c, '-' | '(' | ')' | '（' | '）'))
+        .collect();
+    let stripped = cleaned
+        .strip_prefix("+86")
+        .or_else(|| cleaned.strip_prefix("0086"))
+        .or_else(|| {
+            if cleaned.len() == 13 && cleaned.starts_with("861") {
+                cleaned.strip_prefix("86")
+            } else {
+                None
+            }
+        })
+        .unwrap_or(&cleaned);
+    (stripped.len() == 11 && stripped.starts_with('1') && stripped.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| stripped.to_string())
+}
+
 pub struct KuroBbsConnector;
 
 impl KuroBbsConnector {
@@ -315,18 +336,17 @@ impl KuroBbsConnector {
         gee_test_data: Option<&str>,
         api_base: &str,
     ) -> KuroSmsResult {
-        let phone = mobile.trim();
-        if phone.len() != 11 || !phone.chars().all(|c| c.is_ascii_digit()) {
+        let Some(phone) = normalize_cn_mobile(mobile) else {
             return KuroSmsResult {
                 success: false,
                 need_gee_test: false,
                 dev_code: None,
                 message: "请输入有效的 11 位中国大陆手机号。".into(),
             };
-        }
+        };
         let dc = resolve_dev_code(dev_code);
         let gt = gee_test_data.unwrap_or("").trim();
-        let form = [("mobile", phone), ("geeTestData", gt)];
+        let form = [("mobile", phone.as_str()), ("geeTestData", gt)];
         match self
             .post_api(http, api_base, "/user/getSmsCode", &form, "", Some(&dc), None, 15, SRC_IOS_ONLY)
             .await
@@ -397,16 +417,15 @@ impl KuroBbsConnector {
         uid: Option<&str>,
         api_base: &str,
     ) -> KuroLoginResult {
-        let phone = mobile.trim();
-        let sms = code.trim();
-        if phone.len() != 11 || !phone.chars().all(|c| c.is_ascii_digit()) {
+        let Some(phone) = normalize_cn_mobile(mobile) else {
             return KuroLoginResult::err("请输入有效的 11 位中国大陆手机号。");
-        }
+        };
+        let sms = code.trim();
         if !(4..=8).contains(&sms.len()) || !sms.chars().all(|c| c.is_ascii_digit()) {
             return KuroLoginResult::err("请输入 4–8 位数字短信验证码。");
         }
         let dc = resolve_dev_code(dev_code);
-        let form = [("mobile", phone), ("code", sms), ("devCode", dc.as_str())];
+        let form = [("mobile", phone.as_str()), ("code", sms), ("devCode", dc.as_str())];
         match self
             .post_api(http, api_base, "/user/sdkLogin", &form, "", Some(&dc), None, 15, SRC_IOS_ONLY)
             .await
@@ -506,7 +525,7 @@ impl KuroBbsConnector {
         token: &str, dev_code: Option<&str>, bat: Option<&str>, timeout_secs: u64, sources: &[KuroSource],
     ) -> Result<ApiRes, reqwest::Error> {
         let direct = http.direct_client();
-        let is_loopback = api_base.starts_with("http://127.0.0.1");
+        let is_loopback = api_base.starts_with("http://127.0.0.1") || api_base.starts_with("http://localhost");
         let url = format!("{}{}", api_base.trim_end_matches('/'), endpoint);
         let body = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(form.iter().copied()).finish();
         let mut last = ApiRes { ok: false, http_status: 0, code: None, msg: None, data: None };
@@ -867,7 +886,7 @@ impl KuroBbsConnector {
                 "echoes": [],
             });
             if let Some(w) = eq {
-                let w_name = w.get("weaponName").or_else(|| w.get("name")).and_then(Value::as_str).unwrap_or("");
+                let w_name = w.get("weaponName").or_else(|| w.get("name")).and_then(Value::as_str).map(str::trim).unwrap_or("");
                 let w_lvl = to_u32(w.get("weaponLevel").or_else(|| w.get("level")), 90);
                 let w_rank = to_u32(w.get("resonLevel").or_else(|| w.get("rank")).or_else(|| w.get("resonanceLevel")), 1);
                 if !w_name.is_empty() {
@@ -916,25 +935,30 @@ impl KuroBbsConnector {
         };
         let form = build_rolebox_form(&role, &[]);
         let _ = self.post_api(http, api_base, "/aki/roleBox/akiBox/refreshData", &form, token, dc, bat.as_deref(), 10, sources).await;
+        let allow_h5_calc = sources == SRC_H5_FIRST;
         let list_res = match self.post_api(http, api_base, "/aki/roleBox/akiBox/roleData", &form, token, dc, bat.as_deref(), 15, sources).await {
             Ok(r) => r,
             Err(e) => {
-                if let Some(mut calc_ok) = self.sync_via_h5_calculator(http, api_base, token, dc, &role).await {
-                    vault.mark_synced(Some(&role.role_id));
-                    calc_ok.uid = Some(role.role_id);
-                    calc_ok.role_name = role.role_name;
-                    return calc_ok;
+                if allow_h5_calc {
+                    if let Some(mut calc_ok) = self.sync_via_h5_calculator(http, api_base, token, dc, &role).await {
+                        vault.mark_synced(Some(&role.role_id));
+                        calc_ok.uid = Some(role.role_id);
+                        calc_ok.role_name = role.role_name;
+                        return calc_ok;
+                    }
                 }
                 return fail_sync(Some(role.role_id), role.role_name, format!("[roleData] {}", classify_fetch_err(&e, "库街区面板同步")));
             }
         };
         if !list_res.ok || list_res.code != Some(200) || list_res.data.is_none() {
             // Automatic fallback to H5 Calculator endpoints (works with www.kurobbs.com H5 web tokens without 10901!)
-            if let Some(mut calc_ok) = self.sync_via_h5_calculator(http, api_base, token, dc, &role).await {
-                vault.mark_synced(Some(&role.role_id));
-                calc_ok.uid = Some(role.role_id);
-                calc_ok.role_name = role.role_name;
-                return calc_ok;
+            if allow_h5_calc {
+                if let Some(mut calc_ok) = self.sync_via_h5_calculator(http, api_base, token, dc, &role).await {
+                    vault.mark_synced(Some(&role.role_id));
+                    calc_ok.uid = Some(role.role_id);
+                    calc_ok.role_name = role.role_name;
+                    return calc_ok;
+                }
             }
             let primary = if !list_res.ok { classify_api_error(None, list_res.msg.as_deref(), Some(list_res.http_status)) } else { classify_api_error(list_res.code, list_res.msg.as_deref(), None) };
             let rt_tag = rt_err.as_deref().map(|e| format!("requestToken:{e} / ")).unwrap_or_default();
@@ -1092,9 +1116,10 @@ impl KuroBbsConnector {
             synced_resonators.push(SyncedResonatorSummary { id: res_id.into(), name: res_name.into(), level, chain, element: element.into() });
         }
 
+        let total_synced = imported_builds.len().max(synced_resonators.len());
         KuroSyncResult {
             success: true,
-            message: format!("成功同步 {} 位共鸣者与 {} 枚声骸数据。", imported_builds.len(), imported_echoes.len()),
+            message: format!("成功同步 {} 位共鸣者与 {} 枚声骸数据。", total_synced, imported_echoes.len()),
             uid: None, role_name: None, imported_echoes, imported_builds,
             synced_resonators: Some(synced_resonators), raw_role_count: Some(role_list.len()),
         }

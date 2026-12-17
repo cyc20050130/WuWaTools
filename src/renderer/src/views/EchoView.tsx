@@ -56,7 +56,14 @@ import type {
   ResonatorBuild,
   SubstatKey
 } from '@shared/types/domain'
-import { GRADE_COLORS, SegmentedPills, TIER_COLORS, getRollTierPill, getSonataAccent } from './viewHelpers'
+import {
+  GRADE_COLORS,
+  GRADE_COLORS_LIGHT,
+  SegmentedPills,
+  TIER_COLORS,
+  getRollTierPill,
+  getSonataAccent
+} from './viewHelpers'
 
 type LabTab = null | 'tryon' | 'top20' | 'weights' | 'kuro'
 
@@ -80,6 +87,7 @@ const EchoSlotCard = memo(function EchoSlotCard({
   echo,
   scoreObj,
   activeSetBonus,
+  isLight,
   onNew,
   onEdit,
   onTryOn
@@ -88,6 +96,7 @@ const EchoSlotCard = memo(function EchoSlotCard({
   echo: EchoItem | null
   scoreObj: EchoItemScore | null
   activeSetBonus: 'none' | '2pc' | '5pc'
+  isLight: boolean
   onNew: (slot: number) => void
   onEdit: (echo: EchoItem, slot: number) => void
   onTryOn: (slot: number) => void
@@ -105,16 +114,18 @@ const EchoSlotCard = memo(function EchoSlotCard({
     )
   }
 
-  const gradeColor = GRADE_COLORS[scoreObj.grade] ?? '#a9a397'
+  const gradeColor = (isLight ? GRADE_COLORS_LIGHT : GRADE_COLORS)[scoreObj.grade] ?? '#a9a397'
   const sonataAccent = getSonataAccent(echo.sonataSet)
   const isSetLit = activeSetBonus !== 'none'
 
   return (
     <div
       style={{
-        backgroundImage: `radial-gradient(circle at 12% 0%, rgba(${sonataAccent.rgb}, ${isSetLit ? 0.18 : 0.09}) 0%, transparent 58%)`,
-        borderColor: isSetLit ? `rgba(${sonataAccent.rgb}, 0.42)` : undefined,
-        boxShadow: isSetLit ? `inset 0 1px 0 rgba(${sonataAccent.rgb}, 0.32), 0 10px 28px -16px rgba(${sonataAccent.rgb}, 0.55)` : undefined
+        backgroundImage: `radial-gradient(circle at 12% 0%, rgba(${sonataAccent.rgb}, ${isSetLit ? 0.16 : 0.08}) 0%, transparent 58%)`,
+        borderColor: isSetLit ? `rgba(${sonataAccent.rgb}, 0.44)` : undefined,
+        boxShadow: isSetLit
+          ? `inset 0 1px 0 rgba(${sonataAccent.rgb}, 0.32), 0 10px 28px -16px rgba(${sonataAccent.rgb}, 0.48)`
+          : undefined
       }}
       className="ww-panel--flat group relative flex flex-col justify-between overflow-hidden p-4 transition duration-200 hover:-translate-y-0.5"
     >
@@ -127,14 +138,14 @@ const EchoSlotCard = memo(function EchoSlotCard({
                 borderColor: `rgba(${sonataAccent.rgb}, ${isSetLit ? 0.55 : 0.28})`,
                 backgroundColor: `rgba(${sonataAccent.rgb}, ${isSetLit ? 0.16 : 0.08})`,
                 color: sonataAccent.color,
-                boxShadow: isSetLit ? `0 0 14px -4px rgba(${sonataAccent.rgb}, 0.7)` : undefined
+                boxShadow: isSetLit ? `0 0 14px -4px rgba(${sonataAccent.rgb}, 0.65)` : undefined
               }}
             >
               <SonataIcon name={echo.sonataSet} size={20} />
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 text-[11px] text-[var(--ww-paper-dim,var(--solis-text-muted))]">
-                <span className="ww-num font-bold" style={{ color: sonataAccent.color }}>
+                <span className="ww-num font-bold" style={{ color: isLight ? '#92400e' : sonataAccent.color }}>
                   C{echo.cost}
                 </span>
                 <span className="truncate">{echo.sonataSet}</span>
@@ -142,9 +153,9 @@ const EchoSlotCard = memo(function EchoSlotCard({
                   <span
                     className="ww-num shrink-0 rounded px-1 py-0 text-[9px] font-bold"
                     style={{
-                      color: sonataAccent.color,
-                      backgroundColor: `rgba(${sonataAccent.rgb}, 0.16)`,
-                      border: `1px solid rgba(${sonataAccent.rgb}, 0.4)`
+                      color: isLight ? '#171a21' : sonataAccent.color,
+                      backgroundColor: `rgba(${sonataAccent.rgb}, 0.2)`,
+                      border: `1px solid rgba(${sonataAccent.rgb}, 0.45)`
                     }}
                   >
                     {activeSetBonus === '5pc' ? '5件' : '2件'}
@@ -163,7 +174,7 @@ const EchoSlotCard = memo(function EchoSlotCard({
           </div>
         </div>
 
-        <div className="mt-3 flex items-center justify-between rounded-lg border border-white/[0.06] bg-[var(--ww-ink-1,#0c1016)]/75 px-2.5 py-1.5 text-xs">
+        <div className="mt-3 flex items-center justify-between rounded-lg border border-[var(--ww-panel-border)] bg-[var(--ww-chip-bg)] px-2.5 py-1.5 text-xs">
           <span className="text-[var(--ww-paper-dim,var(--solis-text-muted))]">
             {MAIN_STAT_LABELS[echo.mainStatKey] ?? echo.mainStatKey}
           </span>
@@ -172,7 +183,7 @@ const EchoSlotCard = memo(function EchoSlotCard({
 
         <div className="mt-3 space-y-2">
           {scoreObj.substatDetails.map((sub, i) => {
-            const pill = getRollTierPill(sub)
+            const pill = getRollTierPill(sub, isLight)
             return (
               <div key={`${sub.key}_${i}`}>
                 <div className="flex items-center justify-between gap-2 text-xs">
@@ -205,7 +216,7 @@ const EchoSlotCard = memo(function EchoSlotCard({
                     </span>
                   </div>
                 </div>
-                <div className="mt-1 h-[2.5px] w-full overflow-hidden rounded-full bg-white/[0.08]">
+                <div className="mt-1 h-[2.5px] w-full overflow-hidden rounded-full bg-[var(--ww-ink-3)]/70">
                   <div
                     className="h-full rounded-full transition-all duration-300"
                     style={{
@@ -220,7 +231,7 @@ const EchoSlotCard = memo(function EchoSlotCard({
         </div>
       </div>
 
-      <div className="mt-3 flex items-center justify-end gap-3 border-t border-white/[0.07] pt-2.5 text-[11px] opacity-65 transition group-hover:opacity-100">
+      <div className="mt-3 flex items-center justify-end gap-3 border-t border-[var(--ww-panel-border)] pt-2.5 text-[11px] opacity-75 transition group-hover:opacity-100">
         <button
           type="button"
           onClick={() => onEdit(echo, slotIndex)}
@@ -231,7 +242,9 @@ const EchoSlotCard = memo(function EchoSlotCard({
         <button
           type="button"
           onClick={() => onTryOn(slotIndex)}
-          className="flex items-center gap-1 text-[var(--ww-jade,#5eead4)] hover:underline"
+          className={`flex items-center gap-1 hover:underline ${
+            isLight ? 'text-[#0f766e]' : 'text-[var(--ww-jade,#5eead4)]'
+          }`}
         >
           <Scale className="h-3 w-3" /> 试穿
         </button>
@@ -242,9 +255,12 @@ const EchoSlotCard = memo(function EchoSlotCard({
 
 export function EchoView() {
   const activeProfile = useSolisStore((s) => s.activeProfile)
+  const themeId = useSolisStore((s) => s.appearance.themeId)
+  const catalogRevision = useSolisStore((s) => s.catalogRevision)
   const selectedResonatorId = useSolisStore((s) => s.selectedResonatorId)
   const setSelectedResonatorId = useSolisStore((s) => s.setSelectedResonatorId)
   const setFocusResonatorId = useSolisStore((s) => s.setFocusResonatorId)
+  const saveActiveProfile = useSolisStore((s) => s.saveActiveProfile)
   const upsertEchoItem = useSolisStore((s) => s.upsertEchoItem)
   const deleteEchoItem = useSolisStore((s) => s.deleteEchoItem)
   const updateResonatorBuild = useSolisStore((s) => s.updateResonatorBuild)
@@ -272,6 +288,9 @@ export function EchoView() {
   const [syncingKuro, setSyncingKuro] = useState(false)
   const [optimalResult, setOptimalResult] = useState<OptimalLoadoutResult | null>(null)
   const [ocrScanning, setOcrScanning] = useState(false)
+  const [splashErr, setSplashErr] = useState(false)
+
+  const isLight = themeId === 'daybreak-light'
 
   const pickResonator = (id: string) => {
     setSelectedResonatorId(id)
@@ -291,7 +310,10 @@ export function EchoView() {
 
   const inventory = activeProfile?.echoInventory ?? []
   const buildsMap = activeProfile?.builds ?? {}
-  const meta = getResonatorById(selectedResonatorId) ?? RESONATOR_CATALOG[0]
+  const meta = useMemo(
+    () => getResonatorById(selectedResonatorId) ?? RESONATOR_CATALOG[0],
+    [selectedResonatorId, catalogRevision]
+  )
 
   const populatedIds = useMemo(() => {
     const ids = new Set<string>()
@@ -321,12 +343,12 @@ export function EchoView() {
         setFocusResonatorId(first.id)
       }
     }
-  }, [activeProfile?.uid, populatedIds, buildsMap, meta.id, selectedResonatorId, setSelectedResonatorId, setFocusResonatorId])
+  }, [activeProfile?.uid, populatedIds, buildsMap, meta.id, selectedResonatorId, setSelectedResonatorId, setFocusResonatorId, catalogRevision])
 
   const quickBar = useMemo(() => {
     const pop = RESONATOR_CATALOG.filter((r) => populatedIds.has(r.id))
     return [...pop, ...RESONATOR_CATALOG.filter((r) => r.rarity === 5 && !populatedIds.has(r.id))].slice(0, 8)
-  }, [populatedIds])
+  }, [populatedIds, catalogRevision])
 
   const currentBuild: ResonatorBuild = useMemo(() => {
     const existing = buildsMap[meta.id]
@@ -393,7 +415,7 @@ export function EchoView() {
         customWeights: top20Scope === 'current' ? weights : undefined,
         limit: 30
       }).filter((x) => top20Cost === 0 || x.echo.cost === top20Cost),
-    [inventory, top20Scope, top20Cost, meta.id, weights]
+    [inventory, top20Scope, top20Cost, meta.id, weights, catalogRevision]
   )
 
   const openNewEditor = (slotIndex?: number) => {
@@ -421,8 +443,16 @@ export function EchoView() {
 
   const saveEdited = async () => {
     if (!editing) return
+    const sanitized: EchoItem = {
+      ...editing.echo,
+      name: editing.echo.name.trim() || `${editing.echo.cost}C 声骸`,
+      mainStatValue: Number.isFinite(editing.echo.mainStatValue) ? Math.max(0, editing.echo.mainStatValue) : 0,
+      sonataSet: editing.echo.sonataSet || SONATA_SETS[0],
+      substats: editing.echo.substats.slice(0, 5),
+      equippedBy: editing.equipSlotIndex !== undefined ? meta.id : editing.echo.equippedBy
+    }
     await upsertEchoItem(
-      editing.echo,
+      sanitized,
       editing.equipSlotIndex !== undefined ? { resonatorId: meta.id, slotIndex: editing.equipSlotIndex } : undefined
     )
     setEditing(null)
@@ -430,12 +460,28 @@ export function EchoView() {
   }
 
   const equipCandidate = async () => {
-    if (!selectedCand) return
-    await updateResonatorBuild(meta.id, (prev) => {
-      const next = [...prev.equippedEchoIds]
-      next[tryOnSlot] = selectedCand.id
-      return { ...prev, equippedEchoIds: next }
+    if (!selectedCand || !activeProfile) return
+    const displacedId = currentBuild.equippedEchoIds[tryOnSlot]
+    const nextSlots = currentBuild.equippedEchoIds.map((id, idx) => {
+      if (idx === tryOnSlot) return selectedCand.id
+      return id === selectedCand.id ? null : id
     })
+    const nextBuilds: Record<string, ResonatorBuild> = {}
+    for (const [rid, b] of Object.entries(activeProfile.builds)) {
+      if (rid === meta.id) continue
+      const hasCand = b.equippedEchoIds.includes(selectedCand.id)
+      nextBuilds[rid] = hasCand
+        ? { ...b, equippedEchoIds: b.equippedEchoIds.map((id) => (id === selectedCand.id ? null : id)) }
+        : b
+    }
+    nextBuilds[meta.id] = { ...currentBuild, equippedEchoIds: nextSlots }
+
+    const nextInv = activeProfile.echoInventory.map((e) => {
+      if (e.id === selectedCand.id) return { ...e, equippedBy: meta.id }
+      if (e.id === displacedId && e.equippedBy === meta.id) return { ...e, equippedBy: undefined }
+      return e
+    })
+    await saveActiveProfile({ ...activeProfile, echoInventory: nextInv, builds: nextBuilds })
     pushToast('success', `已换装 ${selectedCand.name}`)
   }
 
@@ -454,9 +500,30 @@ export function EchoView() {
   }
 
   const handleApplyOptimal = async () => {
-    if (!optimalResult) return
+    if (!optimalResult || !activeProfile) return
     const nextIds: (string | null)[] = [0, 1, 2, 3, 4].map((i) => optimalResult.selectedIds[i] ?? null)
-    await updateResonatorBuild(meta.id, (prev) => ({ ...prev, equippedEchoIds: nextIds }))
+    const selectedSet = new Set(optimalResult.selectedIds)
+
+    const nextBuilds: Record<string, ResonatorBuild> = {}
+    for (const [rid, b] of Object.entries(activeProfile.builds)) {
+      if (rid === meta.id) continue
+      const touched = b.equippedEchoIds.some((id) => Boolean(id && selectedSet.has(id)))
+      nextBuilds[rid] = touched
+        ? { ...b, equippedEchoIds: b.equippedEchoIds.map((id) => (id && selectedSet.has(id) ? null : id)) }
+        : b
+    }
+    nextBuilds[meta.id] = { ...currentBuild, equippedEchoIds: nextIds }
+
+    const nextInv = activeProfile.echoInventory.map((e) => {
+      if (selectedSet.has(e.id)) return { ...e, equippedBy: meta.id }
+      if (e.equippedBy === meta.id) return { ...e, equippedBy: undefined }
+      return e
+    })
+
+    await saveActiveProfile(
+      { ...activeProfile, echoInventory: nextInv, builds: nextBuilds },
+      { createSnapshot: true, reason: `应用最优配装 · ${meta.name}` }
+    )
     setOptimalResult(null)
     pushToast('success', `已应用最优配装（COST ${optimalResult.totalCost}/12 · ${optimalResult.optimalScore.toFixed(1)} 分）`)
   }
@@ -472,8 +539,15 @@ export function EchoView() {
       const res = await window.solisApi.ocrEchoScreenshot()
       if (res.success && res.echo) {
         const emptySlot = currentBuild.equippedEchoIds.findIndex((id) => !id)
+        const ocrEcho: EchoItem = {
+          ...res.echo,
+          name: res.echo.name?.trim() || `${res.echo.cost}C 声骸`,
+          sonataSet: res.echo.sonataSet || meta.recommendedSets[0] || SONATA_SETS[0],
+          mainStatValue: Number.isFinite(res.echo.mainStatValue) ? Math.max(0, res.echo.mainStatValue) : 0,
+          substats: (res.echo.substats ?? []).slice(0, 5)
+        }
         setEditing({
-          echo: res.echo,
+          echo: ocrEcho,
           equipSlotIndex: emptySlot >= 0 ? emptySlot : undefined,
           ocrConfidence: res.confidence
         })
@@ -489,9 +563,17 @@ export function EchoView() {
   const elemToken = getElementColor(meta.element)
   const elem = { label: ELEMENT_LABELS[meta.element]?.label ?? elemToken.labelZh, color: elemToken.hex }
   const visual = resolveResonatorVisual(meta.id, artMap, skinMap)
+  useEffect(() => {
+    setSplashErr(false)
+  }, [visual.splashSrc])
+
   const issues = report.diagnostics.filter((d) => d.severity !== 'ok')
-  const weaponChoices = WEAPON_CATALOG.filter((w) => w.weaponType === meta.weaponType)
-  const gradeColor = GRADE_COLORS[report.grade] ?? '#a9a397'
+  const weaponChoices = useMemo(
+    () => WEAPON_CATALOG.filter((w) => w.weaponType === meta.weaponType),
+    [meta.weaponType, catalogRevision]
+  )
+  const gradeColor = (isLight ? GRADE_COLORS_LIGHT : GRADE_COLORS)[report.grade] ?? '#a9a397'
+  const showSplash = Boolean(visual.splashSrc && !splashErr)
 
   return (
     <div className="space-y-5 pb-10 xl:pr-8">
@@ -507,12 +589,19 @@ export function EchoView() {
                 onClick={() => pickResonator(r.id)}
                 className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition ${
                   active
-                    ? 'ww-glow bg-[var(--ww-element,var(--solis-accent))] font-semibold text-[var(--ww-ink-0,#07090c)]'
-                    : 'bg-white/[0.04] text-[var(--ww-paper-dim,var(--solis-text-muted))] hover:bg-white/[0.08] hover:text-[var(--ww-paper,var(--solis-text))]'
+                    ? 'ww-glow bg-[var(--ww-element,var(--solis-accent))] font-semibold text-[var(--ww-btn-primary-text,#07090c)]'
+                    : 'bg-[var(--ww-chip-bg)] text-[var(--ww-paper-dim,var(--solis-text-muted))] hover:bg-[var(--ww-ink-3)]/60 hover:text-[var(--ww-paper,var(--solis-text))]'
                 }`}
               >
                 {rv.avatarSrc && (
-                  <img src={rv.avatarSrc} alt={r.name} className="h-5 w-5 rounded-full object-cover object-top" />
+                  <img
+                    src={rv.avatarSrc}
+                    alt={r.name}
+                    onError={(e) => {
+                      e.currentTarget.style.display = 'none'
+                    }}
+                    className="h-5 w-5 rounded-full object-cover object-top"
+                  />
                 )}
                 <span>{r.name}</span>
                 {populatedIds.has(r.id) && !active && (
@@ -524,7 +613,7 @@ export function EchoView() {
           <select
             value={meta.id}
             onChange={(e) => pickResonator(e.target.value)}
-            className="rounded-full border border-white/10 bg-[var(--ww-ink-1,#0c1016)]/85 px-3 py-1 text-xs text-[var(--ww-paper-dim,var(--solis-text-muted))] outline-none focus:border-[var(--ww-element,var(--solis-accent))]"
+            className="rounded-full border border-[var(--ww-panel-border)] bg-[var(--ww-chip-bg)] px-3 py-1 text-xs text-[var(--ww-paper-dim,var(--solis-text-muted))] outline-none focus:border-[var(--ww-element,var(--solis-accent))]"
           >
             {RESONATOR_CATALOG.map((r) => (
               <option key={r.id} value={r.id}>
@@ -536,22 +625,34 @@ export function EchoView() {
 
         <div className="flex flex-wrap items-center gap-2">
           {kuroStats.echoes > 0 && (
-            <span className="ww-num hidden items-center gap-1.5 rounded-full border border-[rgba(94,234,212,0.3)] bg-[rgba(94,234,212,0.1)] px-2.5 py-1 text-[11px] text-[var(--ww-jade,#5eead4)] xl:flex">
-              <span className="h-1.5 w-1.5 rounded-full bg-[var(--ww-jade,#5eead4)]" />
+            <span
+              className={`ww-num hidden items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] xl:flex ${
+                isLight
+                  ? 'border-[#0f766e]/35 bg-[#0f766e]/10 text-[#0f766e]'
+                  : 'border-[rgba(94,234,212,0.3)] bg-[rgba(94,234,212,0.1)] text-[var(--ww-jade,#5eead4)]'
+              }`}
+            >
+              <span className={`h-1.5 w-1.5 rounded-full ${isLight ? 'bg-[#0f766e]' : 'bg-[var(--ww-jade,#5eead4)]'}`} />
               库街区 {kuroStats.resonators} 角色 · {kuroStats.echoes} 声骸
             </span>
           )}
           <button
             type="button"
             onClick={handleSolveOptimal}
-            className="ww-btn flex items-center gap-1.5 border-[rgba(94,234,212,0.38)] bg-[rgba(94,234,212,0.08)] px-3 py-1.5 text-xs font-semibold text-[var(--ww-jade,#5eead4)]"
+            className={`ww-btn flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold ${
+              isLight
+                ? 'border-[#0f766e]/40 text-[#0f766e]'
+                : 'border-[rgba(94,234,212,0.38)] bg-[rgba(94,234,212,0.08)] text-[var(--ww-jade,#5eead4)]'
+            }`}
           >
             <Wand2 className="h-3.5 w-3.5" /> 一键最优配装
           </button>
           <button
             type="button"
             onClick={() => setEnhanceOpen(true)}
-            className="ww-btn flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[var(--ww-gold,#e8c77b)]"
+            className={`ww-btn flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold ${
+              isLight ? 'text-[#92400e]' : 'text-[var(--ww-gold,#e8c77b)]'
+            }`}
           >
             <Zap className="h-3.5 w-3.5" /> 调谐模拟
           </button>
@@ -589,7 +690,7 @@ export function EchoView() {
           >
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2.5">
-                <span className="flex items-center gap-1.5 font-bold text-[var(--ww-jade,#5eead4)]">
+                <span className={`flex items-center gap-1.5 font-bold ${isLight ? 'text-[#0f766e]' : 'text-[var(--ww-jade,#5eead4)]'}`}>
                   <Wand2 className="h-4 w-4" />
                   最优配装方案 · {meta.name}
                 </span>
@@ -605,7 +706,7 @@ export function EchoView() {
                         style={{
                           borderColor: `rgba(${acc.rgb}, 0.45)`,
                           backgroundColor: `rgba(${acc.rgb}, 0.14)`,
-                          color: acc.color
+                          color: isLight ? '#171a21' : acc.color
                         }}
                       >
                         <SonataIcon name={s.name} size={13} />
@@ -629,7 +730,7 @@ export function EchoView() {
                   type="button"
                   aria-label="关闭最优配装"
                   onClick={() => setOptimalResult(null)}
-                  className="rounded-lg p-1 text-[var(--ww-paper-dim,var(--solis-text-muted))] hover:bg-white/10"
+                  className="rounded-lg p-1 text-[var(--ww-paper-dim,var(--solis-text-muted))] hover:bg-[var(--ww-ink-3)]/50"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -637,7 +738,7 @@ export function EchoView() {
             </div>
 
             <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-12">
-              <div className="ww-num flex items-center gap-4 rounded-xl border border-white/[0.08] bg-[var(--ww-ink-1,#0c1016)]/75 px-4 py-2.5 lg:col-span-4">
+              <div className="ww-num flex items-center gap-4 rounded-xl border border-[var(--ww-panel-border)] bg-[var(--ww-chip-bg)] px-4 py-2.5 lg:col-span-4">
                 <div>
                   <div className="text-[10px] text-[var(--ww-paper-faint,var(--solis-text-dim))]">总评分对比</div>
                   <div className="mt-0.5 flex items-center gap-1.5 text-sm font-bold">
@@ -645,9 +746,19 @@ export function EchoView() {
                       {optimalResult.currentScore.toFixed(1)}
                     </span>
                     <ArrowRight className="h-3.5 w-3.5 text-[var(--ww-element,var(--solis-accent))]" />
-                    <span className="text-[var(--ww-gold,#e8c77b)]">{optimalResult.optimalScore.toFixed(1)}</span>
+                    <span className={isLight ? 'text-[#92400e]' : 'text-[var(--ww-gold,#e8c77b)]'}>
+                      {optimalResult.optimalScore.toFixed(1)}
+                    </span>
                     <span
-                      className={`text-xs ${optimalResult.scoreDelta >= 0 ? 'text-[var(--ww-jade,#5eead4)]' : 'text-[#d95346]'}`}
+                      className={`text-xs ${
+                        optimalResult.scoreDelta >= 0
+                          ? isLight
+                            ? 'text-[#0f766e]'
+                            : 'text-[var(--ww-jade,#5eead4)]'
+                          : isLight
+                            ? 'text-[#b83227]'
+                            : 'text-[#d95346]'
+                      }`}
                     >
                       ({optimalResult.scoreDelta >= 0 ? '+' : ''}
                       {optimalResult.scoreDelta.toFixed(1)})
@@ -657,7 +768,15 @@ export function EchoView() {
                 <div className="ml-auto text-right">
                   <div className="text-[10px] text-[var(--ww-paper-faint,var(--solis-text-dim))]">期望伤害预估</div>
                   <div
-                    className={`mt-0.5 text-sm font-black ${optimalResult.dpsGainPct >= 0 ? 'text-[var(--ww-jade,#5eead4)]' : 'text-[#d95346]'}`}
+                    className={`mt-0.5 text-sm font-black ${
+                      optimalResult.dpsGainPct >= 0
+                        ? isLight
+                          ? 'text-[#0f766e]'
+                          : 'text-[var(--ww-jade,#5eead4)]'
+                        : isLight
+                          ? 'text-[#b83227]'
+                          : 'text-[#d95346]'
+                    }`}
                   >
                     {optimalResult.dpsGainPct >= 0 ? '+' : ''}
                     {optimalResult.dpsGainPct.toFixed(1)}%
@@ -670,12 +789,12 @@ export function EchoView() {
                   return (
                     <div
                       key={`${e.id}_${i}`}
-                      className="flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[var(--ww-ink-1,#0c1016)]/70 px-2.5 py-1.5"
+                      className="flex items-center gap-1.5 rounded-lg border border-[var(--ww-panel-border)] bg-[var(--ww-chip-bg)] px-2.5 py-1.5"
                     >
                       <span style={{ color: acc.color }}>
                         <SonataIcon name={e.sonataSet} size={14} />
                       </span>
-                      <span className="ww-num text-[10px] font-bold" style={{ color: acc.color }}>
+                      <span className="ww-num text-[10px] font-bold" style={{ color: isLight ? '#92400e' : acc.color }}>
                         C{e.cost}
                       </span>
                       <span className="max-w-[110px] truncate font-medium">{e.name}</span>
@@ -698,24 +817,42 @@ export function EchoView() {
             className="relative h-[320px] w-full overflow-hidden"
             style={{ background: `radial-gradient(circle at 50% 38%, ${elem.color}38 0%, transparent 72%)` }}
           >
-            {visual.splashSrc && (
+            {showSplash ? (
               <img
                 src={visual.splashSrc}
                 alt={meta.name}
+                onError={() => setSplashErr(true)}
                 className={`h-full w-full transition-transform duration-500 group-hover:scale-[1.03] ${
                   visual.isTransparentCutout
                     ? 'object-contain object-bottom pt-3 drop-shadow-[0_14px_28px_rgba(0,0,0,0.85)]'
                     : 'object-cover object-[50%_15%]'
                 }`}
               />
+            ) : (
+              <div className="flex h-full w-full flex-col items-center justify-center pb-10">
+                <div
+                  className="flex h-24 w-24 items-center justify-center rounded-full border"
+                  style={{
+                    borderColor: `rgba(${elemToken.rgb}, 0.48)`,
+                    background: `radial-gradient(circle, rgba(${elemToken.rgb}, 0.24) 0%, transparent 74%)`,
+                    color: elem.color,
+                    boxShadow: `0 0 36px -8px rgba(${elemToken.rgb}, 0.55)`
+                  }}
+                >
+                  <ElementSigil element={meta.element} className="h-12 w-12" />
+                </div>
+                <span className="mt-3 text-[11px] tracking-[0.22em] text-[var(--ww-paper-dim)]">
+                  {elemToken.labelEn.toUpperCase()}
+                </span>
+              </div>
             )}
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-[var(--ww-ink-1,#0c1016)] via-[var(--ww-ink-1,#0c1016)]/50 to-transparent" />
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-28 bg-gradient-to-t from-[var(--ww-ink-1,#0c1016)] via-[var(--ww-ink-1,#0c1016)]/55 to-transparent" />
             <div className="absolute right-3 top-3 flex items-center gap-1.5">
               {visual.altSkin && !visual.isCustom && (
                 <button
                   type="button"
                   onClick={() => toggleSkin(meta.id)}
-                  className="flex items-center gap-1 rounded-full border border-[rgba(232,199,123,0.38)] bg-[var(--ww-ink-0,#07090c)]/70 px-2.5 py-1 text-[11px] font-medium text-[var(--ww-gold,#e8c77b)] transition hover:bg-[var(--ww-gold,#e8c77b)] hover:text-[var(--ww-ink-0,#07090c)]"
+                  className="flex items-center gap-1 rounded-full border border-[rgba(232,199,123,0.45)] bg-[#07090c]/75 px-2.5 py-1 text-[11px] font-medium text-[#e8c77b] transition hover:bg-[#e8c77b] hover:text-[#07090c]"
                 >
                   <Sparkles className="h-3 w-3" />
                   {visual.altSkin.active ? '原皮' : visual.altSkin.skinName}
@@ -725,7 +862,7 @@ export function EchoView() {
                 type="button"
                 onClick={() => setArtGalleryModal(true, meta.id)}
                 title="更换立绘 / Pixiv"
-                className="flex h-7 w-7 items-center justify-center rounded-full border border-white/20 bg-[var(--ww-ink-0,#07090c)]/65 text-[var(--ww-paper,#ece6d8)] transition hover:border-[var(--ww-element,var(--solis-accent))] hover:text-[var(--ww-element,var(--solis-accent))]"
+                className="flex h-7 w-7 items-center justify-center rounded-full border border-white/20 bg-[#07090c]/70 text-[#ece6d8] transition hover:border-[var(--ww-element,var(--solis-accent))] hover:text-[var(--ww-element,var(--solis-accent))]"
               >
                 <ImagePlus className="h-3.5 w-3.5" />
               </button>
@@ -741,7 +878,7 @@ export function EchoView() {
                       {meta.name}
                     </h2>
                     <span
-                      className="flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[10px] font-bold text-[var(--ww-ink-0,#07090c)]"
+                      className="flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[10px] font-bold text-[#07090c]"
                       style={{ backgroundColor: elem.color }}
                     >
                       <ElementSigil element={meta.element} className="h-3 w-3" />
@@ -757,7 +894,7 @@ export function EchoView() {
                           resonanceChain: Number(e.target.value)
                         }))
                       }
-                      className="rounded border border-white/10 bg-[var(--ww-ink-1,#0c1016)]/80 px-1.5 py-0.5 text-xs text-[var(--ww-paper,var(--solis-text))] outline-none"
+                      className="rounded border border-[var(--ww-panel-border)] bg-[var(--ww-chip-bg)] px-1.5 py-0.5 text-xs text-[var(--ww-paper,var(--solis-text))] outline-none"
                     >
                       {[0, 1, 2, 3, 4, 5, 6].map((c) => (
                         <option key={c} value={c}>
@@ -776,7 +913,7 @@ export function EchoView() {
                           weaponErBonus: undefined
                         }))
                       }
-                      className="rounded border border-white/10 bg-[var(--ww-ink-1,#0c1016)]/80 px-1.5 py-0.5 text-xs text-[var(--ww-paper,var(--solis-text))] outline-none"
+                      className="rounded border border-[var(--ww-panel-border)] bg-[var(--ww-chip-bg)] px-1.5 py-0.5 text-xs text-[var(--ww-paper,var(--solis-text))] outline-none"
                     >
                       {currentBuild.weaponName &&
                         !weaponChoices.some((w) => w.name === currentBuild.weaponName) && (
@@ -799,31 +936,46 @@ export function EchoView() {
                 </div>
               </div>
 
-              <div className="mt-3.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
+              <div className="mt-3.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--ww-ink-3)]/70">
                 <motion.div
                   initial={{ width: 0 }}
                   animate={{ width: `${Math.min(100, report.graduationPercent)}%` }}
                   transition={SOLIS_SPRINGS.smooth}
                   className="h-full rounded-full"
-                  style={{ background: `linear-gradient(90deg, var(--ww-jade, #5eead4), ${gradeColor})` }}
+                  style={{
+                    background: `linear-gradient(90deg, ${isLight ? '#0f766e' : 'var(--ww-jade, #5eead4)'}, ${gradeColor})`
+                  }}
                 />
               </div>
 
-              <div className="mt-4 grid grid-cols-3 gap-2 rounded-xl border border-white/[0.08] bg-[var(--ww-ink-1,#0c1016)]/75 p-3 text-center">
+              <div className="mt-4 grid grid-cols-3 gap-2 rounded-xl border border-[var(--ww-panel-border)] bg-[var(--ww-chip-bg)] p-3 text-center">
                 {[
                   {
                     label: '暴击',
                     val: `${report.totalCritRate}%`,
-                    cls: report.totalCritRate > 100 ? 'text-[#d95346]' : 'text-[var(--ww-paper,var(--solis-text))]'
+                    cls:
+                      report.totalCritRate > 100
+                        ? isLight
+                          ? 'text-[#b83227]'
+                          : 'text-[#d95346]'
+                        : 'text-[var(--ww-paper,var(--solis-text))]'
                   },
-                  { label: '爆伤', val: `${report.totalCritDmg}%`, cls: 'text-[var(--ww-gold,#e8c77b)]' },
+                  {
+                    label: '爆伤',
+                    val: `${report.totalCritDmg}%`,
+                    cls: isLight ? 'text-[#92400e]' : 'text-[var(--ww-gold,#e8c77b)]'
+                  },
                   {
                     label: '充能',
                     val: `${report.totalEnergyRegen}%`,
                     cls:
                       report.totalEnergyRegen < meta.recommendedEr
-                        ? 'text-[#e87d56]'
-                        : 'text-[var(--ww-jade,#5eead4)]'
+                        ? isLight
+                          ? 'text-[#c2410c]'
+                          : 'text-[#e87d56]'
+                        : isLight
+                          ? 'text-[#0f766e]'
+                          : 'text-[var(--ww-jade,#5eead4)]'
                   }
                 ].map((st) => (
                   <div key={st.label}>
@@ -845,30 +997,28 @@ export function EchoView() {
                           active
                             ? {
                                 borderColor: `rgba(${acc.rgb}, 0.5)`,
-                                backgroundColor: `rgba(${acc.rgb}, 0.14)`,
-                                boxShadow: `0 0 18px -8px rgba(${acc.rgb}, 0.72)`
+                                backgroundColor: `rgba(${acc.rgb}, ${isLight ? 0.12 : 0.14})`,
+                                boxShadow: `0 0 18px -8px rgba(${acc.rgb}, 0.6)`
                               }
                             : undefined
                         }
                         className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs transition ${
                           active
-                            ? ''
-                            : 'border-white/[0.06] bg-white/[0.02] text-[var(--ww-paper-faint,var(--solis-text-dim))] opacity-65'
+                            ? 'text-[var(--ww-paper)]'
+                            : 'border-[var(--ww-panel-border)] bg-[var(--ww-chip-bg)]/50 text-[var(--ww-paper-faint,var(--solis-text-dim))] opacity-70'
                         }`}
                       >
                         <div className="flex min-w-0 items-center gap-2">
                           <span style={{ color: active ? acc.color : undefined }}>
                             <SonataIcon name={s.name} size={17} />
                           </span>
-                          <span
-                            className="truncate font-medium"
-                            style={{ color: active ? '#ece6d8' : undefined }}
-                          >
-                            {s.name}
-                          </span>
+                          <span className="truncate font-medium">{s.name}</span>
                         </div>
                         <div className="flex shrink-0 items-center gap-1.5">
-                          <span className="ww-num text-[11px] font-bold" style={{ color: active ? acc.color : undefined }}>
+                          <span
+                            className="ww-num text-[11px] font-bold"
+                            style={{ color: active ? (isLight ? '#171a21' : acc.color) : undefined }}
+                          >
                             {s.count}/5
                           </span>
                           {s.bonus === '5pc' && <CinnabarSeal>5件激活</CinnabarSeal>}
@@ -876,7 +1026,7 @@ export function EchoView() {
                             <span
                               className="rounded px-1.5 py-0.5 text-[10px] font-bold"
                               style={{
-                                color: acc.color,
+                                color: isLight ? '#171a21' : acc.color,
                                 backgroundColor: `rgba(${acc.rgb}, 0.18)`,
                                 border: `1px solid rgba(${acc.rgb}, 0.42)`
                               }}
@@ -894,7 +1044,13 @@ export function EchoView() {
 
             <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[11px]">
               {issues.length === 0 ? (
-                <span className="flex items-center gap-1 rounded-full border border-[rgba(94,234,212,0.3)] bg-[rgba(94,234,212,0.12)] px-2.5 py-1 text-[var(--ww-jade,#5eead4)]">
+                <span
+                  className={`flex items-center gap-1 rounded-full border px-2.5 py-1 ${
+                    isLight
+                      ? 'border-[#0f766e]/35 bg-[#0f766e]/10 text-[#0f766e]'
+                      : 'border-[rgba(94,234,212,0.3)] bg-[rgba(94,234,212,0.12)] text-[var(--ww-jade,#5eead4)]'
+                  }`}
+                >
                   <CheckCircle2 className="h-3 w-3" /> 面板与循环达标
                 </span>
               ) : (
@@ -903,8 +1059,12 @@ export function EchoView() {
                     key={d.id}
                     className={`flex items-center gap-1 rounded-full px-2.5 py-1 ${
                       d.severity === 'error'
-                        ? 'bg-[rgba(200,70,58,0.18)] text-[#e87d56]'
-                        : 'bg-[rgba(232,199,123,0.14)] text-[var(--ww-gold,#e8c77b)]'
+                        ? isLight
+                          ? 'bg-[#b83227]/12 text-[#b83227]'
+                          : 'bg-[rgba(200,70,58,0.18)] text-[#e87d56]'
+                        : isLight
+                          ? 'bg-[#b47b1e]/14 text-[#92400e]'
+                          : 'bg-[rgba(232,199,123,0.14)] text-[var(--ww-gold,#e8c77b)]'
                     }`}
                   >
                     <AlertTriangle className="h-3 w-3" /> {d.title}
@@ -930,6 +1090,7 @@ export function EchoView() {
                 echo={echo}
                 scoreObj={report.slotScores[slot]}
                 activeSetBonus={activeBonus}
+                isLight={isLight}
                 onNew={openNewEditor}
                 onEdit={(item, s) => setEditing({ echo: item, equipSlotIndex: s })}
                 onTryOn={(s) => {
@@ -952,8 +1113,8 @@ export function EchoView() {
                 onClick={() => setLabTab(labTab === id ? null : id)}
                 className={`flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition ${
                   labTab === id
-                    ? 'bg-[var(--ww-element,var(--solis-accent))] font-semibold text-[var(--ww-ink-0,#07090c)]'
-                    : 'bg-white/[0.04] text-[var(--ww-paper-dim,var(--solis-text-muted))] hover:bg-white/[0.08] hover:text-[var(--ww-paper,var(--solis-text))]'
+                    ? 'bg-[var(--ww-element,var(--solis-accent))] font-semibold text-[var(--ww-btn-primary-text,#07090c)]'
+                    : 'bg-[var(--ww-chip-bg)] text-[var(--ww-paper-dim,var(--solis-text-muted))] hover:bg-[var(--ww-ink-3)]/60 hover:text-[var(--ww-paper,var(--solis-text))]'
                 }`}
               >
                 <Icon className="h-3.5 w-3.5" /> {label}
@@ -979,7 +1140,7 @@ export function EchoView() {
               exit={{ opacity: 0, height: 0 }}
               className="overflow-hidden"
             >
-              <div className="mt-4 border-t border-white/[0.08] pt-4">
+              <div className="mt-4 border-t border-[var(--ww-panel-border)] pt-4">
                 {labTab === 'tryon' && (
                   <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
                     <div className="space-y-2.5 lg:col-span-5">
@@ -992,8 +1153,8 @@ export function EchoView() {
                               onClick={() => setTryOnSlot(s)}
                               className={`ww-num rounded-full px-2.5 py-1 text-xs transition ${
                                 tryOnSlot === s
-                                  ? 'bg-[var(--ww-element,var(--solis-accent))] font-semibold text-[var(--ww-ink-0,#07090c)]'
-                                  : 'bg-white/[0.05] text-[var(--ww-paper-dim,var(--solis-text-muted))] hover:text-[var(--ww-paper,var(--solis-text))]'
+                                  ? 'bg-[var(--ww-element,var(--solis-accent))] font-semibold text-[var(--ww-btn-primary-text,#07090c)]'
+                                  : 'bg-[var(--ww-chip-bg)] text-[var(--ww-paper-dim,var(--solis-text-muted))] hover:text-[var(--ww-paper,var(--solis-text))]'
                               }`}
                             >
                               #{s + 1}
@@ -1021,15 +1182,15 @@ export function EchoView() {
                               onClick={() => setCandidateEchoId(cand.id)}
                               className={`flex w-full items-center justify-between rounded-xl border px-3 py-2 text-left text-xs transition ${
                                 selectedCand?.id === cand.id
-                                  ? 'border-[var(--ww-element,var(--solis-accent))] bg-[rgba(var(--ww-element-rgb,232,199,123),0.12)]'
-                                  : 'border-white/[0.08] bg-[var(--ww-ink-1,#0c1016)]/75 hover:border-white/20'
+                                  ? 'border-[var(--ww-element,var(--solis-accent))] bg-[rgba(var(--ww-element-rgb,232,199,123),0.14)]'
+                                  : 'border-[var(--ww-panel-border)] bg-[var(--ww-chip-bg)] hover:border-[rgba(var(--ww-element-rgb,232,199,123),0.4)]'
                               }`}
                             >
                               <div className="flex min-w-0 items-center gap-2 truncate">
                                 <span style={{ color: acc.color }}>
                                   <SonataIcon name={cand.sonataSet} size={15} />
                                 </span>
-                                <span className="ww-num text-[11px] font-semibold" style={{ color: acc.color }}>
+                                <span className="ww-num text-[11px] font-semibold" style={{ color: isLight ? '#92400e' : acc.color }}>
                                   C{cand.cost}
                                 </span>
                                 <span className="truncate font-medium">{cand.name}</span>
@@ -1039,7 +1200,7 @@ export function EchoView() {
                               </div>
                               <span
                                 className="ww-num shrink-0 text-[11px] font-bold"
-                                style={{ color: GRADE_COLORS[evalScore.grade] ?? '#a9a397' }}
+                                style={{ color: (isLight ? GRADE_COLORS_LIGHT : GRADE_COLORS)[evalScore.grade] ?? '#a9a397' }}
                               >
                                 {evalScore.score.toFixed(1)} {evalScore.grade}
                               </span>
@@ -1054,7 +1215,7 @@ export function EchoView() {
                       </div>
                     </div>
 
-                    <div className="rounded-xl border border-white/[0.08] bg-[var(--ww-ink-1,#0c1016)]/75 p-4 lg:col-span-7">
+                    <div className="rounded-xl border border-[var(--ww-panel-border)] bg-[var(--ww-chip-bg)] p-4 lg:col-span-7">
                       {tryOnDiff && selectedCand ? (
                         <div className="space-y-4">
                           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1064,13 +1225,13 @@ export function EchoView() {
                               </span>
                               <ArrowRight className="h-3.5 w-3.5 text-[var(--ww-element,var(--solis-accent))]" />
                               <span className="font-semibold">{selectedCand.name}</span>
-                              <span className="ww-num font-bold text-[var(--ww-gold,#e8c77b)]">
+                              <span className={`ww-num font-bold ${isLight ? 'text-[#92400e]' : 'text-[var(--ww-gold,#e8c77b)]'}`}>
                                 {tryOnDiff.candidateSlotScore.toFixed(1)}
                               </span>
                             </div>
                             <button
                               type="button"
-                              onClick={equipCandidate}
+                              onClick={() => void equipCandidate()}
                               className="ww-btn ww-btn--primary px-3.5 py-1.5 text-xs font-semibold"
                             >
                               确认换装
@@ -1084,16 +1245,20 @@ export function EchoView() {
                               { label: '爆伤', val: tryOnDiff.deltaCritDmg, unit: '%' },
                               { label: '充能', val: tryOnDiff.deltaEnergyRegen, unit: '%' }
                             ].map((s) => (
-                              <div key={s.label} className="rounded-xl border border-white/[0.06] bg-white/[0.03] p-2.5">
+                              <div key={s.label} className="rounded-xl border border-[var(--ww-panel-border)] bg-[var(--ww-ink-1)]/70 p-2.5">
                                 <div className="text-[11px] text-[var(--ww-paper-faint,var(--solis-text-dim))]">
                                   {s.label}
                                 </div>
                                 <div
                                   className={`ww-num mt-1 text-sm font-bold ${
                                     s.val > 0
-                                      ? 'text-[var(--ww-jade,#5eead4)]'
+                                      ? isLight
+                                        ? 'text-[#0f766e]'
+                                        : 'text-[var(--ww-jade,#5eead4)]'
                                       : s.val < 0
-                                        ? 'text-[#d95346]'
+                                        ? isLight
+                                          ? 'text-[#b83227]'
+                                          : 'text-[#d95346]'
                                         : 'text-[var(--ww-paper-dim,var(--solis-text-muted))]'
                                   }`}
                                 >
@@ -1126,39 +1291,45 @@ export function EchoView() {
                       />
                       <SegmentedPills items={COST_PILLS} value={top20Cost} onChange={setTop20Cost} variant="soft" compact />
                     </div>
-                    <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4">
-                      {top20List.slice(0, 12).map((item, i) => {
-                        const acc = getSonataAccent(item.echo.sonataSet)
-                        return (
-                          <div
-                            key={item.echo.id}
-                            style={{ borderColor: `rgba(${acc.rgb}, 0.24)` }}
-                            className="rounded-xl border bg-[var(--ww-ink-1,#0c1016)]/75 p-3 text-xs transition hover:border-white/25"
-                          >
-                            <div className="ww-num flex items-center justify-between">
-                              <span className="flex items-center gap-1.5 text-[var(--ww-paper-faint,var(--solis-text-dim))]">
-                                #{i + 1}
-                                <span style={{ color: acc.color }}>
-                                  <SonataIcon name={item.echo.sonataSet} size={14} />
+                    {top20List.length === 0 ? (
+                      <div className="py-8 text-center text-xs text-[var(--ww-paper-faint,var(--solis-text-dim))]">
+                        暂无符合条件的声骸评分记录
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4">
+                        {top20List.slice(0, 12).map((item, i) => {
+                          const acc = getSonataAccent(item.echo.sonataSet)
+                          return (
+                            <div
+                              key={item.echo.id}
+                              style={{ borderColor: `rgba(${acc.rgb}, 0.28)` }}
+                              className="rounded-xl border bg-[var(--ww-chip-bg)] p-3 text-xs transition hover:border-[rgba(var(--ww-element-rgb),0.45)]"
+                            >
+                              <div className="ww-num flex items-center justify-between">
+                                <span className="flex items-center gap-1.5 text-[var(--ww-paper-faint,var(--solis-text-dim))]">
+                                  #{i + 1}
+                                  <span style={{ color: acc.color }}>
+                                    <SonataIcon name={item.echo.sonataSet} size={14} />
+                                  </span>
                                 </span>
-                              </span>
-                              <span
-                                className="font-bold"
-                                style={{ color: GRADE_COLORS[item.grade] ?? '#a9a397' }}
-                              >
-                                {item.score.toFixed(1)} {item.grade}
-                              </span>
+                                <span
+                                  className="font-bold"
+                                  style={{ color: (isLight ? GRADE_COLORS_LIGHT : GRADE_COLORS)[item.grade] ?? '#a9a397' }}
+                                >
+                                  {item.score.toFixed(1)} {item.grade}
+                                </span>
+                              </div>
+                              <div className="mt-1 truncate font-semibold text-[var(--ww-paper,var(--solis-text))]">
+                                {item.echo.name}
+                              </div>
+                              <div className="mt-0.5 text-[11px] text-[var(--ww-paper-dim,var(--solis-text-muted))]">
+                                {item.bestResonatorName} · C{item.echo.cost}
+                              </div>
                             </div>
-                            <div className="mt-1 truncate font-semibold text-[var(--ww-paper,var(--solis-text))]">
-                              {item.echo.name}
-                            </div>
-                            <div className="mt-0.5 text-[11px] text-[var(--ww-paper-dim,var(--solis-text-muted))]">
-                              {item.bestResonatorName} · C{item.echo.cost}
-                            </div>
-                          </div>
-                        )
-                      })}
-                    </div>
+                          )
+                        })}
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -1179,7 +1350,7 @@ export function EchoView() {
                         return (
                           <div
                             key={key}
-                            className="flex items-center gap-2.5 rounded-xl border border-white/[0.06] bg-[var(--ww-ink-1,#0c1016)]/75 px-3 py-2 text-xs"
+                            className="flex items-center gap-2.5 rounded-xl border border-[var(--ww-panel-border)] bg-[var(--ww-chip-bg)] px-3 py-2 text-xs"
                           >
                             <span className="w-16 shrink-0 text-[var(--ww-paper-dim,var(--solis-text-muted))]">
                               {SUBSTAT_META[key].shortLabel}
@@ -1198,7 +1369,7 @@ export function EchoView() {
                               }
                               className="flex-1 accent-[var(--ww-element,var(--solis-accent))]"
                             />
-                            <span className="ww-num w-9 text-right text-[var(--ww-element,var(--solis-accent))]">
+                            <span className="ww-num w-9 text-right text-[var(--ww-paper)]">
                               {w.toFixed(1)}
                             </span>
                           </div>
@@ -1215,7 +1386,7 @@ export function EchoView() {
                       value={tokenInput}
                       onChange={(e) => setTokenInput(e.target.value)}
                       placeholder="粘贴库街区 Token（本地 DPAPI 加密）"
-                      className="min-w-[260px] flex-1 rounded-full border border-white/10 bg-[var(--ww-ink-1,#0c1016)]/85 px-3.5 py-1.5 text-[var(--ww-paper,var(--solis-text))] outline-none focus:border-[var(--ww-element,var(--solis-accent))]"
+                      className="min-w-[260px] flex-1 rounded-full border border-[var(--ww-panel-border)] bg-[var(--ww-chip-bg)] px-3.5 py-1.5 text-[var(--ww-paper,var(--solis-text))] outline-none focus:border-[var(--ww-element,var(--solis-accent))]"
                     />
                     <button
                       type="button"
@@ -1236,7 +1407,7 @@ export function EchoView() {
                         await syncKuroResonators()
                         setSyncingKuro(false)
                       }}
-                      className="ww-btn ww-btn--ghost flex items-center gap-1 px-4 py-1.5 disabled:opacity-40"
+                      className="ww-btn flex items-center gap-1 px-4 py-1.5 disabled:opacity-40"
                     >
                       <RefreshCw className={`h-3.5 w-3.5 ${syncingKuro ? 'animate-spin' : ''}`} /> 同步面板
                     </button>
@@ -1276,7 +1447,13 @@ export function EchoView() {
                         编辑声骸
                       </span>
                       {editing.ocrConfidence !== undefined && (
-                        <span className="ww-chip ww-num border-[rgba(94,234,212,0.4)] text-[10px] font-semibold text-[var(--ww-jade,#5eead4)]">
+                        <span
+                          className={`ww-chip ww-num text-[10px] font-semibold ${
+                            isLight
+                              ? 'border-[#0f766e]/40 text-[#0f766e]'
+                              : 'border-[rgba(94,234,212,0.4)] text-[var(--ww-jade,#5eead4)]'
+                          }`}
+                        >
                           OCR 置信度 {Math.round(editing.ocrConfidence * 100)}%
                         </span>
                       )}
@@ -1284,7 +1461,7 @@ export function EchoView() {
                     <button
                       type="button"
                       onClick={() => setEditing(null)}
-                      className="rounded-full p-1 text-[var(--ww-paper-dim,var(--solis-text-muted))] hover:bg-white/10"
+                      className="rounded-full p-1 text-[var(--ww-paper-dim,var(--solis-text-muted))] hover:bg-[var(--ww-ink-3)]/60"
                     >
                       <X className="h-4 w-4" />
                     </button>
@@ -1297,14 +1474,14 @@ export function EchoView() {
                         onChange={(e) =>
                           setEditing({ ...editing, echo: { ...editing.echo, name: e.target.value } })
                         }
-                        className="col-span-2 rounded-lg border border-white/10 bg-[var(--ww-ink-1,#0c1016)]/85 px-2.5 py-1.5 text-[var(--ww-paper,var(--solis-text))] outline-none focus:border-[var(--ww-element,var(--solis-accent))]"
+                        className="col-span-2 rounded-lg border border-[var(--ww-panel-border)] bg-[var(--ww-chip-bg)] px-2.5 py-1.5 text-[var(--ww-paper,var(--solis-text))] outline-none focus:border-[var(--ww-element,var(--solis-accent))]"
                       />
                       <select
                         value={editing.echo.cost}
                         onChange={(e) =>
                           setEditing({ ...editing, echo: { ...editing.echo, cost: Number(e.target.value) as EchoCost } })
                         }
-                        className="rounded-lg border border-white/10 bg-[var(--ww-ink-1,#0c1016)]/85 px-2.5 py-1.5 text-[var(--ww-paper,var(--solis-text))]"
+                        className="rounded-lg border border-[var(--ww-panel-border)] bg-[var(--ww-chip-bg)] px-2.5 py-1.5 text-[var(--ww-paper,var(--solis-text))]"
                       >
                         <option value={4}>COST 4</option>
                         <option value={3}>COST 3</option>
@@ -1318,8 +1495,11 @@ export function EchoView() {
                         onChange={(e) =>
                           setEditing({ ...editing, echo: { ...editing.echo, sonataSet: e.target.value } })
                         }
-                        className="rounded-lg border border-white/10 bg-[var(--ww-ink-1,#0c1016)]/85 px-2.5 py-1.5 text-[var(--ww-paper,var(--solis-text))]"
+                        className="rounded-lg border border-[var(--ww-panel-border)] bg-[var(--ww-chip-bg)] px-2.5 py-1.5 text-[var(--ww-paper,var(--solis-text))]"
                       >
+                        {editing.echo.sonataSet && !SONATA_SETS.includes(editing.echo.sonataSet) && (
+                          <option value={editing.echo.sonataSet}>{editing.echo.sonataSet}</option>
+                        )}
                         {SONATA_SETS.map((s) => (
                           <option key={s} value={s}>
                             {s}
@@ -1334,7 +1514,7 @@ export function EchoView() {
                             echo: { ...editing.echo, mainStatKey: e.target.value as MainStatKey }
                           })
                         }
-                        className="rounded-lg border border-white/10 bg-[var(--ww-ink-1,#0c1016)]/85 px-2.5 py-1.5 text-[var(--ww-paper,var(--solis-text))]"
+                        className="rounded-lg border border-[var(--ww-panel-border)] bg-[var(--ww-chip-bg)] px-2.5 py-1.5 text-[var(--ww-paper,var(--solis-text))]"
                       >
                         {MAIN_STAT_KEYS.map((k) => (
                           <option key={k} value={k}>
@@ -1344,19 +1524,21 @@ export function EchoView() {
                       </select>
                       <input
                         type="number"
+                        min={0}
                         step={0.1}
                         value={editing.echo.mainStatValue}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          const v = Number(e.target.value)
                           setEditing({
                             ...editing,
-                            echo: { ...editing.echo, mainStatValue: Number(e.target.value) || 0 }
+                            echo: { ...editing.echo, mainStatValue: Number.isFinite(v) ? Math.max(0, v) : 0 }
                           })
-                        }
-                        className="ww-num rounded-lg border border-white/10 bg-[var(--ww-ink-1,#0c1016)]/85 px-2.5 py-1.5 text-[var(--ww-paper,var(--solis-text))]"
+                        }}
+                        className="ww-num rounded-lg border border-[var(--ww-panel-border)] bg-[var(--ww-chip-bg)] px-2.5 py-1.5 text-[var(--ww-paper,var(--solis-text))]"
                       />
                     </div>
 
-                    <div className="space-y-1.5 rounded-xl border border-white/[0.08] bg-[var(--ww-ink-1,#0c1016)]/70 p-3">
+                    <div className="space-y-1.5 rounded-xl border border-[var(--ww-panel-border)] bg-[var(--ww-chip-bg)] p-3">
                       {editing.echo.substats.map((sub, idx) => (
                         <div key={idx} className="flex items-center gap-2">
                           <select
@@ -1368,7 +1550,7 @@ export function EchoView() {
                               )
                               setEditing({ ...editing, echo: { ...editing.echo, substats: next } })
                             }}
-                            className="w-32 rounded-lg border border-white/10 bg-[var(--ww-ink-0,#07090c)]/85 px-2 py-1 text-[var(--ww-paper,var(--solis-text))]"
+                            className="w-32 rounded-lg border border-[var(--ww-panel-border)] bg-[var(--ww-ink-1)] px-2 py-1 text-[var(--ww-paper,var(--solis-text))]"
                           >
                             {SUBSTAT_KEYS.map((k) => (
                               <option key={k} value={k}>
@@ -1389,7 +1571,7 @@ export function EchoView() {
                                 }
                               })
                             }
-                            className="ww-num flex-1 rounded-lg border border-white/10 bg-[var(--ww-ink-0,#07090c)]/85 px-2 py-1 text-[var(--ww-paper,var(--solis-text))]"
+                            className="ww-num flex-1 rounded-lg border border-[var(--ww-panel-border)] bg-[var(--ww-ink-1)] px-2 py-1 text-[var(--ww-paper,var(--solis-text))]"
                           >
                             {SUBSTAT_META[sub.key].tiers.map((t) => (
                               <option key={t} value={t}>
@@ -1455,7 +1637,7 @@ export function EchoView() {
                         </button>
                         <button
                           type="button"
-                          onClick={saveEdited}
+                          onClick={() => void saveEdited()}
                           className="ww-btn ww-btn--primary px-4 py-1.5 font-semibold"
                         >
                           保存

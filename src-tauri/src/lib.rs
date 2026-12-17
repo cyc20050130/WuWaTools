@@ -35,7 +35,8 @@ pub fn project_waveplates(widget: &models::KuroWidgetSummary) -> u32 {
     let elapsed_min = chrono::DateTime::parse_from_rfc3339(&widget.synced_at)
         .map(|dt| (chrono::Utc::now() - dt.with_timezone(&chrono::Utc)).num_minutes().max(0) as u64)
         .unwrap_or(0);
-    cur.saturating_add((elapsed_min / 6) as u32).min(max_wp)
+    let gained = u32::try_from(elapsed_min / 6).unwrap_or(u32::MAX);
+    cur.saturating_add(gained).min(max_wp)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -95,24 +96,24 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(Duration::from_secs(15)).await;
                 let mut ticker = tokio::time::interval(Duration::from_secs(300));
+                ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                 let mut last_notified: HashMap<String, Instant> = HashMap::new();
                 loop {
                     ticker.tick().await;
+                    let now = Instant::now();
+                    last_notified.retain(|_, t| now.duration_since(*t) < WAVEPLATE_NOTIFY_COOLDOWN);
                     let appearance = store_bg.get_appearance();
                     if appearance.waveplate_notify != Some(true) { continue; }
-                    let threshold = appearance.waveplate_threshold.unwrap_or(220).clamp(160, 240);
                     let active_uid = store_bg.get_active_uid();
                     if active_uid.is_empty() { continue; }
                     let Some(profile) = store_bg.get_profile_arc(&active_uid) else { continue; };
                     let Some(widget) = profile.kuro_widget.as_ref() else { continue; };
+                    let max_wp = if widget.waveplates_max == 0 { 240 } else { widget.waveplates_max };
+                    let threshold = appearance.waveplate_threshold.unwrap_or(220).clamp(160.min(max_wp), max_wp);
                     let projected = project_waveplates(widget);
                     if projected < threshold { continue; }
-                    let now = Instant::now();
-                    if last_notified.get(&active_uid).is_some_and(|t| now.duration_since(*t) < WAVEPLATE_NOTIFY_COOLDOWN) {
-                        continue;
-                    }
+                    if last_notified.contains_key(&active_uid) { continue; }
                     last_notified.insert(active_uid, now);
-                    let max_wp = if widget.waveplates_max == 0 { 240 } else { widget.waveplates_max };
                     let body = format!("当前预估结晶波片已达 {projected}/{max_wp}（阈值 {threshold}），请及时上线消耗避免溢出！");
                     let _ = tokio::task::spawn_blocking(move || {
                         let _ = connectors::backup_sync::send_windows_toast("WuWa Tools · 结晶波片即将溢出", &body);

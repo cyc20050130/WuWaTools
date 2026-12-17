@@ -529,6 +529,8 @@ impl GitHubUpdateConnector {
             return emit_err(&mut on_progress, 0, 0, "安装包格式不受支持，请前往 GitHub Releases 页面手动下载。".into());
         };
         let dest_path = temp_dir.join(&safe_name);
+        let part_path = temp_dir.join(format!("{safe_name}.part"));
+        let _ = std::fs::remove_file(&part_path);
         on_progress(UpdateDownloadProgress { percent: 0, transferred: 0, total: 0, status: "downloading".into(), message: Some("正在连接 GitHub 下载节点...".into()) });
 
         let client = if is_test_loopback { http.direct_client() } else { http.proxy_client() };
@@ -539,26 +541,30 @@ impl GitHubUpdateConnector {
             Ok(r) => return emit_err(&mut on_progress, 0, 0, format!("下载更新包失败：下载服务器响应异常 (HTTP {})", r.status().as_u16())),
             Err(e) => return emit_err(&mut on_progress, 0, 0, if is_timeout_error(&e) { "下载更新包超时，请检查网络或代理设置后重试。".into() } else { format!("下载更新包失败：{e}") }),
         };
+        if !is_test_loopback && !resp.url().scheme().eq_ignore_ascii_case("https") {
+            return emit_err(&mut on_progress, 0, 0, "下载重定向降级为非 HTTPS 链接，已拒绝下载。".into());
+        }
 
         let total = resp.content_length().unwrap_or(0);
-        let mut file = match tokio::fs::File::create(&dest_path).await {
+        let mut file = match tokio::fs::File::create(&part_path).await {
             Ok(f) => f,
             Err(e) => return emit_err(&mut on_progress, 0, total, format!("下载更新包失败：无法创建临时文件 ({e})")),
         };
 
         let mut hasher = Sha256::new();
-        let (mut transferred, mut last_emit) = (0u64, Instant::now() - Duration::from_millis(200));
+        let (mut transferred, mut last_emit, mut emitted_once) = (0u64, Instant::now(), false);
         loop {
             match resp.chunk().await {
                 Ok(Some(chunk)) => {
                     hasher.update(&chunk);
                     if let Err(e) = file.write_all(&chunk).await {
                         drop(file);
-                        let _ = std::fs::remove_file(&dest_path);
+                        let _ = std::fs::remove_file(&part_path);
                         return emit_err(&mut on_progress, transferred, total, format!("下载更新包失败：写入磁盘失败 ({e})"));
                     }
                     transferred += chunk.len() as u64;
-                    if last_emit.elapsed() >= Duration::from_millis(120) || (total > 0 && transferred >= total) {
+                    if !emitted_once || last_emit.elapsed() >= Duration::from_millis(120) || (total > 0 && transferred >= total) {
+                        emitted_once = true;
                         last_emit = Instant::now();
                         let pct = transferred.saturating_mul(100).checked_div(total).map_or(0, |v| v.min(99) as u8);
                         on_progress(UpdateDownloadProgress {
@@ -570,7 +576,7 @@ impl GitHubUpdateConnector {
                 Ok(None) => break,
                 Err(e) => {
                     drop(file);
-                    let _ = std::fs::remove_file(&dest_path);
+                    let _ = std::fs::remove_file(&part_path);
                     let msg = if is_timeout_error(&e) { "下载更新包超时，请检查网络或代理设置后重试。".into() } else { format!("下载更新包失败：{e}") };
                     return emit_err(&mut on_progress, transferred, total, msg);
                 }
@@ -578,7 +584,7 @@ impl GitHubUpdateConnector {
         }
         if let Err(e) = file.flush().await {
             drop(file);
-            let _ = std::fs::remove_file(&dest_path);
+            let _ = std::fs::remove_file(&part_path);
             return emit_err(&mut on_progress, transferred, total, format!("下载更新包失败：刷新缓冲区失败 ({e})"));
         }
         drop(file);
@@ -586,6 +592,7 @@ impl GitHubUpdateConnector {
         if let Some(expected_hex) = expected_norm {
             let actual_hex: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
             if !actual_hex.eq_ignore_ascii_case(&expected_hex) {
+                let _ = std::fs::remove_file(&part_path);
                 let _ = std::fs::remove_file(&dest_path);
                 return emit_err(
                     &mut on_progress,
@@ -593,6 +600,13 @@ impl GitHubUpdateConnector {
                     total,
                     "更新包 SHA-256 完整性校验失败，已自动删除异常文件".into(),
                 );
+            }
+        }
+        if let Err(e) = std::fs::rename(&part_path, &dest_path) {
+            let _ = std::fs::remove_file(&dest_path);
+            if let Err(e2) = std::fs::rename(&part_path, &dest_path) {
+                let _ = std::fs::remove_file(&part_path);
+                return emit_err(&mut on_progress, transferred, total, format!("下载更新包失败：重命名安装文件失败 ({e2}, {e})"));
             }
         }
 

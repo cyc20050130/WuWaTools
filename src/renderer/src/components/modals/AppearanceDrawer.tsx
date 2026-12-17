@@ -26,10 +26,10 @@ import { RESONATOR_CATALOG, THEME_PRESETS } from '@shared/data/wuwaCatalog'
 import type { MotionQuality } from '@shared/types/domain'
 
 const ACCENTS = ['#e8c77b', '#38bdf8', '#34d399', '#c084fc', '#fb7185', '#60a5fa', '#fb923c']
-const MOTION_MODES: { id: MotionQuality; label: string; sub: string }[] = [
-  { id: 'ultra', label: '极致动效', sub: '全频谱' },
-  { id: 'balanced', label: '平衡模式', sub: '高帧低耗' },
-  { id: 'reduced', label: '精简护眼', sub: '静帧' }
+const MOTION_MODES: { id: MotionQuality; labelKey: string; subKey: string }[] = [
+  { id: 'ultra', labelKey: 'settings.motionUltra', subKey: 'settings.motionUltraSub' },
+  { id: 'balanced', labelKey: 'settings.motionBalanced', subKey: 'settings.motionBalancedSub' },
+  { id: 'reduced', labelKey: 'settings.motionReduced', subKey: 'settings.motionReducedSub' }
 ]
 const fmtMb = (b: number) => `${(b / 1048576).toFixed(1)} MB`
 
@@ -63,9 +63,10 @@ export function AppearanceDrawer() {
   const [wdPass, setWdPass] = useState('')
 
   useEffect(() => {
-    if (webdavStatus?.url && !wdUrl) setWdUrl(webdavStatus.url)
-    if (webdavStatus?.username && !wdUser) setWdUser(webdavStatus.username)
-  }, [webdavStatus, wdUrl, wdUser])
+    if (!open) return
+    setWdUrl(webdavStatus?.url ?? '')
+    setWdUser(webdavStatus?.username ?? '')
+  }, [open, webdavStatus?.url, webdavStatus?.username])
 
   const busy = updateProgress?.status === 'downloading' || updateProgress?.status === 'launching'
   const glassOpacityPct = Math.round((ap.glassOpacity ?? 0.44) * 100)
@@ -78,7 +79,7 @@ export function AppearanceDrawer() {
       onClose={() => setOpen(false)}
       variant="drawer"
       maxWidth="max-w-md"
-      seal="设定"
+      seal={t('settings.seal')}
       title={t('settings.title')}
       subtitle={<span className="ww-num text-[10px] text-[var(--ww-paper-faint)]">{t('settings.subtitle')}</span>}
       icon={<Palette className="h-4 w-4" />}
@@ -90,7 +91,7 @@ export function AppearanceDrawer() {
           <Globe className="h-3.5 w-3.5 text-[var(--ww-element)]" />
           {t('settings.language')}
         </span>
-        <div className="flex gap-1 rounded-full border border-white/10 bg-[var(--ww-ink-0)]/80 p-0.5 text-[11px]">
+        <div className="flex gap-1 rounded-full border border-[var(--ww-panel-border)] bg-[var(--ww-ink-0)]/80 p-0.5 text-[11px]">
           {(
             [
               ['zh-CN', '简体中文'],
@@ -125,18 +126,22 @@ export function AppearanceDrawer() {
                 key={preset.id}
                 onClick={() => void updateAppearance({ themeId: preset.id, syncSystemTheme: false })}
                 className={`ww-panel ww-panel--flat flex items-center gap-2.5 p-2.5 text-left transition ${
-                  active ? 'border-[var(--ww-element)] bg-[rgba(var(--ww-element-rgb),0.12)]' : 'hover:border-white/20'
+                  active ? 'border-[var(--ww-element)] bg-[rgba(var(--ww-element-rgb),0.12)]' : 'hover:border-[rgba(var(--ww-element-rgb),0.35)]'
                 }`}
               >
                 <span
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/15"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--ww-panel-border)]"
                   style={{ backgroundColor: preset.previewBg }}
                 >
                   <span className="h-3.5 w-3.5 rounded-full" style={{ backgroundColor: preset.previewAccent }} />
                 </span>
                 <div className="min-w-0 flex-1">
-                  <div className="truncate font-bold text-[var(--ww-paper)]">{preset.name}</div>
-                  <div className="ww-num text-[9px] text-[var(--ww-paper-faint)]">{preset.englishName}</div>
+                  <div className="truncate font-bold text-[var(--ww-paper)]">
+                    {locale === 'en-US' ? preset.englishName : preset.name}
+                  </div>
+                  <div className="ww-num text-[9px] text-[var(--ww-paper-faint)]">
+                    {locale === 'en-US' ? preset.name : preset.englishName}
+                  </div>
                 </div>
                 {active && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--ww-element)]" />}
               </button>
@@ -198,8 +203,8 @@ export function AppearanceDrawer() {
                   : 'text-[var(--ww-paper-dim)]'
               }`}
             >
-              <div className="font-bold">{m.label}</div>
-              <div className="text-[10px] opacity-75">{m.sub}</div>
+              <div className="font-bold">{t(m.labelKey)}</div>
+              <div className="text-[10px] opacity-75">{t(m.subKey)}</div>
             </button>
           ))}
         </div>
@@ -235,7 +240,11 @@ export function AppearanceDrawer() {
               key={hex}
               aria-label={`选择强调色 ${hex}`}
               onClick={() => void updateAppearance({ customAccent: hex })}
-              className={`h-7 w-7 rounded-full border-2 transition ${ap.customAccent === hex ? 'scale-110 border-white' : 'border-transparent'}`}
+              className={`h-7 w-7 rounded-full border-2 transition ${
+                ap.customAccent === hex
+                  ? 'scale-110 border-[var(--ww-paper)] ring-2 ring-[var(--ww-element)]/50'
+                  : 'border-transparent'
+              }`}
               style={{ backgroundColor: hex }}
             />
           ))}
@@ -244,7 +253,7 @@ export function AppearanceDrawer() {
             aria-label="自定义强调色"
             value={ap.customAccent ?? '#e8c77b'}
             onChange={(e) => void updateAppearance({ customAccent: e.target.value })}
-            className="h-7 w-9 cursor-pointer rounded-md border border-white/15 bg-transparent"
+            className="h-7 w-9 cursor-pointer rounded-md border border-[var(--ww-panel-border)] bg-transparent"
           />
         </div>
       </div>
@@ -266,7 +275,7 @@ export function AppearanceDrawer() {
               <button
                 type="button"
                 onClick={() => void updateAppearance({ wallpaperDataUrl: null })}
-                className="ww-btn ww-btn--ghost border-rose-500/40 px-2 py-1 text-[11px] text-rose-300 hover:bg-rose-500/10"
+                className="ww-btn ww-btn--ghost border-rose-500/40 px-2 py-1 text-[11px] text-[var(--ww-seal-text)] hover:bg-rose-500/10"
               >
                 {t('settings.clear')}
               </button>
@@ -274,7 +283,7 @@ export function AppearanceDrawer() {
           </div>
         </div>
         {ap.wallpaperDataUrl && (
-          <img src={ap.wallpaperDataUrl} alt="当前壁纸预览" className="h-20 w-full rounded-lg border border-white/10 object-cover" />
+          <img src={ap.wallpaperDataUrl} alt="当前壁纸预览" className="h-20 w-full rounded-lg border border-[var(--ww-panel-border)] object-cover" />
         )}
         <label className="block space-y-1">
           <div className="flex justify-between text-[11px] text-[var(--ww-paper-dim)]">
@@ -306,7 +315,7 @@ export function AppearanceDrawer() {
             className="w-full accent-[var(--ww-element)]"
           />
         </label>
-        <label className="flex cursor-pointer items-center justify-between border-t border-white/[0.07] pt-2.5">
+        <label className="flex cursor-pointer items-center justify-between border-t border-[var(--ww-panel-border)] pt-2.5">
           <span>{t('settings.maskUid')}</span>
           <input
             type="checkbox"
@@ -371,17 +380,17 @@ export function AppearanceDrawer() {
       <div className="ww-panel ww-panel--flat space-y-2.5 p-3.5">
         <div className="flex items-center justify-between">
           <span className="flex items-center gap-1.5 font-semibold text-[var(--ww-paper)]">
-            <Lock className="h-3.5 w-3.5 text-[var(--ww-jade)]" />
+            <Lock className="h-3.5 w-3.5 text-[var(--solis-secondary)]" />
             {t('settings.backupTitle')}
           </span>
-          {webdavStatus?.configured && <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] text-emerald-300">WebDAV</span>}
+          {webdavStatus?.configured && <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] text-[var(--solis-secondary)]">WebDAV</span>}
         </div>
         <input
           type="password"
           value={passphrase}
           onChange={(e) => setPassphrase(e.target.value)}
           placeholder={t('settings.passphrasePlaceholder')}
-          className="w-full rounded-md border border-white/10 bg-[var(--ww-ink-0)]/80 px-2.5 py-1.5 text-xs text-[var(--ww-paper)] outline-none focus:border-[var(--ww-element)]"
+          className="w-full rounded-md border border-[var(--ww-panel-border)] bg-[var(--ww-ink-0)]/80 px-2.5 py-1.5 text-xs text-[var(--ww-paper)] outline-none focus:border-[var(--ww-element)]"
         />
         <div className="grid grid-cols-2 gap-2">
           <button
@@ -401,26 +410,26 @@ export function AppearanceDrawer() {
             <Download className="h-3 w-3" /> {t('settings.importBak')}
           </button>
         </div>
-        <div className="space-y-1.5 border-t border-white/[0.07] pt-2.5">
+        <div className="space-y-1.5 border-t border-[var(--ww-panel-border)] pt-2.5">
           <input
             value={wdUrl}
             onChange={(e) => setWdUrl(e.target.value)}
             placeholder={t('settings.webdavUrl')}
-            className="ww-num w-full rounded-md border border-white/10 bg-[var(--ww-ink-0)]/80 px-2.5 py-1.5 text-[11px] text-[var(--ww-paper)] outline-none focus:border-[var(--ww-jade)]"
+            className="ww-num w-full rounded-md border border-[var(--ww-panel-border)] bg-[var(--ww-ink-0)]/80 px-2.5 py-1.5 text-[11px] text-[var(--ww-paper)] outline-none focus:border-[var(--solis-secondary)]"
           />
           <div className="grid grid-cols-2 gap-1.5">
             <input
               value={wdUser}
               onChange={(e) => setWdUser(e.target.value)}
               placeholder={t('settings.webdavUser')}
-              className="rounded-md border border-white/10 bg-[var(--ww-ink-0)]/80 px-2.5 py-1.5 text-[11px] text-[var(--ww-paper)] outline-none focus:border-[var(--ww-jade)]"
+              className="rounded-md border border-[var(--ww-panel-border)] bg-[var(--ww-ink-0)]/80 px-2.5 py-1.5 text-[11px] text-[var(--ww-paper)] outline-none focus:border-[var(--solis-secondary)]"
             />
             <input
               type="password"
               value={wdPass}
               onChange={(e) => setWdPass(e.target.value)}
               placeholder={t('settings.webdavPass')}
-              className="rounded-md border border-white/10 bg-[var(--ww-ink-0)]/80 px-2.5 py-1.5 text-[11px] text-[var(--ww-paper)] outline-none focus:border-[var(--ww-jade)]"
+              className="rounded-md border border-[var(--ww-panel-border)] bg-[var(--ww-ink-0)]/80 px-2.5 py-1.5 text-[11px] text-[var(--ww-paper)] outline-none focus:border-[var(--solis-secondary)]"
             />
           </div>
           <div className="grid grid-cols-3 gap-1.5 pt-0.5">
@@ -455,7 +464,7 @@ export function AppearanceDrawer() {
       <div className="ww-panel ww-panel--flat flex items-center justify-between gap-2 p-3.5" data-catalog-rev={catalogRevision}>
         <div>
           <div className="flex items-center gap-1.5 font-semibold text-[var(--ww-paper)]">
-            <Database className="h-3.5 w-3.5 text-[var(--ww-jade)]" />
+            <Database className="h-3.5 w-3.5 text-[var(--solis-secondary)]" />
             {t('settings.catalogTitle')}
           </div>
           <div className="ww-num text-[10px] text-[var(--ww-paper-faint)]">
@@ -478,7 +487,9 @@ export function AppearanceDrawer() {
         <div className="flex items-center justify-between gap-2">
           <div>
             <div className="font-semibold text-[var(--ww-paper)]">{t('settings.updaterTitle')}</div>
-            <div className="ww-num text-[10px] text-[var(--ww-paper-faint)]">当前 v{updateInfo?.currentVersion ?? '1.3.0'}</div>
+            <div className="ww-num text-[10px] text-[var(--ww-paper-faint)]">
+              {t('settings.currentVersion')} v{updateInfo?.currentVersion ?? '1.3.1'}
+            </div>
           </div>
           <button
             type="button"
@@ -492,9 +503,9 @@ export function AppearanceDrawer() {
         </div>
 
         {updateInfo && (
-          <div className="space-y-2.5 rounded-lg border border-white/[0.07] bg-[var(--ww-ink-0)]/70 p-3 text-[11px]">
+          <div className="space-y-2.5 rounded-lg border border-[var(--ww-panel-border)] bg-[var(--ww-ink-0)]/70 p-3 text-[11px]">
             {updateInfo.error ? (
-              <div className="flex items-start gap-1.5 text-amber-300">
+              <div className="flex items-start gap-1.5 text-amber-500">
                 <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                 <div className="flex-1">
                   <div>{updateInfo.error}</div>
@@ -513,12 +524,12 @@ export function AppearanceDrawer() {
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <div>
-                    <div className="font-bold text-emerald-300">发现新版本 v{updateInfo.latestVersion}</div>
+                    <div className="font-bold text-[var(--solis-secondary)]">发现新版本 v{updateInfo.latestVersion}</div>
                     {updateInfo.assetSize ? (
                       <div className="ww-num text-[10px] text-[var(--ww-paper-faint)]">安装包约 {fmtMb(updateInfo.assetSize)}</div>
                     ) : null}
                     {updateInfo.sha256 && (
-                      <div className="ww-num mt-0.5 inline-flex items-center gap-1 text-[10px] text-emerald-300/85" title={`SHA-256: ${updateInfo.sha256}`}>
+                      <div className="ww-num mt-0.5 inline-flex items-center gap-1 text-[10px] text-[var(--solis-secondary)]" title={`SHA-256: ${updateInfo.sha256}`}>
                         <ShieldCheck className="h-3 w-3 shrink-0" />
                         <span>SHA-256 校验就绪 · {updateInfo.sha256.slice(0, 12)}…</span>
                       </div>
@@ -542,7 +553,7 @@ export function AppearanceDrawer() {
                 {updateProgress && (
                   <div className="space-y-1.5">
                     <div className="ww-num flex items-center justify-between text-[10px]">
-                      <span className={updateProgress.status === 'error' ? 'text-rose-300' : 'text-[var(--ww-element)]'}>
+                      <span className={updateProgress.status === 'error' ? 'text-[var(--ww-seal-text)]' : 'text-[var(--ww-element)]'}>
                         {updateProgress.message}
                       </span>
                       {updateProgress.total > 0 && (
@@ -552,7 +563,7 @@ export function AppearanceDrawer() {
                       )}
                     </div>
                     {updateProgress.status !== 'error' && (
-                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--ww-panel-border)]">
                         <div
                           className="h-full rounded-full bg-[var(--ww-element)] transition-all duration-200"
                           style={{ width: `${Math.max(4, updateProgress.percent)}%` }}
@@ -586,7 +597,7 @@ export function AppearanceDrawer() {
                 ) : null}
               </div>
             ) : (
-              <div className="flex items-center gap-1.5 text-emerald-300">
+              <div className="flex items-center gap-1.5 text-[var(--solis-secondary)]">
                 <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                 <span>{updateInfo.notes || `已是最新版本 (v${updateInfo.currentVersion})`}</span>
               </div>

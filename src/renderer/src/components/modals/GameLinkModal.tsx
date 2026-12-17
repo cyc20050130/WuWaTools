@@ -79,9 +79,19 @@ export function GameLinkModal() {
     }
   }
   const submitToken = async () => {
-    if (!tokenInput.trim()) return
-    await saveKuroToken({ token: tokenInput.trim(), uid: activeProfile?.uid })
-    setTokenInput('')
+    if (!tokenInput.trim() || busy !== null) return
+    await runBusy('token', async () => {
+      await saveKuroToken({ token: tokenInput.trim(), uid: activeProfile?.uid })
+      setTokenInput('')
+    })
+  }
+  const handleMobileChange = (next: string) => {
+    const cleaned = next.replace(/\D/g, '').slice(0, 11)
+    if (cleaned !== smsMobile) {
+      setSmsMobile(cleaned)
+      setSmsDevCode(undefined)
+      setSmsCountdown(0)
+    }
   }
   const handleSendSms = async () => {
     if (smsMobile.trim().length < 11 || smsCountdown > 0 || busy !== null) return
@@ -102,9 +112,9 @@ export function GameLinkModal() {
   const waveplatePct = kuroWidget ? Math.min(100, Math.round((kuroWidget.waveplatesCurrent / Math.max(1, kuroWidget.waveplatesMax)) * 100)) : 0
   const kpiCards = [
     { label: '联觉等级', val: kuroWidget ? `Lv.${kuroWidget.unionLevel}` : '--', color: 'var(--ww-element)' },
-    { label: '数据坞', val: kuroWidget ? `Lv.${kuroWidget.dataBankLevel}` : '--', color: 'var(--ww-jade)' },
+    { label: '数据坞', val: kuroWidget ? `Lv.${kuroWidget.dataBankLevel}` : '--', color: 'var(--solis-secondary)' },
     { label: '逆境深塔', val: kuroWidget ? `${kuroWidget.towerStars} / ${kuroWidget.towerStarsMax} ★` : '--', color: 'var(--ww-gold)' },
-    { label: '每日活跃', val: kuroWidget ? `${kuroWidget.dailyActivity} / ${kuroWidget.dailyActivityMax}` : '--', color: '#4ade80' }
+    { label: '每日活跃', val: kuroWidget ? `${kuroWidget.dailyActivity} / ${kuroWidget.dailyActivityMax}` : '--', color: '#16a34a' }
   ]
 
   return (
@@ -121,8 +131,8 @@ export function GameLinkModal() {
             className={`ww-chip ${
               kuroStatus?.hasToken
                 ? kuroStatus.tokenMode === 'app'
-                  ? 'border-emerald-500/40 text-emerald-300'
-                  : 'border-amber-500/40 text-amber-300'
+                  ? 'border-emerald-500/40 text-[var(--solis-secondary)]'
+                  : 'border-amber-500/45 text-amber-500'
                 : 'text-[var(--ww-paper-dim)]'
             }`}
           >
@@ -132,13 +142,13 @@ export function GameLinkModal() {
                 ? 'App 完整声骸模式'
                 : '网页模式 · 换手机号登录解锁声骸'}
           </span>
-          <span className={`ww-chip ${gameInstalls.length > 0 ? 'border-sky-500/40 text-sky-300' : 'text-[var(--ww-paper-dim)]'}`}>
+          <span className={`ww-chip ${gameInstalls.length > 0 ? 'border-sky-500/40 text-sky-500' : 'text-[var(--ww-paper-dim)]'}`}>
             客户端：{gameInstalls.length > 0 ? `已发现 ${gameInstalls.length}` : '未扫描'}
           </span>
         </div>
       }
       headerRight={
-        <div className="flex rounded-lg border border-white/10 bg-[var(--ww-ink-0)]/80 p-1 text-xs">
+        <div className="flex rounded-lg border border-[var(--ww-panel-border)] bg-[var(--ww-ink-0)]/80 p-1 text-xs">
           {TABS.map(([id, label]) => (
             <button
               type="button"
@@ -165,8 +175,8 @@ export function GameLinkModal() {
             </div>
           )}
           {!kuroSyncing && kuroLastError && (
-            <div className="flex items-start gap-2 rounded-lg border border-[rgba(200,70,58,0.5)] bg-[var(--ww-cinnabar-soft)] px-4 py-2.5 text-rose-200">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" /> {kuroLastError}
+            <div className="flex items-start gap-2 rounded-lg border border-[rgba(200,70,58,0.5)] bg-[var(--ww-cinnabar-soft)] px-4 py-2.5 text-[var(--ww-seal-text)]">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--ww-cinnabar)]" /> {kuroLastError}
             </div>
           )}
 
@@ -180,12 +190,12 @@ export function GameLinkModal() {
                 <span className="ww-chip ww-chip--element text-[10px]">Windows DPAPI 本地加密 · 永不上传</span>
               </div>
               <div className="mt-2.5 grid grid-cols-1 gap-2 text-[11px] text-[var(--ww-paper-dim)] sm:grid-cols-2">
-                <div className="rounded-lg border border-white/[0.08] bg-[var(--ww-ink-0)]/70 px-3 py-2">
+                <div className="rounded-lg border border-[var(--ww-panel-border)] bg-[var(--ww-ink-0)]/70 px-3 py-2">
                   <span className="font-bold text-[var(--ww-element)]">① 网页一键登录（推荐）</span>
                   <div className="mt-0.5">在安全窗口登录库街区，自动提取并加密保存 Token。</div>
                 </div>
-                <div className="rounded-lg border border-white/[0.08] bg-[var(--ww-ink-0)]/70 px-3 py-2">
-                  <span className="font-bold text-[var(--ww-jade)]">② 手动粘贴 Token</span>
+                <div className="rounded-lg border border-[var(--ww-panel-border)] bg-[var(--ww-ink-0)]/70 px-3 py-2">
+                  <span className="font-bold text-[var(--solis-secondary)]">② 手动粘贴 Token</span>
                   <div className="mt-0.5">已有库街区 Token 可直接在下方输入框粘贴保存。</div>
                 </div>
               </div>
@@ -207,11 +217,11 @@ export function GameLinkModal() {
                       if (e.key === 'Enter') void submitToken()
                     }}
                     placeholder="或手动粘贴库街区 Token..."
-                    className="min-w-0 flex-1 rounded-md border border-white/10 bg-[var(--ww-ink-0)]/80 px-2.5 py-1.5 text-[var(--ww-paper)] outline-none focus:border-[var(--ww-element)]"
+                    className="min-w-0 flex-1 rounded-md border border-[var(--ww-panel-border)] bg-[var(--ww-ink-0)]/80 px-2.5 py-1.5 text-[var(--ww-paper)] outline-none focus:border-[var(--ww-element)]"
                   />
                   <button
                     type="button"
-                    disabled={!tokenInput.trim()}
+                    disabled={!tokenInput.trim() || busy !== null}
                     onClick={() => void submitToken()}
                     className="ww-btn ww-btn--ghost border-[rgba(var(--ww-element-rgb),0.4)] px-3 py-1.5 font-semibold text-[var(--ww-element)] disabled:opacity-40"
                   >
@@ -225,7 +235,7 @@ export function GameLinkModal() {
           <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
             <div className="ww-panel ww-panel--flat p-4 md:col-span-6">
               <div className="flex items-center justify-between">
-                <span className="flex items-center gap-1.5 font-bold text-[var(--ww-jade)]">
+                <span className="flex items-center gap-1.5 font-bold text-[var(--solis-secondary)]">
                   <CurrencyIcon kind="waveplate" size={18} />
                   结晶波片
                 </span>
@@ -242,7 +252,7 @@ export function GameLinkModal() {
                   {kuroWidget ? formatRefreshEta(kuroWidget.waveplatesRefreshAt) : '同步后显示回满时间'}
                 </span>
               </div>
-              <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-white/10">
+              <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-[var(--ww-panel-border)]">
                 <div
                   className="h-full rounded-full transition-all duration-500"
                   style={{ width: `${waveplatePct}%`, background: 'linear-gradient(90deg, var(--ww-jade), var(--ww-element))' }}
@@ -280,20 +290,20 @@ export function GameLinkModal() {
                 </span>
                 <span
                   className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                    kuroStatus?.tokenMode === 'app' ? 'bg-emerald-500/15 text-emerald-300' : 'bg-amber-500/15 text-amber-300'
+                    kuroStatus?.tokenMode === 'app' ? 'bg-emerald-500/15 text-[var(--solis-secondary)]' : 'bg-amber-500/15 text-amber-500'
                   }`}
                 >
                   {kuroStatus?.tokenMode === 'app' ? 'App 完整声骸模式' : '网页模式 · 换手机号登录解锁声骸'}
                 </span>
               </div>
 
-              <div className="space-y-2 rounded-lg border border-white/[0.08] bg-[var(--ww-ink-0)]/70 p-2.5">
+              <div className="space-y-2 rounded-lg border border-[var(--ww-panel-border)] bg-[var(--ww-ink-0)]/70 p-2.5">
                 <div className="flex gap-1.5">
                   <input
                     value={smsMobile}
-                    onChange={(e) => setSmsMobile(e.target.value.replace(/\D/g, '').slice(0, 11))}
+                    onChange={(e) => handleMobileChange(e.target.value)}
                     placeholder="输入 11 位手机号"
-                    className="ww-num min-w-0 flex-1 rounded-md border border-white/10 bg-[var(--ww-ink-1)] px-2.5 py-1.5 text-[var(--ww-paper)] outline-none focus:border-[var(--ww-element)]"
+                    className="ww-num min-w-0 flex-1 rounded-md border border-[var(--ww-panel-border)] bg-[var(--ww-ink-1)] px-2.5 py-1.5 text-[var(--ww-paper)] outline-none focus:border-[var(--ww-element)]"
                   />
                   <button
                     type="button"
@@ -312,7 +322,7 @@ export function GameLinkModal() {
                       if (e.key === 'Enter') void handleLoginSms()
                     }}
                     placeholder="输入 6 位短信验证码"
-                    className="ww-num min-w-0 flex-1 rounded-md border border-white/10 bg-[var(--ww-ink-1)] px-2.5 py-1.5 text-[var(--ww-paper)] outline-none focus:border-[var(--ww-jade)]"
+                    className="ww-num min-w-0 flex-1 rounded-md border border-[var(--ww-panel-border)] bg-[var(--ww-ink-1)] px-2.5 py-1.5 text-[var(--ww-paper)] outline-none focus:border-[var(--solis-secondary)]"
                   />
                   <button
                     type="button"
@@ -348,7 +358,7 @@ export function GameLinkModal() {
                   type="button"
                   disabled={busy !== null || !kuroStatus?.hasToken}
                   onClick={() => void runBusy('resonators', syncKuroResonators)}
-                  className="ww-btn ww-btn--ghost flex items-center gap-1.5 border-teal-500/40 bg-teal-500/10 px-3 py-1.5 font-semibold text-teal-300 disabled:opacity-45"
+                  className="ww-btn ww-btn--ghost flex items-center gap-1.5 border-teal-500/40 bg-teal-500/10 px-3 py-1.5 font-semibold text-[var(--solis-secondary)] disabled:opacity-45"
                 >
                   {busy === 'resonators' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CloudDownload className="h-3.5 w-3.5" />}
                   同步声骸面板
@@ -363,11 +373,11 @@ export function GameLinkModal() {
                     if (e.key === 'Enter') void submitToken()
                   }}
                   placeholder="或手动粘贴库街区 Token..."
-                  className="min-w-0 flex-1 rounded-md border border-white/10 bg-[var(--ww-ink-0)]/80 px-2.5 py-1.5 text-[var(--ww-paper)] outline-none focus:border-[var(--ww-element)]"
+                  className="min-w-0 flex-1 rounded-md border border-[var(--ww-panel-border)] bg-[var(--ww-ink-0)]/80 px-2.5 py-1.5 text-[var(--ww-paper)] outline-none focus:border-[var(--ww-element)]"
                 />
                 <button
                   type="button"
-                  disabled={!tokenInput.trim()}
+                  disabled={!tokenInput.trim() || busy !== null}
                   onClick={() => void submitToken()}
                   className="ww-btn ww-btn--ghost border-[rgba(var(--ww-element-rgb),0.4)] px-3 py-1.5 font-semibold text-[var(--ww-element)] disabled:opacity-40"
                 >
@@ -376,8 +386,9 @@ export function GameLinkModal() {
                 {kuroStatus?.hasToken && (
                   <button
                     type="button"
-                    onClick={() => void clearKuroToken()}
-                    className="ww-btn ww-btn--ghost border-rose-500/40 px-2.5 py-1.5 text-rose-300 hover:bg-rose-500/10"
+                    disabled={busy !== null}
+                    onClick={() => void runBusy('clear', clearKuroToken)}
+                    className="ww-btn ww-btn--ghost border-rose-500/40 px-2.5 py-1.5 text-[var(--ww-seal-text)] hover:bg-rose-500/10 disabled:opacity-40"
                   >
                     清除
                   </button>
@@ -386,7 +397,7 @@ export function GameLinkModal() {
             </div>
 
             <div className="ww-panel ww-panel--flat space-y-2.5 p-4">
-              <div className="flex items-center gap-1.5 font-bold text-[var(--ww-gold)]">
+              <div className="flex items-center gap-1.5 font-bold text-[var(--ww-element)]">
                 <CurrencyIcon kind="astrite" size={16} />
                 离线总览 JSON 导入
               </div>
@@ -395,15 +406,17 @@ export function GameLinkModal() {
                 value={widgetJsonInput}
                 onChange={(e) => setWidgetJsonInput(e.target.value)}
                 placeholder='粘贴 getData 响应 JSON，例如 {"roleName":"漂泊者","level":80,"energyData":{"cur":180,"total":240}}'
-                className="ww-num w-full rounded-md border border-white/10 bg-[var(--ww-ink-0)]/80 p-2 text-[11px] text-[var(--ww-paper)] outline-none focus:border-[var(--ww-element)]"
+                className="ww-num w-full rounded-md border border-[var(--ww-panel-border)] bg-[var(--ww-ink-0)]/80 p-2 text-[11px] text-[var(--ww-paper)] outline-none focus:border-[var(--ww-element)]"
               />
               <button
                 type="button"
-                disabled={!widgetJsonInput.trim()}
-                onClick={async () => {
-                  await importKuroWidgetJson(widgetJsonInput)
-                  setWidgetJsonInput('')
-                }}
+                disabled={!widgetJsonInput.trim() || busy !== null}
+                onClick={() =>
+                  void runBusy('json', async () => {
+                    await importKuroWidgetJson(widgetJsonInput)
+                    setWidgetJsonInput('')
+                  })
+                }
                 className="ww-btn ww-btn--primary px-3.5 py-1.5 font-bold disabled:opacity-45"
               >
                 解析并更新
@@ -415,9 +428,9 @@ export function GameLinkModal() {
 
       {tab === 'local-game' && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3.5 text-emerald-200">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/35 bg-emerald-500/10 p-3.5 text-[var(--ww-paper)]">
             <span className="flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4 shrink-0" />
+              <ShieldCheck className="h-4 w-4 shrink-0 text-[var(--solis-secondary)]" />
               纯只读模式：仅读取日志、画质 INI 与截图目录，绝不修改游戏文件或内存。
             </span>
             <div className="flex gap-2">
@@ -431,7 +444,7 @@ export function GameLinkModal() {
               <button
                 type="button"
                 onClick={() => void pickGameDirectory()}
-                className="ww-btn ww-btn--ghost border-emerald-400/45 px-3 py-1.5 font-semibold text-emerald-200 hover:bg-emerald-500/15"
+                className="ww-btn ww-btn--ghost border-emerald-500/45 px-3 py-1.5 font-semibold text-[var(--solis-secondary)] hover:bg-emerald-500/15"
               >
                 选择目录
               </button>
@@ -489,7 +502,7 @@ export function GameLinkModal() {
                 )}
               </div>
               <div className="ww-panel ww-panel--flat ww-num space-y-2 p-4 text-[11px]">
-                <div className="mb-3 flex items-center gap-1.5 font-sans text-xs font-bold text-[var(--ww-jade)]">
+                <div className="mb-3 flex items-center gap-1.5 font-sans text-xs font-bold text-[var(--solis-secondary)]">
                   <HardDrive className="h-4 w-4" />
                   日志与截图状态
                 </div>
@@ -498,7 +511,7 @@ export function GameLinkModal() {
                 </div>
                 <div>
                   唤取链接：
-                  <b className={gameEnvironment.hasGachaUrl ? 'text-emerald-400' : 'text-amber-400'}>
+                  <b className={gameEnvironment.hasGachaUrl ? 'text-[var(--solis-secondary)]' : 'text-amber-500'}>
                     {gameEnvironment.hasGachaUrl ? '已捕获' : '未捕获（需游戏内打开唤取记录）'}
                   </b>
                 </div>
@@ -517,7 +530,7 @@ export function GameLinkModal() {
               </div>
             </div>
           ) : (
-            <div className="flex h-36 flex-col items-center justify-center rounded-xl border border-dashed border-white/12 text-[var(--ww-paper-dim)]">
+            <div className="flex h-36 flex-col items-center justify-center rounded-xl border border-dashed border-[var(--ww-panel-border)] text-[var(--ww-paper-dim)]">
               <FolderSearch className="mb-2 h-7 w-7 opacity-60" />
               点击「扫描客户端」或「选择目录」查看本地画质配置与截图
             </div>
@@ -582,7 +595,7 @@ export function GameLinkModal() {
               ))}
             </div>
           ) : (
-            <div className="flex h-44 flex-col items-center justify-center rounded-xl border border-dashed border-white/12 text-[var(--ww-paper-dim)]">
+            <div className="flex h-44 flex-col items-center justify-center rounded-xl border border-dashed border-[var(--ww-panel-border)] text-[var(--ww-paper-dim)]">
               <Camera className="mb-2 h-7 w-7 opacity-50" />
               尚未加载游戏截图，请先在「本地环境」中定位鸣潮目录
             </div>

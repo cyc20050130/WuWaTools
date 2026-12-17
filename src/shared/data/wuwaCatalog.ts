@@ -60,45 +60,69 @@ export const MAIN_STAT_LABELS: Record<MainStatKey, string> = {
   fusion_dmg: '热熔伤害加成', glacio_dmg: '冷凝伤害加成', electro_dmg: '导电伤害加成'
 }
 
+const DEFAULT_WEIGHT_BASE: EchoWeightConfig = {
+  crit_rate: 1.0, crit_dmg: 1.0, atk_pct: 0.7, atk_flat: 0.25,
+  hp_pct: 0.0, hp_flat: 0.0, def_pct: 0.0, def_flat: 0.0,
+  energy_regen: 0.45, basic_dmg: 0.0, heavy_dmg: 0.0, skill_dmg: 0.0, liberation_dmg: 0.0
+}
+
+const VALID_ELEMENTS = new Set<ResonatorMeta['element']>(['aero', 'spectro', 'havoc', 'fusion', 'glacio', 'electro'])
+const VALID_WEAPONS = new Set<ResonatorMeta['weaponType']>(['sword', 'broadblade', 'pistols', 'gauntlets', 'rectifier'])
+const VALID_SCALING = new Set<ResonatorMeta['scalingStat']>(['atk', 'hp', 'def'])
+const VALID_DMG_TYPES = new Set<ResonatorMeta['primaryDmgType']>(['basic_dmg', 'heavy_dmg', 'skill_dmg', 'liberation_dmg'])
+const VALID_WEAPON_SUBS = new Set<WeaponMeta['substatKey']>(['crit_rate', 'crit_dmg', 'atk_pct', 'energy_regen', 'hp_pct', 'def_pct'])
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
+
 export function makeWeights(partial: Partial<EchoWeightConfig>): EchoWeightConfig {
-  return {
-    crit_rate: 1.0, crit_dmg: 1.0, atk_pct: 0.7, atk_flat: 0.25,
-    hp_pct: 0.0, hp_flat: 0.0, def_pct: 0.0, def_flat: 0.0,
-    energy_regen: 0.45, basic_dmg: 0.0, heavy_dmg: 0.0, skill_dmg: 0.0, liberation_dmg: 0.0,
-    ...partial
+  const out: EchoWeightConfig = { ...DEFAULT_WEIGHT_BASE }
+  if (partial && typeof partial === 'object') {
+    for (const k of Object.keys(DEFAULT_WEIGHT_BASE) as SubstatKey[]) {
+      const v = partial[k]
+      if (typeof v === 'number' && Number.isFinite(v)) out[k] = v
+    }
   }
+  return out
 }
 
 function normalizeResonator(raw: CatalogResonatorEntry): ResonatorMeta | null {
   if (!raw || typeof raw.id !== 'string' || !raw.id.trim() || typeof raw.name !== 'string' || !raw.name.trim()) {
     return null
   }
-  const sets = Array.isArray(raw.recommendedSets) && raw.recommendedSets.length > 0
-    ? [...raw.recommendedSets]
-    : raw.defaultSonataSet ? [raw.defaultSonataSet] : ['轻云出月']
-  const er = Number.isFinite(raw.recommendedEr) ? raw.recommendedEr : (Number.isFinite(raw.erTarget) ? raw.erTarget! : 120)
+  const cleanSets = Array.isArray(raw.recommendedSets)
+    ? raw.recommendedSets.filter((s): s is string => typeof s === 'string' && s.trim().length > 0).map((s) => s.trim())
+    : []
+  const defSet = typeof raw.defaultSonataSet === 'string' && raw.defaultSonataSet.trim() ? raw.defaultSonataSet.trim() : undefined
+  const sets = cleanSets.length > 0 ? cleanSets : defSet ? [defSet] : ['轻云出月']
+  const er = typeof raw.recommendedEr === 'number' && Number.isFinite(raw.recommendedEr) && raw.recommendedEr > 0
+    ? raw.recommendedEr
+    : (typeof raw.erTarget === 'number' && Number.isFinite(raw.erTarget) && raw.erTarget > 0 ? raw.erTarget : 120)
+  const critTarget = raw.critTarget && typeof raw.critTarget === 'object'
+    && typeof raw.critTarget.critRate === 'number' && Number.isFinite(raw.critTarget.critRate)
+    && typeof raw.critTarget.critDmg === 'number' && Number.isFinite(raw.critTarget.critDmg)
+    ? { critRate: raw.critTarget.critRate, critDmg: raw.critTarget.critDmg }
+    : undefined
   return {
     id: raw.id.trim(),
     name: raw.name.trim(),
     rarity: raw.rarity === 4 ? 4 : 5,
-    element: raw.element ?? 'aero',
-    weaponType: raw.weaponType ?? 'sword',
+    element: VALID_ELEMENTS.has(raw.element) ? raw.element : 'aero',
+    weaponType: VALID_WEAPONS.has(raw.weaponType) ? raw.weaponType : 'sword',
     ...(raw.isStandard ? { isStandard: true } : {}),
-    scalingStat: raw.scalingStat ?? 'atk',
-    primaryDmgType: raw.primaryDmgType ?? 'skill_dmg',
+    scalingStat: VALID_SCALING.has(raw.scalingStat) ? raw.scalingStat : 'atk',
+    primaryDmgType: VALID_DMG_TYPES.has(raw.primaryDmgType) ? raw.primaryDmgType : 'skill_dmg',
     recommendedEr: er,
-    erTarget: Number.isFinite(raw.erTarget) ? raw.erTarget : er,
-    ...(raw.critTarget ? { critTarget: { ...raw.critTarget } } : {}),
-    baseCritRate: Number.isFinite(raw.baseCritRate) ? raw.baseCritRate : 5,
-    baseCritDmg: Number.isFinite(raw.baseCritDmg) ? raw.baseCritDmg : 150,
-    ...(raw.optimalCostPattern ? { optimalCostPattern: raw.optimalCostPattern } : {}),
-    ...(raw.mainStat4 ? { mainStat4: raw.mainStat4 } : {}),
-    ...(raw.mainStat3 ? { mainStat3: raw.mainStat3 } : {}),
-    defaultSonataSet: raw.defaultSonataSet ?? sets[0],
-    ...(raw.signatureWeapon ? { signatureWeapon: raw.signatureWeapon } : {}),
+    erTarget: typeof raw.erTarget === 'number' && Number.isFinite(raw.erTarget) && raw.erTarget > 0 ? raw.erTarget : er,
+    ...(critTarget ? { critTarget } : {}),
+    baseCritRate: typeof raw.baseCritRate === 'number' && Number.isFinite(raw.baseCritRate) ? raw.baseCritRate : 5,
+    baseCritDmg: typeof raw.baseCritDmg === 'number' && Number.isFinite(raw.baseCritDmg) ? raw.baseCritDmg : 150,
+    ...(raw.optimalCostPattern === '43311' || raw.optimalCostPattern === '44111' ? { optimalCostPattern: raw.optimalCostPattern } : {}),
+    ...(raw.mainStat4 && raw.mainStat4 in MAIN_STAT_LABELS ? { mainStat4: raw.mainStat4 } : {}),
+    ...(raw.mainStat3 && raw.mainStat3 in MAIN_STAT_LABELS ? { mainStat3: raw.mainStat3 } : {}),
+    defaultSonataSet: defSet ?? sets[0],
+    ...(typeof raw.signatureWeapon === 'string' && raw.signatureWeapon.trim() ? { signatureWeapon: raw.signatureWeapon.trim() } : {}),
     recommendedSets: sets,
     defaultWeights: makeWeights(raw.subStatWeights ?? raw.defaultWeights ?? {}),
-    accentColor: typeof raw.accentColor === 'string' && raw.accentColor ? raw.accentColor : '#38bdf8'
+    accentColor: typeof raw.accentColor === 'string' && raw.accentColor.trim() ? raw.accentColor.trim() : '#38bdf8'
   }
 }
 
@@ -110,10 +134,10 @@ function normalizeWeapon(raw: WeaponMeta): WeaponMeta | null {
     id: raw.id.trim(),
     name: raw.name.trim(),
     rarity: raw.rarity === 4 ? 4 : 5,
-    weaponType: raw.weaponType ?? 'sword',
+    weaponType: VALID_WEAPONS.has(raw.weaponType) ? raw.weaponType : 'sword',
     ...(raw.isStandard ? { isStandard: true } : {}),
-    substatKey: raw.substatKey ?? 'atk_pct',
-    substatValue: Number.isFinite(raw.substatValue) ? raw.substatValue : 0
+    substatKey: VALID_WEAPON_SUBS.has(raw.substatKey) ? raw.substatKey : 'atk_pct',
+    substatValue: typeof raw.substatValue === 'number' && Number.isFinite(raw.substatValue) && raw.substatValue >= 0 ? raw.substatValue : 0
   }
 }
 
@@ -255,8 +279,19 @@ export function applyCatalogOverride(override: Partial<CatalogBundle> | null) {
     }
     if (Array.isArray(override.versions)) {
       const valid = override.versions
-        .filter((v): v is VersionWindow => Boolean(v && typeof v.version === 'string' && typeof v.start === 'string' && typeof v.end === 'string'))
-        .map((v) => ({ version: v.version, title: v.title ?? v.version, start: v.start, end: v.end, featured: Array.isArray(v.featured) ? [...v.featured] : [] }))
+        .filter((v): v is VersionWindow => Boolean(
+          v && typeof v.version === 'string' && v.version.trim().length > 0
+          && typeof v.start === 'string' && ISO_DATE_RE.test(v.start)
+          && typeof v.end === 'string' && ISO_DATE_RE.test(v.end)
+          && v.start <= v.end
+        ))
+        .map((v) => ({
+          version: v.version.trim(),
+          title: typeof v.title === 'string' && v.title.trim() ? v.title.trim() : v.version.trim(),
+          start: v.start,
+          end: v.end,
+          featured: Array.isArray(v.featured) ? v.featured.filter((x): x is string => typeof x === 'string' && x.trim().length > 0) : []
+        }))
       if (valid.length > 0) mergedVersions = valid
     }
   }

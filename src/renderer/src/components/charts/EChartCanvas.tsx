@@ -2,8 +2,11 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import * as echarts from 'echarts'
 import type { EChartsOption } from 'echarts'
 
-const GLASS_CSS =
+const GLASS_CSS_DARK =
   'backdrop-filter:blur(20px) saturate(165%);-webkit-backdrop-filter:blur(20px) saturate(165%);border-radius:10px;box-shadow:inset 0 1px 0 rgba(255,248,230,0.14),0 14px 36px rgba(0,0,0,0.48);padding:10px 14px;'
+
+const GLASS_CSS_LIGHT =
+  'backdrop-filter:blur(20px) saturate(165%);-webkit-backdrop-filter:blur(20px) saturate(165%);border-radius:10px;box-shadow:inset 0 1px 0 rgba(255,255,255,0.9),0 12px 28px rgba(15,23,42,0.12);padding:10px 14px;'
 
 const FALLBACK_TOKENS = {
   element: '#e8c77b',
@@ -61,17 +64,17 @@ export function useElementAccent(): { element: string; elementRgb: string } {
 
 export const buildGlassTooltip = (isLight: boolean, border?: string) => {
   const tokens = readInkChartTokens()
-  const resolvedBorder = border ?? (isLight ? 'rgba(15,23,42,0.12)' : `rgba(${tokens.elementRgb}, 0.36)`)
+  const resolvedBorder = border ?? (isLight ? 'rgba(23,26,33,0.14)' : `rgba(${tokens.elementRgb}, 0.36)`)
   return {
-    backgroundColor: isLight ? 'rgba(255,255,255,0.9)' : 'rgba(12,16,22,0.88)',
+    backgroundColor: isLight ? 'rgba(252,250,245,0.94)' : 'rgba(12,16,22,0.88)',
     borderColor: resolvedBorder,
     borderWidth: 1,
     textStyle: {
-      color: isLight ? '#0f172a' : tokens.paper,
+      color: isLight ? '#171a21' : tokens.paper,
       fontSize: 12,
       fontFamily: 'inherit'
     },
-    extraCssText: GLASS_CSS
+    extraCssText: isLight ? GLASS_CSS_LIGHT : GLASS_CSS_DARK
   }
 }
 
@@ -89,10 +92,11 @@ export const buildAreaGradient = (top: string, bottom: string) => ({
 
 export const buildChartTheme = (isLight: boolean, accentOverride?: string) => {
   const tokens = readInkChartTokens()
-  const text = isLight ? '#475569' : tokens.paperDim
-  const faint = isLight ? '#64748b' : tokens.paperFaint
-  const line = isLight ? 'rgba(15,23,42,0.08)' : 'rgba(236,230,216,0.08)'
-  const accent = accentOverride || tokens.element
+  const text = isLight ? '#4c5362' : tokens.paperDim
+  const faint = isLight ? '#646b7a' : tokens.paperFaint
+  const line = isLight ? 'rgba(23,26,33,0.11)' : 'rgba(236,230,216,0.08)'
+  const rawAccent = accentOverride || tokens.element
+  const accent = isLight && rawAccent.toLowerCase() === '#e8c77b' ? '#b47b1e' : rawAccent
   const monoFont = "'Cascadia Code', 'JetBrains Mono', 'Consolas', monospace"
 
   return {
@@ -101,11 +105,11 @@ export const buildChartTheme = (isLight: boolean, accentOverride?: string) => {
     line,
     accent,
     elementRgb: tokens.elementRgb,
-    gold: tokens.gold,
-    jade: tokens.jade,
-    cinnabar: tokens.cinnabar,
-    violet: tokens.violet,
-    paper: isLight ? '#0f172a' : tokens.paper,
+    gold: isLight ? '#b47b1e' : tokens.gold,
+    jade: isLight ? '#0f766e' : tokens.jade,
+    cinnabar: isLight ? '#b83227' : tokens.cinnabar,
+    violet: isLight ? '#6d28d9' : tokens.violet,
+    paper: isLight ? '#171a21' : tokens.paper,
     xAxisBase: {
       axisLabel: { color: text, fontSize: 10, fontFamily: monoFont },
       axisLine: { show: true, lineStyle: { color: line, width: 0.75 } },
@@ -146,7 +150,7 @@ export const EChartCanvas = memo(function EChartCanvas({
     }
     const tip = option.tooltip
     if (!tip || Array.isArray(tip)) return base
-    return { ...base, tooltip: { borderWidth: 1, extraCssText: GLASS_CSS, ...tip } }
+    return { ...base, tooltip: { borderWidth: 1, ...tip } }
   }, [option, element])
 
   useEffect(() => {

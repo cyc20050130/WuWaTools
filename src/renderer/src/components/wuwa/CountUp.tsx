@@ -26,15 +26,18 @@ export function CountUp({
   format
 }: CountUpProps) {
   const safeTarget = Number.isFinite(value) ? value : 0
+  const safeDuration = Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 0
+  const safeDecimals = Number.isFinite(decimals) ? Math.min(20, Math.max(0, Math.floor(decimals))) : 0
+
   const [display, setDisplay] = useState<number>(safeTarget)
-  const prevRef = useRef<number>(safeTarget)
+  const displayRef = useRef<number>(safeTarget)
 
   useEffect(() => {
-    const from = prevRef.current
+    const from = displayRef.current
     const to = safeTarget
-    prevRef.current = to
 
-    if (from === to || durationMs <= 0 || prefersReducedMotion()) {
+    if (from === to || safeDuration <= 0 || prefersReducedMotion()) {
+      displayRef.current = to
       setDisplay(to)
       return
     }
@@ -42,24 +45,31 @@ export function CountUp({
     let raf = 0
     const start = performance.now()
     const step = (now: number) => {
-      const t = Math.min(1, (now - start) / durationMs)
+      const t = Math.min(1, Math.max(0, (now - start) / safeDuration))
       const eased = 1 - Math.pow(1 - t, 3)
-      setDisplay(from + (to - from) * eased)
+      const current = from + (to - from) * eased
+      displayRef.current = current
+      setDisplay(current)
       if (t < 1) {
         raf = requestAnimationFrame(step)
       } else {
+        displayRef.current = to
         setDisplay(to)
       }
     }
     raf = requestAnimationFrame(step)
     return () => cancelAnimationFrame(raf)
-  }, [safeTarget, durationMs])
+  }, [safeTarget, safeDuration])
 
+  const safeDisplay = Number.isFinite(display) ? display : 0
   const formatted = format
-    ? format(display)
-    : decimals > 0
-      ? display.toFixed(decimals)
-      : Math.round(display).toLocaleString('en-US')
+    ? format(safeDisplay)
+    : safeDecimals > 0
+      ? (Object.is(Number(safeDisplay.toFixed(safeDecimals)), -0) ? 0 : safeDisplay).toFixed(safeDecimals)
+      : (() => {
+          const rounded = Math.round(safeDisplay)
+          return (Object.is(rounded, -0) ? 0 : rounded).toLocaleString('en-US')
+        })()
 
   return (
     <span className={`ww-num ${className}`.trim()}>

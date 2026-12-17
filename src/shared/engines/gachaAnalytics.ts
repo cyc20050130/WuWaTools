@@ -156,8 +156,9 @@ export function sortRecordsChronologically(records: GachaRecord[]): GachaRecord[
 }
 
 const bannerIdx = (pool: string): number => {
+  if (typeof pool !== 'string' || pool.length !== 1) return 0
   const i = pool.charCodeAt(0) - 49
-  return i >= 0 && i < 7 && pool.length === 1 ? i : 0
+  return i >= 0 && i < 7 ? i : 0
 }
 
 export function analyzeGachaRecords(records: GachaRecord[]): GachaAnalyticsSummary {
@@ -252,8 +253,9 @@ export function buildVersionSummaries(records: GachaRecord[], versionWindows: Ve
   const result: VersionSummaryItem[] = []
   for (let w = versionWindows.length - 1; w >= 0; w--) {
     const win = versionWindows[w]
+    if (!win || typeof win.start !== 'string' || typeof win.end !== 'string' || win.start > win.end) continue
     const endBound = `${win.end}~`
-    const totalPulls = lowerBoundTime(ordered, endBound) - lowerBoundTime(ordered, win.start)
+    const totalPulls = Math.max(0, lowerBoundTime(ordered, endBound) - lowerBoundTime(ordered, win.start))
     const fLo = lowerBoundFiveTime(allFives, win.start)
     const fHi = lowerBoundFiveTime(allFives, endBound)
     const fives = fHi > fLo ? allFives.slice(fLo, fHi) : []

@@ -1,4 +1,4 @@
-import { RESONATOR_CATALOG, getResonatorByName } from '@shared/data/wuwaCatalog'
+import { RESONATOR_CATALOG, getResonatorById, getResonatorByName } from '@shared/data/wuwaCatalog'
 import type { ResonatorArtMap } from '@shared/types/domain'
 
 const OFFICIAL_IDS = new Set([
@@ -23,11 +23,16 @@ const PIXIV_TAGS: Record<string, string> = {
   xiangliyao: '相里要 鳴潮', zhezhi: '折枝 鳴潮', roccia: 'ロココ(鳴潮)',
   cantarella: 'カンタレラ(鳴潮)', verina: 'ヴェリーナ 鳴潮', encore: 'アンコ(鳴潮)',
   jianxin: '鑑心 鳴潮', calcharo: 'カカロ 鳴潮', lingyang: '凌陽 鳴潮',
-  sanhua: '散華 鳴潮', mortefi: 'モルトフィー 鳴潮', danjin: '丹瑾 鳴潮', baizhi: '白芷 鳴潮'
+  sanhua: '散華 鳴潮', mortefi: 'モルトフィー 鳴潮', danjin: '丹瑾 鳴潮', baizhi: '白芷 鳴潮',
+  lupa: 'ルパ 鳴潮', phrolova: 'フローヴァ 鳴潮', augusta: 'オーガスタ 鳴潮',
+  iuno: 'ユーノ 鳴潮', qiuyuan: '仇遠 鳴潮', galbrena: 'ガルブレーナ 鳴潮',
+  chisa: '千咲 鳴潮', lynae: 'リンネ 鳴潮', mornye: 'モーニー 鳴潮',
+  rover_spectro: '漂泊者 鳴潮', rover_havoc: '漂泊者 鳴潮', rover_aero: '漂泊者 鳴潮'
 }
 
 export function getPixivSearchUrl(resonatorId: string, style: 'popular' | 'allure' | 'latest' = 'popular'): string {
-  const base = PIXIV_TAGS[resonatorId] ?? `${RESONATOR_CATALOG.find((r) => r.id === resonatorId)?.name ?? '鳴潮'} 鳴潮`
+  const key = (resonatorId ?? '').trim().toLowerCase()
+  const base = PIXIV_TAGS[key] ?? `${RESONATOR_CATALOG.find((r) => r.id === key)?.name ?? '鳴潮'} 鳴潮`
   const q = style === 'allure' ? `${base} (水着 OR ドレス OR セクシー OR 美脚)` : style === 'popular' ? `${base} (1000users入り OR 500users入り OR 鳴潮)` : base
   return `https://www.pixiv.net/tags/${encodeURIComponent(q)}/artworks?s_mode=s_tag`
 }
@@ -37,8 +42,14 @@ export function resolveResonatorVisual(
   customArtMap: ResonatorArtMap,
   skinEnabledMap?: Record<string, boolean>
 ) {
-  const id = getResonatorByName(resonatorIdOrName)?.id ?? resonatorIdOrName
-  const custom = customArtMap[id]
+  const raw = (resonatorIdOrName ?? '').trim()
+  const lowered = raw.toLowerCase()
+  const id =
+    getResonatorById(raw)?.id ??
+    getResonatorByName(raw)?.id ??
+    getResonatorById(lowered)?.id ??
+    lowered
+  const custom = customArtMap?.[id] ?? customArtMap?.[raw]
   const hasOfficial = OFFICIAL_IDS.has(id)
   const altMeta = OFFICIAL_ALT_SKINS[id]
   const useAlt = Boolean(altMeta && (skinEnabledMap ? skinEnabledMap[id] : true))

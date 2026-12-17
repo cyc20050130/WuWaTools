@@ -104,7 +104,7 @@ function EmptyProfileCanvas({
                     : t('nav.kuroLinked')}
                 </div>
                 {kuroLastError && (
-                  <div className="mt-0.5 flex items-center gap-1 text-[11px] text-rose-300">
+                  <div className="mt-0.5 flex items-center gap-1 text-[11px] text-[var(--ww-seal-text)]">
                     <AlertCircle className="h-3 w-3 shrink-0" /> {kuroLastError}
                   </div>
                 )}
@@ -137,14 +137,14 @@ function EmptyProfileCanvas({
               id: 'kuro',
               label: t('app.linkKuro'),
               icon: <Link2 className="h-4 w-4" />,
-              cls: 'border-[rgba(200,70,58,0.45)] bg-[var(--ww-cinnabar-soft)] text-[#fca5a5]',
+              cls: 'border-[rgba(200,70,58,0.45)] bg-[var(--ww-cinnabar-soft)] text-[var(--ww-seal-text)]',
               onClick: onOpenKuroLink
             },
             {
               id: 'uid',
               label: t('app.createUid'),
               icon: <UserPlus className="h-4 w-4" />,
-              cls: 'border-white/15 bg-white/[0.04] text-[var(--ww-paper)] group-hover:border-[rgba(var(--ww-element-rgb),0.45)] group-hover:text-[var(--ww-element)]',
+              cls: 'border-[var(--ww-panel-border)] bg-[var(--ww-btn-bg)] text-[var(--ww-paper)] group-hover:border-[rgba(var(--ww-element-rgb),0.45)] group-hover:text-[var(--ww-element)]',
               onClick: () => setCreating((v) => !v)
             }
           ].map((a) => (
@@ -182,13 +182,13 @@ function EmptyProfileCanvas({
                     value={uid}
                     onChange={(e) => setUid(e.target.value)}
                     placeholder={t('nav.uidPlaceholder')}
-                    className="ww-num w-full rounded-md border border-white/10 bg-[var(--ww-ink-0)]/80 px-3 py-2 text-xs text-[var(--ww-paper)] outline-none focus:border-[var(--ww-element)]"
+                    className="ww-num w-full rounded-md border border-[var(--ww-panel-border)] bg-[var(--ww-ink-0)]/80 px-3 py-2 text-xs text-[var(--ww-paper)] outline-none focus:border-[var(--ww-element)]"
                   />
                   <input
                     value={label}
                     onChange={(e) => setLabel(e.target.value)}
                     placeholder={t('nav.labelPlaceholder')}
-                    className="w-full rounded-md border border-white/10 bg-[var(--ww-ink-0)]/80 px-3 py-2 text-xs text-[var(--ww-paper)] outline-none focus:border-[var(--ww-element)]"
+                    className="w-full rounded-md border border-[var(--ww-panel-border)] bg-[var(--ww-ink-0)]/80 px-3 py-2 text-xs text-[var(--ww-paper)] outline-none focus:border-[var(--ww-element)]"
                   />
                 </div>
                 <div className="flex items-center justify-between pt-1">
@@ -206,7 +206,7 @@ function EmptyProfileCanvas({
                         className={`rounded px-2.5 py-1 transition ${
                           region === r
                             ? 'bg-[var(--ww-element)] font-semibold text-[var(--ww-ink-0)]'
-                            : 'bg-white/[0.05] text-[var(--ww-paper-dim)] hover:text-[var(--ww-paper)]'
+                            : 'bg-[var(--ww-btn-bg)] text-[var(--ww-paper-dim)] hover:text-[var(--ww-paper)]'
                         }`}
                       >
                         {labelText}
@@ -278,6 +278,7 @@ export function App() {
         return
       }
       if (anyModal || e.ctrlKey || e.metaKey || e.altKey || isEditable(e.target)) return
+      if (document.querySelector('[data-ww-overlay="true"]')) return
       const idx = Number(e.key) - 1
       if (idx >= 0 && idx < SHORTCUT_TABS.length) setActiveTab(SHORTCUT_TABS[idx])
     }
@@ -304,7 +305,7 @@ export function App() {
         setDragActive(true)
       }}
       onDragLeave={(e) => {
-        if (e.currentTarget === e.target) setDragActive(false)
+        if (e.currentTarget === e.target || e.relatedTarget === null) setDragActive(false)
       }}
       onDrop={onDrop}
       className="solis-ambient-mesh relative flex h-screen w-screen flex-row overflow-hidden bg-[var(--ww-ink-0)] text-[var(--ww-paper)]"
@@ -459,16 +460,28 @@ export function App() {
               animate={{ opacity: 1, x: 0, scale: 1 }}
               exit={{ opacity: 0, x: 24, scale: 0.96 }}
               transition={WW_SPRINGS.snappy}
-              className={`pointer-events-auto flex items-center gap-3 rounded-lg border px-4 py-2.5 text-xs font-medium shadow-2xl backdrop-blur-md ${
+              className={`pointer-events-auto flex items-center gap-3 rounded-lg border bg-[var(--ww-panel-flat-bg)] px-4 py-2.5 text-xs font-medium text-[var(--ww-paper)] shadow-2xl backdrop-blur-md ${
                 toast.type === 'success'
-                  ? 'border-emerald-500/40 bg-[#071a16]/95 text-emerald-200'
+                  ? 'border-emerald-500/50'
                   : toast.type === 'error'
-                    ? 'border-[rgba(200,70,58,0.55)] bg-[#1f0b0a]/95 text-rose-200'
+                    ? 'border-[var(--ww-cinnabar)]'
                     : toast.type === 'warning'
-                      ? 'border-amber-500/45 bg-[#1f1508]/95 text-amber-200'
-                      : 'border-[rgba(var(--ww-element-rgb),0.4)] bg-[rgba(12,16,22,0.95)] text-[var(--ww-paper)]'
+                      ? 'border-amber-500/55'
+                      : 'border-[rgba(var(--ww-element-rgb),0.45)]'
               }`}
             >
+              <span
+                aria-hidden="true"
+                className={`h-2 w-2 shrink-0 rounded-full ${
+                  toast.type === 'success'
+                    ? 'bg-emerald-500'
+                    : toast.type === 'error'
+                      ? 'bg-[var(--ww-cinnabar)]'
+                      : toast.type === 'warning'
+                        ? 'bg-amber-500'
+                        : 'bg-[var(--ww-element)]'
+                }`}
+              />
               <span>{toast.text}</span>
               <button
                 type="button"

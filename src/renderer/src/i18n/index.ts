@@ -64,6 +64,7 @@ const ZH: Record<string, string> = {
   'app.syncNow': '立即同步',
 
   'settings.title': '外观与系统设置',
+  'settings.seal': '设定',
   'settings.subtitle': '语言 · 主题玻璃 · 托盘提醒 · 加密云同步',
   'settings.language': '语言 / Language',
   'settings.themes': '主题皮肤',
@@ -72,6 +73,12 @@ const ZH: Record<string, string> = {
   'settings.cornerRounded': '经典圆角',
   'settings.cornerChamfer': '终端切角',
   'settings.motion': '动效与性能档位',
+  'settings.motionUltra': '极致动效',
+  'settings.motionUltraSub': '全频谱',
+  'settings.motionBalanced': '平衡模式',
+  'settings.motionBalancedSub': '高帧低耗',
+  'settings.motionReduced': '精简护眼',
+  'settings.motionReducedSub': '静帧',
   'settings.webgl': 'WebGL 声波共振背景',
   'settings.accent': '强调光色',
   'settings.resetDefault': '恢复默认',
@@ -103,6 +110,7 @@ const ZH: Record<string, string> = {
   'settings.catalogPull': '拉取最新目录',
   'settings.catalogPulling': '拉取中...',
   'settings.updaterTitle': '客户端更新',
+  'settings.currentVersion': '当前',
   'settings.checkUpdate': '检查更新',
   'settings.checking': '检查中...'
 }
@@ -168,6 +176,7 @@ const EN: Record<string, string> = {
   'app.syncNow': 'Sync Now',
 
   'settings.title': 'Appearance & System',
+  'settings.seal': 'CONFIG',
   'settings.subtitle': 'Language · Glass · Tray Alerts · Encrypted Sync',
   'settings.language': 'Language / 语言',
   'settings.themes': 'Themes',
@@ -176,6 +185,12 @@ const EN: Record<string, string> = {
   'settings.cornerRounded': 'Rounded',
   'settings.cornerChamfer': 'Chamfered',
   'settings.motion': 'Motion & Performance',
+  'settings.motionUltra': 'Ultra',
+  'settings.motionUltraSub': 'Full FX',
+  'settings.motionBalanced': 'Balanced',
+  'settings.motionBalancedSub': 'Smooth',
+  'settings.motionReduced': 'Reduced',
+  'settings.motionReducedSub': 'Static',
   'settings.webgl': 'WebGL Silk Wave Shader',
   'settings.accent': 'Accent Glow',
   'settings.resetDefault': 'Reset',
@@ -207,6 +222,7 @@ const EN: Record<string, string> = {
   'settings.catalogPull': 'Sync Catalog',
   'settings.catalogPulling': 'Syncing...',
   'settings.updaterTitle': 'App Updates',
+  'settings.currentVersion': 'Current',
   'settings.checkUpdate': 'Check Updates',
   'settings.checking': 'Checking...'
 }

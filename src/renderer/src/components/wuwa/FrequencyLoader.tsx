@@ -15,7 +15,14 @@ const BARS = [
 ]
 
 export function FrequencyLoader({ label, size = 'md', className = '' }: FrequencyLoaderProps) {
-  const px = typeof size === 'number' ? Math.max(16, size) : size === 'sm' ? 20 : size === 'lg' ? 40 : 28
+  const px =
+    typeof size === 'number' && Number.isFinite(size)
+      ? Math.max(16, Math.min(128, Math.round(size)))
+      : size === 'sm'
+        ? 20
+        : size === 'lg'
+          ? 40
+          : 28
   const barWidth = Math.max(2, Math.round(px * 0.1))
   const gap = Math.max(2, Math.round(px * 0.12))
 

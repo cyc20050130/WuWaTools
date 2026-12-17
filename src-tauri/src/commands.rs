@@ -23,6 +23,7 @@ use crate::storage::{sanitize_uid_input, write_bytes_atomic, ArtCache, Credentia
 use base64::Engine;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::async_runtime::JoinHandle;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
@@ -33,6 +34,14 @@ pub const EVENT_CLIPBOARD_URL: &str = "clipboard:urlDetected";
 pub const EVENT_UPDATER_PROGRESS: &str = "updater:progress";
 
 const MAX_WALLPAPER_BYTES: u64 = 15 * 1024 * 1024;
+const MAX_IMPORT_BYTES: u64 = 50 * 1024 * 1024;
+const MAX_RULES_BYTES: u64 = 5 * 1024 * 1024;
+static WEBVIEW_SEQ: AtomicU64 = AtomicU64::new(0);
+
+struct AbortOnDrop(JoinHandle<()>);
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) { self.0.abort(); }
+}
 const KURO_LOGIN_URL: &str = "https://www.kurobbs.com/mc/home/9";
 const KURO_TITLE_PREFIX: &str = "__SOLIS_AUTH__:";
 const KURO_GT_PREFIX: &str = "__SOLIS_GT__:";
@@ -123,8 +132,9 @@ pub fn get_profile(state: State<'_, AppState>, uid: Option<String>) -> Option<Ar
 #[tauri::command]
 pub fn switch_profile(state: State<'_, AppState>, uid: String) -> Option<Arc<UidProfile>> {
     let clean = sanitize_uid_input(&uid)?;
+    let profile = state.store.get_profile_arc(&clean)?;
     state.store.set_active_uid(&clean);
-    state.store.get_profile_arc(&clean)
+    Some(profile)
 }
 
 #[tauri::command]
@@ -207,7 +217,11 @@ pub fn save_hot_rules(state: State<'_, AppState>, bundle: HotRulesBundle) -> Hot
 pub async fn import_hot_rules_file(state: State<'_, AppState>) -> Result<Option<HotRulesBundle>, String> {
     let Some(h) = rfd::AsyncFileDialog::new().set_title("导入热更新评分/版本规则 JSON")
         .add_filter("JSON 规则包", &["json"]).pick_file().await else { return Ok(None); };
-    let Ok(raw) = fs::read_to_string(h.path()) else { return Ok(None); };
+    let path = h.path().to_path_buf();
+    let Some(raw) = tokio::task::spawn_blocking(move || {
+        if fs::metadata(&path).ok()?.len() > MAX_RULES_BYTES { return None; }
+        fs::read_to_string(&path).ok()
+    }).await.ok().flatten() else { return Ok(None); };
     let Ok(val) = serde_json::from_str::<serde_json::Value>(strip_bom(&raw)) else { return Ok(None); };
     let mut cur = state.store.get_hot_rules();
     if let Some(rv) = val["rulesVersion"].as_str() { cur.rules_version = rv.into(); }
@@ -299,6 +313,7 @@ pub fn set_clipboard_watch(app: AppHandle, state: State<'_, AppState>, enabled: 
         let app_c = app.clone();
         *slot = Some(tauri::async_runtime::spawn(async move {
             let (mut last, mut tick) = (String::new(), tokio::time::interval(std::time::Duration::from_millis(1200)));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 tick.tick().await;
                 let txt = tokio::task::spawn_blocking(|| arboard::Clipboard::new().ok().and_then(|mut c| c.get_text().ok()).unwrap_or_default()).await.unwrap_or_default();
@@ -327,9 +342,14 @@ pub async fn open_import_dialog(state: State<'_, AppState>, target_uid: Option<S
         .add_filter("抽卡记录文件", &["json", "csv"]).pick_file().await else { return Ok(ImportResult::err("已取消选择文件。")); };
     let path = h.path().to_path_buf();
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("import.json").to_string();
-    Ok(match fs::read_to_string(&path) {
+    let read_res = tokio::task::spawn_blocking(move || -> Result<String, String> {
+        let meta = fs::metadata(&path).map_err(|e| format!("无法读取文件信息：{e}"))?;
+        if meta.len() > MAX_IMPORT_BYTES { return Err("导入文件超过 50MB 上限，已拒绝读取。".into()); }
+        fs::read_to_string(&path).map_err(|e| format!("读取文件失败：{e}"))
+    }).await.unwrap_or_else(|_| Err("读取文件后台任务异常中断。".into()));
+    Ok(match read_res {
         Ok(text) => import_records_text_impl(&state.store, &text, Some(&name), target_uid.as_deref(), Some(&format!("文件导入 ({name})"))),
-        Err(e) => ImportResult::err(format!("读取文件失败：{e}")),
+        Err(e) => ImportResult::err(e),
     })
 }
 
@@ -341,8 +361,11 @@ pub async fn export_gacha(state: State<'_, AppState>, uid: String, format: Expor
     let def_name = format!("WuWa_{uid}_{}_{}.{ext}", format.as_str(), chrono::Utc::now().timestamp_millis());
     let Some(h) = rfd::AsyncFileDialog::new().set_title(format!("导出 {fmt} 记录"))
         .set_file_name(&def_name).add_filter(&fmt, &[ext]).save_file().await else { return Ok(FileResult::err("已取消导出。")); };
-    let p_str = h.path().to_string_lossy().to_string();
-    Ok(match fs::write(h.path(), content.as_bytes()) {
+    let path = h.path().to_path_buf();
+    let p_str = path.to_string_lossy().to_string();
+    let wr = tokio::task::spawn_blocking(move || write_bytes_atomic(&path, content.as_bytes()))
+        .await.unwrap_or_else(|_| Err("导出后台任务异常中断。".into()));
+    Ok(match wr {
         Ok(()) => FileResult::ok(p_str.clone(), format!("已导出至 {p_str}")),
         Err(e) => FileResult::err(format!("导出失败：{e}")),
     })
@@ -354,8 +377,11 @@ pub async fn save_png_data_url(data_url: String, default_name: String) -> FileRe
         .set_file_name(&default_name).add_filter("PNG 图像", &["png"]).save_file().await else { return FileResult::err("已取消保存。"); };
     let b64 = data_url.strip_prefix("data:image/png;base64,").unwrap_or(&data_url).trim();
     let bytes = match base64::engine::general_purpose::STANDARD.decode(b64) { Ok(b) => b, Err(e) => return FileResult::err(format!("PNG 解码失败：{e}")) };
-    let p_str = h.path().to_string_lossy().to_string();
-    match fs::write(h.path(), &bytes) {
+    let path = h.path().to_path_buf();
+    let p_str = path.to_string_lossy().to_string();
+    let wr = tokio::task::spawn_blocking(move || write_bytes_atomic(&path, &bytes))
+        .await.unwrap_or_else(|_| Err("保存图片后台任务异常中断。".into()));
+    match wr {
         Ok(()) => FileResult::ok(p_str.clone(), format!("已保存高清长图至 {p_str}")),
         Err(e) => FileResult::err(format!("保存失败：{e}")),
     }
@@ -457,6 +483,26 @@ pub fn save_kuro_token(state: State<'_, AppState>, token: String, dev_code: Opti
 #[tauri::command]
 pub fn clear_kuro_token(state: State<'_, AppState>) -> KuroBbsStatus { KuroBbsConnector.clear_token(&state.vault) }
 
+async fn close_webview_and_wait(app: &AppHandle, label: &str) {
+    if let Some(w) = app.get_webview_window(label) {
+        let _ = w.close();
+        for _ in 0..30 {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            if app.get_webview_window(label).is_none() { break; }
+        }
+    }
+}
+
+fn sweep_stale_webview_dirs(parent: &Path, keep: Option<&Path>) {
+    if let Ok(entries) = fs::read_dir(parent) {
+        for e in entries.flatten() {
+            let p = e.path();
+            if keep.is_some_and(|k| k == p) { continue; }
+            let _ = if p.is_dir() { fs::remove_dir_all(&p) } else { fs::remove_file(&p) };
+        }
+    }
+}
+
 async fn run_visible_geetest_window(app: &AppHandle) -> Result<String, String> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -466,18 +512,19 @@ async fn run_visible_geetest_window(app: &AppHandle) -> Result<String, String> {
     let gt_url = url::Url::parse(&format!("http://127.0.0.1:{port}/"))
         .map_err(|e| format!("构造验证页面地址失败：{e}"))?;
 
-    let server_task = tauri::async_runtime::spawn(async move {
+    let _server_guard = AbortOnDrop(tauri::async_runtime::spawn(async move {
         let html_bytes = KURO_GEETEST_HTML.as_bytes();
         let resp = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
             html_bytes.len()
         );
-        for _ in 0..8 {
-            let Ok(Ok((mut stream, _))) = tokio::time::timeout(std::time::Duration::from_secs(20), listener.accept()).await else {
+        for _ in 0..32 {
+            let Ok(Ok((mut stream, _))) = tokio::time::timeout(std::time::Duration::from_secs(180), listener.accept()).await else {
                 break;
             };
             let mut buf = [0u8; 1024];
-            let n = stream.read(&mut buf).await.unwrap_or(0);
+            let n = tokio::time::timeout(std::time::Duration::from_secs(5), stream.read(&mut buf))
+                .await.ok().and_then(Result::ok).unwrap_or(0);
             let req = String::from_utf8_lossy(&buf[..n]);
             if req.starts_with("GET /favicon.ico") {
                 let _ = stream.write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n").await;
@@ -487,23 +534,26 @@ async fn run_visible_geetest_window(app: &AppHandle) -> Result<String, String> {
             }
             let _ = stream.shutdown().await;
         }
-    });
+    }));
 
-    if let Some(w) = app.get_webview_window("kuro-geetest") {
-        let _ = w.close();
-        tokio::time::sleep(std::time::Duration::from_millis(120)).await;
-    }
+    close_webview_and_wait(app, "kuro-geetest").await;
+    let label = if app.get_webview_window("kuro-geetest").is_none() {
+        "kuro-geetest".to_string()
+    } else {
+        format!("kuro-geetest-{}", WEBVIEW_SEQ.fetch_add(1, Ordering::Relaxed))
+    };
 
     let (tx, rx) = oneshot::channel::<Result<String, String>>();
     let tx_slot = Arc::new(Mutex::new(Some(tx)));
     let (tx_title, tx_close) = (Arc::clone(&tx_slot), Arc::clone(&tx_slot));
 
-    let win = WebviewWindowBuilder::new(app, "kuro-geetest", WebviewUrl::External(gt_url))
+    let win = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(gt_url))
         .title("安全验证 · 请手动完成滑块验证")
         .inner_size(460.0, 480.0)
         .center()
         .user_agent(CHROME_UA)
         .additional_browser_args("--no-proxy-server")
+        .on_navigation(|u| matches!(u.scheme(), "https" | "http" | "about" | "data"))
         .on_document_title_changed(move |w, title| {
             if let Some(payload) = title.strip_prefix(KURO_GT_PREFIX) {
                 let clean = payload.trim();
@@ -536,8 +586,7 @@ async fn run_visible_geetest_window(app: &AppHandle) -> Result<String, String> {
         Ok(Err(_)) => Err("安全验证窗口已关闭。".into()),
         Err(_) => Err("安全验证超时（3 分钟），请重新点击获取验证码。".into()),
     };
-    if let Some(w) = app.get_webview_window("kuro-geetest") { let _ = w.close(); }
-    server_task.abort();
+    if let Some(w) = app.get_webview_window(&label) { let _ = w.close(); }
     outcome
 }
 
@@ -582,22 +631,27 @@ pub async fn login_kuro_sms_code(
 
 #[tauri::command]
 pub async fn open_kuro_login_window(app: AppHandle, state: State<'_, AppState>, uid: Option<String>) -> Result<KuroLoginResult, String> {
-    if let Some(w) = app.get_webview_window("kuro-login") {
-        let _ = w.close();
-        tokio::time::sleep(std::time::Duration::from_millis(180)).await;
-    }
-    let webview_dir = state.data_dir.join("kuro-auth-webview");
-    let _ = fs::remove_dir_all(&webview_dir);
-    let _ = fs::create_dir_all(&webview_dir);
+    close_webview_and_wait(&app, "kuro-login").await;
+    let label = if app.get_webview_window("kuro-login").is_none() {
+        "kuro-login".to_string()
+    } else {
+        format!("kuro-login-{}", WEBVIEW_SEQ.fetch_add(1, Ordering::Relaxed))
+    };
+
+    let webview_root = state.data_dir.join("kuro-auth-webview");
+    let seq = WEBVIEW_SEQ.fetch_add(1, Ordering::Relaxed);
+    let session_dir = webview_root.join(format!("s_{}_{seq}", chrono::Utc::now().timestamp_millis()));
+    let _ = fs::create_dir_all(&session_dir);
+    sweep_stale_webview_dirs(&webview_root, Some(&session_dir));
 
     let target_url = match url::Url::parse(KURO_LOGIN_URL) { Ok(u) => u, Err(e) => return Ok(KuroLoginResult::err(format!("登录地址解析失败：{e}"))) };
     let (tx, rx) = oneshot::channel::<KuroLoginResult>();
     let tx_slot = Arc::new(Mutex::new(Some(tx)));
     let (vault, uid_cb, tx_title, tx_close) = (Arc::clone(&state.vault), uid, Arc::clone(&tx_slot), Arc::clone(&tx_slot));
 
-    let win = match WebviewWindowBuilder::new(&app, "kuro-login", WebviewUrl::External(target_url))
+    let win = match WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(target_url))
         .title("库街区安全登录 · 登录完成后将自动加密提取 Token").inner_size(1080.0, 760.0).center()
-        .user_agent(CHROME_UA).additional_browser_args("--no-proxy-server").data_directory(webview_dir)
+        .user_agent(CHROME_UA).additional_browser_args("--no-proxy-server").data_directory(session_dir.clone())
         .initialization_script(KURO_CAPTURE_INIT_SCRIPT)
         .on_navigation(|u| matches!(u.scheme(), "https" | "http" | "about" | "data"))
         .on_document_title_changed(move |w, title| {
@@ -609,17 +663,23 @@ pub async fn open_kuro_login_window(app: AppHandle, state: State<'_, AppState>, 
             let user_id = pick_str("userId");
             let bat = pick_str("bat");
             if let Some(sender) = tx_title.lock().unwrap_or_else(|e| e.into_inner()).take() {
-                let _ = vault.save_kuro_session(token, dev_code, uid_cb.as_deref(), user_id, bat);
+                let res = match vault.save_kuro_session(token, dev_code, uid_cb.as_deref(), user_id, bat) {
+                    Ok(()) => KuroLoginResult {
+                        success: true, has_token: Some(true),
+                        message: "已自动捕获库街区登录 Token 与设备指纹并通过 Windows DPAPI 加密保存，正在自动同步数据...".into(),
+                    },
+                    Err(e) => KuroLoginResult::err(format!("捕获 Token 后加密保存失败：{e}")),
+                };
                 let _ = w.close();
-                let _ = sender.send(KuroLoginResult {
-                    success: true, has_token: Some(true),
-                    message: "已自动捕获库街区登录 Token 与设备指纹并通过 Windows DPAPI 加密保存，正在自动同步数据...".into(),
-                });
+                let _ = sender.send(res);
             }
         }).build()
     {
         Ok(w) => w,
-        Err(e) => return Ok(KuroLoginResult::err(format!("无法打开库街区登录窗口：{e}"))),
+        Err(e) => {
+            let _ = fs::remove_dir_all(&session_dir);
+            return Ok(KuroLoginResult::err(format!("无法打开库街区登录窗口：{e}")));
+        }
     };
 
     win.on_window_event(move |ev| {
@@ -629,7 +689,17 @@ pub async fn open_kuro_login_window(app: AppHandle, state: State<'_, AppState>, 
             }
         }
     });
-    Ok(rx.await.unwrap_or_else(|_| KuroLoginResult::err("登录流程已中止，请重试。")))
+    let outcome = match tokio::time::timeout(std::time::Duration::from_secs(900), rx).await {
+        Ok(Ok(r)) => r,
+        Ok(Err(_)) => KuroLoginResult::err("登录流程已中止，请重试。"),
+        Err(_) => KuroLoginResult::err("库街区登录窗口超时（15 分钟），请重新打开登录。"),
+    };
+    if let Some(w) = app.get_webview_window(&label) { let _ = w.close(); }
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+        let _ = fs::remove_dir_all(&session_dir);
+    });
+    Ok(outcome)
 }
 
 #[tauri::command]

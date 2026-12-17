@@ -80,6 +80,9 @@ fn is_cjk(c: char) -> bool {
 fn normalize_ocr_line(raw: &str) -> String {
     let mut mapped: Vec<char> = Vec::with_capacity(raw.len());
     for ch in raw.chars() {
+        if ch == '\u{FEFF}' || ch == '\0' || (ch.is_control() && ch != '\t') {
+            continue;
+        }
         let c = match ch {
             '０'..='９' => char::from_u32('0' as u32 + (ch as u32 - '０' as u32)).unwrap_or(ch),
             'Ａ'..='Ｚ' => char::from_u32('A' as u32 + (ch as u32 - 'Ａ' as u32)).unwrap_or(ch),
@@ -778,12 +781,17 @@ fn run_windows_native_ocr(image_path: &Path) -> Result<String, String> {
                 if started.elapsed() >= OCR_TIMEOUT {
                     let _ = child.kill();
                     let _ = child.wait();
+                    let _ = out_handle.join();
+                    let _ = err_handle.join();
                     return Err("Windows OCR 识别超时（超过 20 秒），请裁剪声骸面板截图后重试。".into());
                 }
                 std::thread::sleep(Duration::from_millis(40));
             }
             Err(e) => {
                 let _ = child.kill();
+                let _ = child.wait();
+                let _ = out_handle.join();
+                let _ = err_handle.join();
                 return Err(format!("等待 Windows OCR 进程失败：{e}"));
             }
         }

@@ -154,6 +154,7 @@ export function SonataIcon({
   size?: number
   className?: string
 }) {
+  const safeSize = Number.isFinite(size) && size > 0 ? size : 20
   const meta = SONATA_VISUAL_MAP[name]
   const src = meta?.hasOfficialAsset ? `./art/sonata/${meta.slug}.webp` : null
   const [failedSrc, setFailedSrc] = useState<string | null>(null)
@@ -163,19 +164,19 @@ export function SonataIcon({
       <img
         src={src}
         alt={name}
-        width={size}
-        height={size}
+        width={safeSize}
+        height={safeSize}
         loading="lazy"
         decoding="async"
         draggable={false}
         onError={() => setFailedSrc(src)}
         className={`inline-block shrink-0 select-none rounded-full object-contain ${className}`.trim()}
-        style={{ width: size, height: size }}
+        style={{ width: safeSize, height: safeSize }}
       />
     )
   }
 
-  return <SonataSvgFallback meta={meta} size={size} className={className} />
+  return <SonataSvgFallback meta={meta} size={safeSize} className={className} />
 }
 
 const CURRENCY_OFFICIAL_MAP: Record<CurrencyKind, string> = {
@@ -238,6 +239,7 @@ function CurrencySvgFallback({ kind, size, className }: { kind: CurrencyKind; si
         </svg>
       )
     case 'shellCredit':
+    default:
       return (
         <svg viewBox="0 0 32 32" fill="none" style={style} className={`shrink-0 ${className}`.trim()} aria-hidden="true">
           <circle cx="16" cy="16" r="12" stroke="#e8c77b" strokeWidth="1.8" fill="#e8c77b" fillOpacity="0.15" />
@@ -257,6 +259,7 @@ export function CurrencyIcon({
   size?: number
   className?: string
 }) {
+  const safeSize = Number.isFinite(size) && size > 0 ? size : 18
   const src = CURRENCY_OFFICIAL_MAP[kind]
   const [failedSrc, setFailedSrc] = useState<string | null>(null)
 
@@ -265,19 +268,19 @@ export function CurrencyIcon({
       <img
         src={src}
         alt={kind}
-        width={size}
-        height={size}
+        width={safeSize}
+        height={safeSize}
         loading="lazy"
         decoding="async"
         draggable={false}
         onError={() => setFailedSrc(src)}
         className={`inline-block shrink-0 select-none object-contain ${className}`.trim()}
-        style={{ width: size, height: size }}
+        style={{ width: safeSize, height: safeSize }}
       />
     )
   }
 
-  return <CurrencySvgFallback kind={kind} size={size} className={className} />
+  return <CurrencySvgFallback kind={kind} size={safeSize} className={className} />
 }
 
 export function InkCloud({ className = '' }: { className?: string }) {

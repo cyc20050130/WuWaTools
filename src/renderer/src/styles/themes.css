@@ -11,6 +11,7 @@
   --ww-ink-1: #0c1016;
   --ww-ink-2: #121821;
   --ww-ink-3: #1a2230;
+  --ww-mesh-end: #05070a;
   --ww-paper: #ece6d8;
   --ww-paper-dim: #a9a397;
   --ww-paper-faint: #6d6a63;
@@ -31,10 +32,26 @@
   --ww-panel-border: rgba(236, 230, 216, 0.09);
   --ww-panel-rim: rgba(255, 248, 230, 0.14);
   --ww-panel-rim-hero: rgba(255, 248, 230, 0.24);
+  --ww-panel-rim-hover: rgba(255, 248, 230, 0.2);
+  --ww-panel-shadow: 0 18px 40px -18px rgba(0, 0, 0, 0.62);
+  --ww-panel-shadow-hover: 0 20px 44px -18px rgba(0, 0, 0, 0.68);
+  --ww-panel-shadow-hero: 0 24px 52px -20px rgba(0, 0, 0, 0.72);
+  --ww-panel-shadow-flat: 0 8px 22px -14px rgba(0, 0, 0, 0.52);
+  --ww-panel-cloud: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='140' viewBox='0 0 220 140' fill='none'%3E%3Cpath d='M-10 92C22 92 34 68 62 68C84 68 94 84 118 84C144 84 156 54 190 54C208 54 218 62 230 64' stroke='%23ece6d8' stroke-opacity='0.034' stroke-width='1.2' stroke-linecap='round'/%3E%3Cpath d='M180 54C180 46 187 40 195 40C203 40 209 46 209 53C209 58 204 62 199 62' stroke='%23ece6d8' stroke-opacity='0.032' stroke-width='1.1' stroke-linecap='round'/%3E%3Cpath d='M52 68C52 62 57 57 63 57C69 57 74 62 74 67' stroke='%23ece6d8' stroke-opacity='0.028' stroke-width='1' stroke-linecap='round'/%3E%3C/svg%3E");
   --ww-btn-bg: rgba(18, 24, 33, 0.72);
   --ww-btn-hover-bg: rgba(26, 34, 48, 0.86);
+  --ww-btn-primary-text: #07090c;
+  --ww-ghost-hover-bg: rgba(236, 230, 216, 0.07);
+  --ww-ghost-hover-border: rgba(236, 230, 216, 0.11);
   --ww-chip-bg: rgba(12, 16, 22, 0.7);
   --ww-seal-text: #f48c82;
+  --ww-divider-edge: rgba(236, 230, 216, 0.12);
+  --ww-rarity-5-bg: rgba(232, 199, 123, 0.08);
+  --ww-rarity-5-border: rgba(232, 199, 123, 0.36);
+  --ww-rarity-4-bg: rgba(180, 140, 255, 0.08);
+  --ww-rarity-4-border: rgba(180, 140, 255, 0.32);
+  --ww-freq-tip: rgba(255, 248, 230, 0.92);
+  --ww-scrollbar-thumb: rgba(236, 230, 216, 0.14);
   --ww-glass-blur: 22px;
 
   /* Legacy Solis token bridge (kept for backwards compatibility) */
@@ -75,7 +92,9 @@ html[data-element="havoc"] { --ww-element: #c8408f; --ww-element-rgb: 200, 64, 1
 /* Secondary theme presets harmonized with Jinzhou Ink-Tech */
 [data-theme="sonar-teal"] {
   --ww-ink-0: #050d11; --ww-ink-1: #09151c; --ww-ink-2: #0f202a; --ww-ink-3: #172d3a;
-  --ww-panel-bg: rgba(9, 21, 28, 0.56); --ww-panel-flat-bg: rgba(9, 21, 28, 0.88);
+  --ww-mesh-end: #03090c;
+  --ww-panel-bg: rgba(9, 21, 28, 0.56); --ww-panel-hero-bg: rgba(9, 21, 28, 0.68); --ww-panel-flat-bg: rgba(9, 21, 28, 0.88);
+  --ww-btn-bg: rgba(13, 28, 37, 0.76); --ww-btn-hover-bg: rgba(19, 40, 52, 0.88); --ww-chip-bg: rgba(9, 21, 28, 0.74);
   --solis-bg: var(--ww-ink-0); --solis-bg-elevated: rgba(9, 21, 28, 0.8);
   --solis-surface: var(--ww-panel-bg); --solis-surface-hover: rgba(16, 36, 48, 0.66);
   --solis-surface-strong: rgba(8, 18, 24, 0.78);
@@ -83,7 +102,9 @@ html[data-element="havoc"] { --ww-element: #c8408f; --ww-element-rgb: 200, 64, 1
 }
 [data-theme="reverb-gold"] {
   --ww-ink-0: #0c0a07; --ww-ink-1: #14100b; --ww-ink-2: #1d1710; --ww-ink-3: #282016;
-  --ww-panel-bg: rgba(20, 16, 11, 0.58); --ww-panel-flat-bg: rgba(20, 16, 11, 0.88);
+  --ww-mesh-end: #080604;
+  --ww-panel-bg: rgba(20, 16, 11, 0.58); --ww-panel-hero-bg: rgba(20, 16, 11, 0.7); --ww-panel-flat-bg: rgba(20, 16, 11, 0.88);
+  --ww-btn-bg: rgba(27, 21, 15, 0.76); --ww-btn-hover-bg: rgba(38, 30, 21, 0.88); --ww-chip-bg: rgba(20, 16, 11, 0.74);
   --solis-bg: var(--ww-ink-0); --solis-bg-elevated: rgba(20, 16, 11, 0.82);
   --solis-surface: var(--ww-panel-bg); --solis-surface-hover: rgba(34, 27, 18, 0.68);
   --solis-surface-strong: rgba(16, 13, 9, 0.8);
@@ -91,7 +112,9 @@ html[data-element="havoc"] { --ww-element: #c8408f; --ww-element-rgb: 200, 64, 1
 }
 [data-theme="void-violet"] {
   --ww-ink-0: #090710; --ww-ink-1: #110d1e; --ww-ink-2: #1a142d; --ww-ink-3: #251c3f;
-  --ww-panel-bg: rgba(17, 13, 30, 0.58); --ww-panel-flat-bg: rgba(17, 13, 30, 0.88);
+  --ww-mesh-end: #06040b;
+  --ww-panel-bg: rgba(17, 13, 30, 0.58); --ww-panel-hero-bg: rgba(17, 13, 30, 0.7); --ww-panel-flat-bg: rgba(17, 13, 30, 0.88);
+  --ww-btn-bg: rgba(24, 18, 41, 0.76); --ww-btn-hover-bg: rgba(35, 26, 58, 0.88); --ww-chip-bg: rgba(17, 13, 30, 0.74);
   --solis-bg: var(--ww-ink-0); --solis-bg-elevated: rgba(17, 13, 30, 0.82);
   --solis-surface: var(--ww-panel-bg); --solis-surface-hover: rgba(29, 22, 50, 0.68);
   --solis-surface-strong: rgba(13, 10, 23, 0.8);
@@ -99,7 +122,9 @@ html[data-element="havoc"] { --ww-element: #c8408f; --ww-element-rgb: 200, 64, 1
 }
 [data-theme="ember-crimson"] {
   --ww-ink-0: #0e0709; --ww-ink-1: #190c10; --ww-ink-2: #241217; --ww-ink-3: #331921;
-  --ww-panel-bg: rgba(25, 12, 16, 0.58); --ww-panel-flat-bg: rgba(25, 12, 16, 0.88);
+  --ww-mesh-end: #090406;
+  --ww-panel-bg: rgba(25, 12, 16, 0.58); --ww-panel-hero-bg: rgba(25, 12, 16, 0.7); --ww-panel-flat-bg: rgba(25, 12, 16, 0.88);
+  --ww-btn-bg: rgba(34, 17, 22, 0.76); --ww-btn-hover-bg: rgba(48, 23, 31, 0.88); --ww-chip-bg: rgba(25, 12, 16, 0.74);
   --solis-bg: var(--ww-ink-0); --solis-bg-elevated: rgba(25, 12, 16, 0.82);
   --solis-surface: var(--ww-panel-bg); --solis-surface-hover: rgba(41, 19, 26, 0.68);
   --solis-surface-strong: rgba(19, 9, 12, 0.8);
@@ -107,7 +132,9 @@ html[data-element="havoc"] { --ww-element: #c8408f; --ww-element-rgb: 200, 64, 1
 }
 [data-theme="astral-cobalt"] {
   --ww-ink-0: #060b16; --ww-ink-1: #0b1426; --ww-ink-2: #12203b; --ww-ink-3: #1b2f54;
-  --ww-panel-bg: rgba(11, 20, 38, 0.56); --ww-panel-flat-bg: rgba(11, 20, 38, 0.88);
+  --ww-mesh-end: #040710;
+  --ww-panel-bg: rgba(11, 20, 38, 0.56); --ww-panel-hero-bg: rgba(11, 20, 38, 0.68); --ww-panel-flat-bg: rgba(11, 20, 38, 0.88);
+  --ww-btn-bg: rgba(16, 29, 53, 0.76); --ww-btn-hover-bg: rgba(23, 41, 74, 0.88); --ww-chip-bg: rgba(11, 20, 38, 0.74);
   --solis-bg: var(--ww-ink-0); --solis-bg-elevated: rgba(11, 20, 38, 0.82);
   --solis-surface: var(--ww-panel-bg); --solis-surface-hover: rgba(19, 34, 62, 0.68);
   --solis-surface-strong: rgba(8, 15, 29, 0.8);
@@ -115,31 +142,59 @@ html[data-element="havoc"] { --ww-element: #c8408f; --ww-element-rgb: 200, 64, 1
 }
 [data-theme="daybreak-light"] {
   --ww-ink-0: #ece9e1; --ww-ink-1: #f5f2eb; --ww-ink-2: #faf8f3; --ww-ink-3: #e3dfd5;
-  --ww-paper: #171a21; --ww-paper-dim: #4c5362; --ww-paper-faint: #777d8a;
-  --ww-panel-bg: rgba(250, 248, 243, 0.68);
-  --ww-panel-hero-bg: rgba(252, 250, 245, 0.78);
-  --ww-panel-flat-bg: rgba(248, 245, 239, 0.92);
-  --ww-panel-border: rgba(23, 26, 33, 0.1);
-  --ww-panel-rim: rgba(255, 255, 255, 0.9);
-  --ww-panel-rim-hero: rgba(255, 255, 255, 0.96);
-  --ww-btn-bg: rgba(255, 254, 250, 0.8);
-  --ww-btn-hover-bg: rgba(255, 255, 255, 0.95);
-  --ww-chip-bg: rgba(240, 237, 230, 0.86);
-  --ww-seal-text: #b23328;
-  --solis-bg: var(--ww-ink-0); --solis-bg-elevated: rgba(255, 254, 250, 0.84);
-  --solis-surface: var(--ww-panel-bg); --solis-surface-hover: rgba(255, 255, 255, 0.84);
-  --solis-surface-strong: rgba(255, 254, 250, 0.88);
-  --solis-border: rgba(var(--ww-element-rgb), 0.36); --solis-border-subtle: rgba(15, 23, 42, 0.08);
-  --solis-glass-highlight: rgba(255, 255, 255, 0.9); --solis-specular-edge: rgba(255, 255, 255, 0.96);
+  --ww-mesh-end: #dfdad0;
+  --ww-paper: #171a21; --ww-paper-dim: #464e5e; --ww-paper-faint: #626a79;
+  --ww-cinnabar: #b53429; --ww-cinnabar-soft: rgba(181, 52, 41, 0.12);
+  --ww-gold: #9a6b12; --ww-violet: #6d3fd1; --ww-jade: #0d7a6c;
+  --ww-element: #9a6b12; --ww-element-rgb: 154, 107, 18;
+  --ww-panel-bg: rgba(252, 250, 245, 0.74);
+  --ww-panel-hero-bg: rgba(254, 252, 248, 0.84);
+  --ww-panel-flat-bg: rgba(249, 246, 240, 0.94);
+  --ww-panel-border: rgba(23, 26, 33, 0.11);
+  --ww-panel-rim: rgba(255, 255, 255, 0.92);
+  --ww-panel-rim-hero: rgba(255, 255, 255, 0.98);
+  --ww-panel-rim-hover: rgba(255, 255, 255, 0.98);
+  --ww-panel-shadow: 0 14px 32px -18px rgba(23, 26, 33, 0.16);
+  --ww-panel-shadow-hover: 0 18px 36px -16px rgba(23, 26, 33, 0.22);
+  --ww-panel-shadow-hero: 0 20px 42px -18px rgba(23, 26, 33, 0.22);
+  --ww-panel-shadow-flat: 0 6px 18px -12px rgba(23, 26, 33, 0.12);
+  --ww-panel-cloud: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='140' viewBox='0 0 220 140' fill='none'%3E%3Cpath d='M-10 92C22 92 34 68 62 68C84 68 94 84 118 84C144 84 156 54 190 54C208 54 218 62 230 64' stroke='%23171a21' stroke-opacity='0.036' stroke-width='1.2' stroke-linecap='round'/%3E%3Cpath d='M180 54C180 46 187 40 195 40C203 40 209 46 209 53C209 58 204 62 199 62' stroke='%23171a21' stroke-opacity='0.034' stroke-width='1.1' stroke-linecap='round'/%3E%3Cpath d='M52 68C52 62 57 57 63 57C69 57 74 62 74 67' stroke='%23171a21' stroke-opacity='0.03' stroke-width='1' stroke-linecap='round'/%3E%3C/svg%3E");
+  --ww-btn-bg: rgba(255, 254, 250, 0.86);
+  --ww-btn-hover-bg: rgba(255, 255, 255, 0.98);
+  --ww-btn-primary-text: #faf8f3;
+  --ww-ghost-hover-bg: rgba(23, 26, 33, 0.06);
+  --ww-ghost-hover-border: rgba(23, 26, 33, 0.12);
+  --ww-chip-bg: rgba(238, 234, 226, 0.9);
+  --ww-seal-text: #a52b20;
+  --ww-divider-edge: rgba(23, 26, 33, 0.14);
+  --ww-rarity-5-bg: rgba(154, 107, 18, 0.11);
+  --ww-rarity-5-border: rgba(154, 107, 18, 0.36);
+  --ww-rarity-4-bg: rgba(109, 63, 209, 0.1);
+  --ww-rarity-4-border: rgba(109, 63, 209, 0.34);
+  --ww-freq-tip: rgba(var(--ww-element-rgb), 0.72);
+  --ww-scrollbar-thumb: rgba(23, 26, 33, 0.2);
+  --solis-bg: var(--ww-ink-0); --solis-bg-elevated: rgba(255, 254, 250, 0.88);
+  --solis-surface: var(--ww-panel-bg); --solis-surface-hover: rgba(255, 255, 255, 0.92);
+  --solis-surface-strong: rgba(255, 254, 250, 0.92);
+  --solis-border: rgba(var(--ww-element-rgb), 0.38); --solis-border-subtle: rgba(15, 23, 42, 0.1);
+  --solis-glass-highlight: rgba(255, 255, 255, 0.92); --solis-specular-edge: rgba(255, 255, 255, 0.98);
   --solis-text: var(--ww-paper); --solis-text-muted: var(--ww-paper-dim); --solis-text-dim: var(--ww-paper-faint);
-  --solis-secondary: #0f766e;
-  --solis-orb-1: rgba(var(--ww-element-rgb), 0.22); --solis-orb-2: rgba(56, 189, 248, 0.16); --solis-orb-3: rgba(200, 70, 58, 0.08);
+  --solis-secondary: #0d7a6c; --solis-success: #0e8564; --solis-warning: #c26114;
+  --solis-orb-1: rgba(var(--ww-element-rgb), 0.14); --solis-orb-2: rgba(13, 122, 108, 0.1); --solis-orb-3: rgba(181, 52, 41, 0.06);
 }
+
+/* Mineral-pigment element accents tuned for WCAG contrast on daybreak-light Xuan paper */
+html[data-theme="daybreak-light"][data-element="aero"] { --ww-element: #0e8564; --ww-element-rgb: 14, 133, 100; }
+html[data-theme="daybreak-light"][data-element="glacio"] { --ww-element: #1076b0; --ww-element-rgb: 16, 118, 176; }
+html[data-theme="daybreak-light"][data-element="fusion"] { --ww-element: #c74623; --ww-element-rgb: 199, 70, 35; }
+html[data-theme="daybreak-light"][data-element="electro"] { --ww-element: #6f3cd6; --ww-element-rgb: 111, 60, 214; }
+html[data-theme="daybreak-light"][data-element="spectro"] { --ww-element: #9a6d10; --ww-element-rgb: 154, 109, 16; }
+html[data-theme="daybreak-light"][data-element="havoc"] { --ww-element: #a1246c; --ww-element-rgb: 161, 36, 108; }
 
 * {
   box-sizing: border-box;
   scrollbar-width: thin;
-  scrollbar-color: rgba(236, 230, 216, 0.14) transparent;
+  scrollbar-color: var(--ww-scrollbar-thumb) transparent;
 }
 
 html, body, #root {
@@ -165,7 +220,7 @@ html, body, #root {
     radial-gradient(ellipse 58% 48% at 14% 12%, rgba(var(--ww-element-rgb), 0.12), transparent 68%),
     radial-gradient(ellipse 52% 46% at 86% 20%, rgba(94, 234, 212, 0.06), transparent 66%),
     radial-gradient(ellipse 64% 52% at 50% 96%, rgba(200, 70, 58, 0.045), transparent 72%),
-    linear-gradient(155deg, var(--ww-ink-1) 0%, var(--ww-ink-0) 62%, #05070a 100%);
+    linear-gradient(155deg, var(--ww-ink-1) 0%, var(--ww-ink-0) 62%, var(--ww-mesh-end) 100%);
 }
 
 /* ============================================================================
@@ -182,8 +237,8 @@ html, body, #root {
     background-image:
       /* Film grain (≤3%) */
       url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' viewBox='0 0 120 120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)' opacity='0.028'/%3E%3C/svg%3E"),
-      /* Subtle Jinzhou 云纹 ink-cloud motif (≤3.5%) */
-      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='140' viewBox='0 0 220 140' fill='none'%3E%3Cpath d='M-10 92C22 92 34 68 62 68C84 68 94 84 118 84C144 84 156 54 190 54C208 54 218 62 230 64' stroke='%23ece6d8' stroke-opacity='0.034' stroke-width='1.2' stroke-linecap='round'/%3E%3Cpath d='M180 54C180 46 187 40 195 40C203 40 209 46 209 53C209 58 204 62 199 62' stroke='%23ece6d8' stroke-opacity='0.032' stroke-width='1.1' stroke-linecap='round'/%3E%3Cpath d='M52 68C52 62 57 57 63 57C69 57 74 62 74 67' stroke='%23ece6d8' stroke-opacity='0.028' stroke-width='1' stroke-linecap='round'/%3E%3C/svg%3E"),
+      /* Subtle Jinzhou 云纹 ink-cloud motif (≤3.6%, theme-adaptive) */
+      var(--ww-panel-cloud),
       /* Top-left key light specular wash */
       linear-gradient(138deg, rgba(255, 248, 230, 0.065) 0%, rgba(255, 248, 230, 0.014) 36%, transparent 66%),
       /* Top-right chamfer glint */
@@ -195,7 +250,7 @@ html, body, #root {
     box-shadow:
       inset 0 1px 0 var(--ww-panel-rim),
       inset 1px 0 0 rgba(255, 248, 230, 0.055),
-      0 18px 40px -18px rgba(0, 0, 0, 0.62);
+      var(--ww-panel-shadow);
     backdrop-filter: blur(var(--ww-glass-blur)) saturate(160%);
     -webkit-backdrop-filter: blur(var(--ww-glass-blur)) saturate(160%);
     transition:
@@ -212,9 +267,9 @@ html, body, #root {
   .solis-card:hover {
     border-color: rgba(var(--ww-element-rgb), 0.34);
     box-shadow:
-      inset 0 1px 0 rgba(255, 248, 230, 0.2),
+      inset 0 1px 0 var(--ww-panel-rim-hover),
       inset 1px 0 0 rgba(var(--ww-element-rgb), 0.14),
-      0 20px 44px -18px rgba(0, 0, 0, 0.68),
+      var(--ww-panel-shadow-hover),
       0 0 24px -14px rgba(var(--ww-element-rgb), 0.42);
   }
 
@@ -224,7 +279,7 @@ html, body, #root {
     box-shadow:
       inset 0 1px 0 var(--ww-panel-rim-hero),
       inset 1px 0 0 rgba(255, 248, 230, 0.09),
-      0 24px 52px -20px rgba(0, 0, 0, 0.72),
+      var(--ww-panel-shadow-hero),
       0 0 36px -20px rgba(var(--ww-element-rgb), 0.34);
   }
 
@@ -238,8 +293,8 @@ html, body, #root {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
     box-shadow:
-      inset 0 1px 0 rgba(255, 248, 230, 0.09),
-      0 8px 22px -14px rgba(0, 0, 0, 0.52);
+      inset 0 1px 0 var(--ww-panel-rim),
+      var(--ww-panel-shadow-flat);
   }
 
   .solis-card-interactive:hover {
@@ -279,7 +334,7 @@ html, body, #root {
     border: 1px solid var(--ww-panel-border);
     background-color: var(--ww-btn-bg);
     color: var(--ww-paper);
-    box-shadow: inset 0 1px 0 rgba(255, 248, 230, 0.14);
+    box-shadow: inset 0 1px 0 var(--ww-panel-rim);
     cursor: pointer;
     transition:
       transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
@@ -294,7 +349,7 @@ html, body, #root {
     border-color: rgba(var(--ww-element-rgb), 0.44);
     background-color: var(--ww-btn-hover-bg);
     box-shadow:
-      inset 0 1px 0 rgba(255, 248, 230, 0.22),
+      inset 0 1px 0 var(--ww-panel-rim-hover),
       0 8px 20px -10px rgba(var(--ww-element-rgb), 0.45);
   }
 
@@ -333,11 +388,11 @@ html, body, #root {
   .ww-btn--primary {
     background-color: var(--ww-element);
     border-color: rgba(255, 248, 230, 0.28);
-    color: #07090c;
+    color: var(--ww-btn-primary-text);
     font-weight: 600;
     box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.38),
-      0 8px 22px -10px rgba(var(--ww-element-rgb), 0.56);
+      inset 0 1px 0 rgba(255, 255, 255, 0.34),
+      0 8px 22px -10px rgba(var(--ww-element-rgb), 0.52);
   }
 
   .ww-btn--primary:hover:not(:disabled) {
@@ -345,8 +400,8 @@ html, body, #root {
     border-color: rgba(255, 248, 230, 0.44);
     filter: brightness(1.07);
     box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.46),
-      0 10px 26px -8px rgba(var(--ww-element-rgb), 0.68);
+      inset 0 1px 0 rgba(255, 255, 255, 0.44),
+      0 10px 26px -8px rgba(var(--ww-element-rgb), 0.64);
   }
 
   .ww-btn--seal {
@@ -375,8 +430,8 @@ html, body, #root {
   }
 
   .ww-btn--ghost:hover:not(:disabled) {
-    background-color: rgba(236, 230, 216, 0.07);
-    border-color: rgba(236, 230, 216, 0.11);
+    background-color: var(--ww-ghost-hover-bg);
+    border-color: var(--ww-ghost-hover-border);
     color: var(--ww-paper);
     box-shadow: none;
   }
@@ -456,9 +511,9 @@ html, body, #root {
     background: linear-gradient(
       90deg,
       transparent 0%,
-      rgba(236, 230, 216, 0.12) 14%,
+      var(--ww-divider-edge) 14%,
       rgba(var(--ww-element-rgb), 0.42) 50%,
-      rgba(236, 230, 216, 0.12) 86%,
+      var(--ww-divider-edge) 86%,
       transparent 100%
     );
   }
@@ -483,20 +538,20 @@ html, body, #root {
 
   .ww-rarity-5 {
     color: var(--ww-gold);
-    border-color: rgba(232, 199, 123, 0.36);
-    background-color: rgba(232, 199, 123, 0.08);
+    border-color: var(--ww-rarity-5-border);
+    background-color: var(--ww-rarity-5-bg);
   }
 
   .ww-rarity-4 {
     color: var(--ww-violet);
-    border-color: rgba(180, 140, 255, 0.32);
-    background-color: rgba(180, 140, 255, 0.08);
+    border-color: var(--ww-rarity-4-border);
+    background-color: var(--ww-rarity-4-bg);
   }
 
   /* Frequency Loader bar */
   .ww-freq-bar {
-    background: linear-gradient(180deg, rgba(255, 248, 230, 0.92), var(--ww-element));
-    box-shadow: 0 0 10px rgba(var(--ww-element-rgb), 0.5);
+    background: linear-gradient(180deg, var(--ww-freq-tip), var(--ww-element));
+    box-shadow: 0 0 10px rgba(var(--ww-element-rgb), 0.48);
     animation: wwFreqPulse 1.05s cubic-bezier(0.4, 0, 0.2, 1) infinite;
     transform-origin: center;
   }
@@ -554,7 +609,7 @@ html, body, #root {
 
 ::-webkit-scrollbar { width: 4px; height: 4px; }
 ::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: rgba(236, 230, 216, 0.14); border-radius: 999px; transition: background-color 180ms ease; }
+::-webkit-scrollbar-thumb { background: var(--ww-scrollbar-thumb); border-radius: 999px; transition: background-color 180ms ease; }
 ::-webkit-scrollbar-thumb:hover { background: rgba(var(--ww-element-rgb), 0.42); }
 
 .tabular-nums-stat { font-variant-numeric: tabular-nums; font-feature-settings: 'tnum' 1; }

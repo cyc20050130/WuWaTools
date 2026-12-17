@@ -128,6 +128,13 @@ interface SolisState {
   testWaveplateNotification: () => Promise<void>
 }
 
+function parseHexToRgbTuple(hex: string): string | null {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim())
+  if (!m) return null
+  const n = parseInt(m[1], 16)
+  return `${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}`
+}
+
 function applyAppearanceToDom(s: AppearanceSettings): void {
   const root = document.documentElement
   let theme = s.themeId
@@ -141,11 +148,17 @@ function applyAppearanceToDom(s: AppearanceSettings): void {
   if (s.customAccent) {
     root.style.setProperty('--solis-accent', s.customAccent)
     root.style.setProperty('--solis-glow', `${s.customAccent}55`)
+    root.style.setProperty('--ww-element', s.customAccent)
+    const rgb = parseHexToRgbTuple(s.customAccent)
+    if (rgb) root.style.setProperty('--ww-element-rgb', rgb)
   } else {
     root.style.removeProperty('--solis-accent')
     root.style.removeProperty('--solis-glow')
+    root.style.removeProperty('--ww-element')
+    root.style.removeProperty('--ww-element-rgb')
   }
   root.style.setProperty('--solis-glass-blur', `${s.glassBlur}px`)
+  root.style.setProperty('--ww-glass-blur', `${s.glassBlur}px`)
   root.style.setProperty('--solis-glass-opacity', String(s.glassOpacity))
 }
 
@@ -187,6 +200,9 @@ const defaultBuild = (resonatorId: string): ResonatorBuild => ({
 })
 
 export const useSolisStore = create<SolisState>((set, get) => {
+  let profileSeq = 0
+  let initPromise: Promise<void> | null = null
+
   const handleImport = async (res: ImportResult, ignoreCancel = false) => {
     if (res.success) { await get().refreshActiveProfile(); get().pushToast('success', res.message) }
     else if (!ignoreCancel || !res.message.includes('取消')) get().pushToast('error', res.message)
@@ -203,12 +219,15 @@ export const useSolisStore = create<SolisState>((set, get) => {
   }
 
   const hydrateUid = async (uid: string, fallbackProfiles?: ProfileSummary[]) => {
+    const seq = ++profileSeq
     const api = window.solisApi!
     const profile = uid ? await api.getProfile(uid) : null
+    if (seq !== profileSeq) return
     const [profilesRes, snapshots] = await Promise.all([
       fallbackProfiles ? Promise.resolve({ profiles: fallbackProfiles }) : api.listProfiles(),
       profile ? api.listSnapshots(profile.uid) : Promise.resolve([])
     ])
+    if (seq !== profileSeq) return
     const focusResonatorId = syncFocusElementTheme(resolveDefaultFocusResonatorId(profile))
     set({ activeProfile: profile, profiles: profilesRes.profiles, snapshots, kuroWidget: profile?.kuroWidget ?? null, focusResonatorId })
   }
@@ -235,37 +254,45 @@ export const useSolisStore = create<SolisState>((set, get) => {
 
     initApp: async () => {
       if (get().initialized) return
-      const api = window.solisApi
-      if (!api) {
-        applyAppearanceToDom(FALLBACK_APPEARANCE)
-        const focusResonatorId = syncFocusElementTheme(DEFAULT_FOCUS_RESONATOR_ID)
-        set({ initialized: true, focusResonatorId, kuroStatus: { hasToken: false, endpoint: 'https://api.kurobbs.com', note: '浏览器预览模式' } })
-        return
+      if (initPromise) return initPromise
+      initPromise = (async () => {
+        const api = window.solisApi
+        if (!api) {
+          applyAppearanceToDom(FALLBACK_APPEARANCE)
+          const focusResonatorId = syncFocusElementTheme(DEFAULT_FOCUS_RESONATOR_ID)
+          set({ initialized: true, focusResonatorId, kuroStatus: { hasToken: false, endpoint: 'https://api.kurobbs.com', note: '浏览器预览模式' } })
+          return
+        }
+        const [{ activeUid, profiles }, appearance, hotRules, kuroStatus, resonatorArtMap, catalogOverride, webdavStatus] = await Promise.all([
+          api.listProfiles(), api.getAppearance(), api.getHotRules(), api.getKuroStatus(), api.getAllResonatorArt(),
+          api.getCatalogOverride().catch(() => null),
+          api.getWebDavStatus().catch(() => null)
+        ])
+        if (catalogOverride) applyCatalogOverride(catalogOverride)
+        const activeProfile = await api.getProfile(activeUid)
+        const snapshots = activeProfile ? await api.listSnapshots(activeProfile.uid) : []
+        applyAppearanceToDom(appearance)
+        api.onImportProgress((importProgress) => set({ importProgress }))
+        api.onClipboardUrlDetected((data) => {
+          set({ detectedClipboardUrl: data })
+          get().pushToast('info', `检测到剪贴板唤取链接（UID ${data.uid}），可一键导入！`)
+        })
+        api.onUpdateProgress((updateProgress) => set({ updateProgress }))
+        const focusResonatorId = syncFocusElementTheme(resolveDefaultFocusResonatorId(activeProfile))
+        set({
+          initialized: true, activeProfile, profiles, snapshots, appearance, hotRules,
+          kuroStatus, kuroWidget: activeProfile?.kuroWidget ?? null, resonatorArtMap,
+          focusResonatorId,
+          catalogVersion: getCatalogMeta().catalogVersion, catalogRevision: getCatalogRevision(),
+          webdavStatus
+        })
+        setTimeout(() => void get().checkForUpdates(true), 2800)
+      })()
+      try {
+        await initPromise
+      } finally {
+        if (!get().initialized) initPromise = null
       }
-      const [{ activeUid, profiles }, appearance, hotRules, kuroStatus, resonatorArtMap, catalogOverride, webdavStatus] = await Promise.all([
-        api.listProfiles(), api.getAppearance(), api.getHotRules(), api.getKuroStatus(), api.getAllResonatorArt(),
-        api.getCatalogOverride().catch(() => null),
-        api.getWebDavStatus().catch(() => null)
-      ])
-      if (catalogOverride) applyCatalogOverride(catalogOverride)
-      const activeProfile = await api.getProfile(activeUid)
-      const snapshots = activeProfile ? await api.listSnapshots(activeProfile.uid) : []
-      applyAppearanceToDom(appearance)
-      api.onImportProgress((importProgress) => set({ importProgress }))
-      api.onClipboardUrlDetected((data) => {
-        set({ detectedClipboardUrl: data })
-        get().pushToast('info', `检测到剪贴板唤取链接（UID ${data.uid}），可一键导入！`)
-      })
-      api.onUpdateProgress((updateProgress) => set({ updateProgress }))
-      const focusResonatorId = syncFocusElementTheme(resolveDefaultFocusResonatorId(activeProfile))
-      set({
-        initialized: true, activeProfile, profiles, snapshots, appearance, hotRules,
-        kuroStatus, kuroWidget: activeProfile?.kuroWidget ?? null, resonatorArtMap,
-        focusResonatorId,
-        catalogVersion: getCatalogMeta().catalogVersion, catalogRevision: getCatalogRevision(),
-        webdavStatus
-      })
-      setTimeout(() => void get().checkForUpdates(true), 2800)
     },
 
     setActiveTab: (activeTab) => set({ activeTab }),
@@ -294,8 +321,11 @@ export const useSolisStore = create<SolisState>((set, get) => {
       const cleanUid = params.uid.replace(/[^a-zA-Z0-9_-]/g, '').trim()
       if (!cleanUid) { get().pushToast('warning', '请输入有效的数字 UID'); return }
       if (!window.solisApi) return
+      const seq = ++profileSeq
       const fresh = await window.solisApi.createProfile({ ...params, uid: cleanUid })
+      if (seq !== profileSeq) return
       const { profiles } = await window.solisApi.listProfiles()
+      if (seq !== profileSeq) return
       const focusResonatorId = syncFocusElementTheme(resolveDefaultFocusResonatorId(fresh))
       set({ activeProfile: fresh, profiles, snapshots: [], kuroWidget: fresh?.kuroWidget ?? null, focusResonatorId })
       get().pushToast('success', `已切换至档案 UID ${cleanUid}`)
@@ -318,14 +348,20 @@ export const useSolisStore = create<SolisState>((set, get) => {
     refreshActiveProfile: async () => {
       const api = window.solisApi
       if (!api) return
+      const seq = ++profileSeq
+      const prevUid = get().activeProfile?.uid ?? null
       const { activeUid, profiles } = await api.listProfiles()
+      if (seq !== profileSeq) return
       const activeProfile = await api.getProfile(activeUid)
+      if (seq !== profileSeq) return
       const snapshots = activeProfile ? await api.listSnapshots(activeProfile.uid) : []
+      if (seq !== profileSeq) return
       const curFocus = get().focusResonatorId
-      const shouldResolveFocus = !curFocus || curFocus === DEFAULT_FOCUS_RESONATOR_ID
+      const uidChanged = (activeProfile?.uid ?? null) !== prevUid
+      const shouldResolveFocus = uidChanged || !curFocus || curFocus === DEFAULT_FOCUS_RESONATOR_ID
       const nextFocus = shouldResolveFocus
         ? syncFocusElementTheme(resolveDefaultFocusResonatorId(activeProfile))
-        : curFocus
+        : syncFocusElementTheme(curFocus)
       set({ activeProfile, profiles, snapshots, kuroWidget: activeProfile?.kuroWidget ?? get().kuroWidget, focusResonatorId: nextFocus })
     },
 

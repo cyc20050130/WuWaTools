@@ -67,6 +67,10 @@ export function SplashBackdrop() {
     [focusResonatorId, resonatorArtMap, skinEnabledMap]
   )
 
+  useEffect(() => {
+    setFailedSrc(null)
+  }, [focusResonatorId, visual?.splashSrc])
+
   const splashSrc = visual?.splashSrc && visual.splashSrc !== failedSrc ? visual.splashSrc : null
   const targetOpacity = appearance.wallpaperDataUrl ? 0.28 : 0.42
 

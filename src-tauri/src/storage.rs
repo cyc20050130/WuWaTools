@@ -6,6 +6,7 @@ use crate::models::{
 };
 use base64::Engine;
 use chrono::{SecondsFormat, Utc};
+use futures_util::StreamExt;
 use rand::RngCore;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -405,9 +406,25 @@ impl ProfileStore {
         let Ok(dir) = self.profile_dir(&safe) else { return false; };
         if !dir.exists() { self.write_inner().profiles.remove(&safe); return false; }
         if fs::remove_dir_all(&dir).is_err() { return false; }
-        let mut g = self.write_inner();
-        g.profiles.remove(&safe);
-        if g.active_uid.as_deref() == Some(safe.as_str()) { g.active_uid = None; }
+        let next_active = {
+            let mut g = self.write_inner();
+            g.profiles.remove(&safe);
+            let was_active = g.active_uid.as_deref() == Some(safe.as_str());
+            if was_active { g.active_uid = None; }
+            let disk_was_active = read_json_safe::<AppStateFile>(&self.state_path)
+                .and_then(|s| s.active_uid).as_deref() == Some(safe.as_str());
+            if was_active || disk_was_active {
+                Some(g.profiles.keys().min().cloned())
+            } else {
+                None
+            }
+        };
+        if let Some(next_opt) = next_active {
+            let mut st = read_json_safe::<AppStateFile>(&self.state_path).unwrap_or_default();
+            st.active_uid = next_opt.clone();
+            let _ = write_json_atomic(&self.state_path, &st);
+            self.write_inner().active_uid = next_opt;
+        }
         true
     }
     pub fn delete_profile(&self, uid: &str) -> bool { let _w = self.lock_writes(); self.delete_profile_locked(uid) }
@@ -420,8 +437,9 @@ impl ProfileStore {
     }
     pub fn save_appearance(&self, settings: AppearanceSettings) -> AppearanceSettings {
         let _w = self.lock_writes();
-        let _ = write_json_atomic(&self.settings_path, &settings);
-        self.write_inner().appearance = Some(settings.clone());
+        if write_json_atomic(&self.settings_path, &settings).is_ok() {
+            self.write_inner().appearance = Some(settings.clone());
+        }
         settings
     }
 
@@ -434,8 +452,9 @@ impl ProfileStore {
     pub fn save_hot_rules(&self, mut bundle: HotRulesBundle) -> HotRulesBundle {
         let _w = self.lock_writes();
         bundle.updated_at = now_iso();
-        let _ = write_json_atomic(&self.rules_path, &bundle);
-        self.write_inner().rules = Some(bundle.clone());
+        if write_json_atomic(&self.rules_path, &bundle).is_ok() {
+            self.write_inner().rules = Some(bundle.clone());
+        }
         bundle
     }
 
@@ -460,41 +479,50 @@ impl ProfileStore {
     pub fn import_all_profiles_bundle(&self, bundle: &serde_json::Value) -> Result<usize, String> {
         let arr = bundle.get("profiles").and_then(|v| v.as_array())
             .ok_or_else(|| "备份包缺少有效的 profiles 数据。".to_string())?;
-        let mut parsed: Vec<UidProfile> = Vec::with_capacity(arr.len());
+        let mut dedup: HashMap<String, UidProfile> = HashMap::with_capacity(arr.len());
+        let mut order: Vec<String> = Vec::with_capacity(arr.len());
         for item in arr {
-            let p: UidProfile = serde_json::from_value(item.clone())
+            let mut p: UidProfile = serde_json::from_value(item.clone())
                 .map_err(|e| format!("备份中的档案格式无效：{e}"))?;
-            if sanitize_id_strict(&p.uid).is_none() {
+            let Some(clean_uid) = sanitize_id_strict(&p.uid) else {
                 return Err("备份包含非法 UID，已拒绝导入。".into());
+            };
+            p.uid = clean_uid.clone();
+            if p.is_demo != Some(true) {
+                if !dedup.contains_key(&clean_uid) { order.push(clean_uid.clone()); }
+                dedup.insert(clean_uid, p);
             }
-            if p.is_demo != Some(true) { parsed.push(p); }
         }
         let _w = self.lock_writes();
         let mut imported = 0usize;
-        for p in parsed {
-            let has_existing = self.read_inner().profiles.contains_key(&p.uid);
-            self.save_profile_locked(p, has_existing, Some("加密备份恢复前自动保护快照"))?;
-            imported += 1;
+        for uid in order {
+            if let Some(p) = dedup.remove(&uid) {
+                let has_existing = self.read_inner().profiles.contains_key(&p.uid);
+                self.save_profile_locked(p, has_existing, Some("加密备份恢复前自动保护快照"))?;
+                imported += 1;
+            }
         }
         if imported > 0 { self.clear_demo_profiles_locked(); }
         if let Some(app_val) = bundle.get("appearance") {
             if let Ok(settings) = serde_json::from_value::<AppearanceSettings>(app_val.clone()) {
-                let _ = write_json_atomic(&self.settings_path, &settings);
-                self.write_inner().appearance = Some(settings);
+                if write_json_atomic(&self.settings_path, &settings).is_ok() {
+                    self.write_inner().appearance = Some(settings);
+                }
             }
         }
         if let Some(rules_val) = bundle.get("hotRules") {
             if let Ok(mut rules) = serde_json::from_value::<HotRulesBundle>(rules_val.clone()) {
                 rules.updated_at = now_iso();
-                let _ = write_json_atomic(&self.rules_path, &rules);
-                self.write_inner().rules = Some(rules);
+                if write_json_atomic(&self.rules_path, &rules).is_ok() {
+                    self.write_inner().rules = Some(rules);
+                }
             }
         }
         let preferred_active = bundle.get("activeUid").and_then(|v| v.as_str()).and_then(sanitize_id_strict);
         let next_active = {
             let g = self.read_inner();
             preferred_active.filter(|u| g.profiles.contains_key(u))
-                .or_else(|| g.profiles.keys().next().cloned())
+                .or_else(|| g.profiles.keys().min().cloned())
         };
         if let Some(uid) = next_active { self.set_active_uid_locked(&uid); }
         Ok(imported)
@@ -758,13 +786,13 @@ pub fn parse_pixiv_input(input: &str) -> (Option<String>, Option<String>) {
     if l.starts_with("https://") || l.starts_with("http://") { (None, Some(s.into())) } else { (None, None) }
 }
 
-pub struct ArtCache { cache_dir: PathBuf, manifest_path: PathBuf, cache: RwLock<Option<ResonatorArtMap>> }
+pub struct ArtCache { cache_dir: PathBuf, manifest_path: PathBuf, write_lock: Mutex<()>, cache: RwLock<Option<ResonatorArtMap>> }
 
 impl ArtCache {
     pub fn new(base_dir: PathBuf) -> Self {
         let cache_dir = base_dir.join("art-cache");
         let _ = fs::create_dir_all(&cache_dir);
-        Self { manifest_path: cache_dir.join("manifest.json"), cache_dir, cache: RwLock::new(None) }
+        Self { manifest_path: cache_dir.join("manifest.json"), cache_dir, write_lock: Mutex::new(()), cache: RwLock::new(None) }
     }
 
     fn read_manifest(&self) -> HashMap<String, StoredArtManifestEntry> { read_json_safe(&self.manifest_path).unwrap_or_default() }
@@ -844,8 +872,18 @@ impl ArtCache {
         };
         let ct = img_resp.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("image/png").to_string();
         if !ct.to_ascii_lowercase().starts_with("image/") { return ArtResult::err("目标链接不是有效图片。"); }
-        let bytes = match img_resp.bytes().await { Ok(b) => b, Err(e) => return ArtResult::err(format!("读取图片数据失败：{e}")) };
-        if bytes.len() > MAX_IMAGE_BYTES { return ArtResult::err("远端图片超过 12MB 限制。"); }
+        if img_resp.content_length().is_some_and(|n| n > MAX_IMAGE_BYTES as u64) {
+            return ArtResult::err("远端图片超过 12MB 限制。");
+        }
+        let mut bytes = Vec::new();
+        let mut stream = img_resp.bytes_stream();
+        while let Some(chunk) = stream.next().await {
+            let chunk = match chunk { Ok(c) => c, Err(e) => return ArtResult::err(format!("读取图片数据失败：{e}")) };
+            if bytes.len().saturating_add(chunk.len()) > MAX_IMAGE_BYTES {
+                return ArtResult::err("远端图片超过 12MB 限制。");
+            }
+            bytes.extend_from_slice(&chunk);
+        }
 
         let label = artist.as_deref().unwrap_or(if is_pixiv { "Pixiv 画师" } else { "网络美图" });
         match self.store_buffer(resonator_id, slot, &bytes, ext_from_mime(&ct), Some(label), pixiv_id.as_deref(), Some(&src_url)) {
@@ -860,6 +898,7 @@ impl ArtCache {
 
     pub fn clear_art(&self, resonator_id: &str, slot: Option<ArtSlot>) -> ResonatorArtMap {
         let Some(safe) = sanitize_id_strict(resonator_id) else { return self.get_all_art(); };
+        let _w = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
         let mut manifest = self.read_manifest();
         let Some(mut entry) = manifest.get(&safe).cloned() else { return self.get_all_art(); };
         let rm = |f: &Option<String>| {
@@ -869,6 +908,7 @@ impl ArtCache {
         if slot.is_none() || slot == Some(ArtSlot::Splash) { rm(&entry.splash_file); entry.splash_file = None; }
         if entry.avatar_file.is_none() && entry.splash_file.is_none() { manifest.remove(&safe); } else { manifest.insert(safe, entry); }
         let _ = self.write_manifest(&manifest);
+        drop(_w);
         self.get_all_art()
     }
 
@@ -880,6 +920,7 @@ impl ArtCache {
         let safe_id = sanitize_id_strict(resonator_id).ok_or_else(|| "无效的角色 ID".to_string())?;
         let safe_ext = match ext.to_ascii_lowercase().as_str() { "jpg" | "jpeg" => "jpg", "webp" => "webp", "gif" => "gif", _ => "png" };
         let file_name = format!("{safe_id}_{}.{safe_ext}", slot.as_str());
+        let _w = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
         write_bytes_atomic(&resolve_contained_path(&self.cache_dir, &file_name)?, bytes)?;
 
         let mut manifest = self.read_manifest();

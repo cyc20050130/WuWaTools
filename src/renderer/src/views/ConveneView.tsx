@@ -46,6 +46,12 @@ const PLANNER_CHECKS = [
 
 const WAVE_BARS = [10, 18, 13, 24, 30, 20, 34, 26, 38, 22, 32, 28, 36, 19, 25, 14]
 
+const clampInt = (raw: string, max: number) => {
+  const n = Number(raw)
+  if (!Number.isFinite(n) || n <= 0) return 0
+  return Math.min(max, Math.floor(n))
+}
+
 const makePlannerDraft = (
   d?: Partial<PlannerInput>,
   init?: { charPity: number; guaranteed: boolean; wepPity: number }
@@ -71,18 +77,26 @@ function FrequencyPityGauge({
   pity,
   bannerLabel,
   guaranteed,
-  accentHex
+  accentHex,
+  isLight
 }: {
   pity: number
   bannerLabel: string
   guaranteed: boolean
   accentHex: string
+  isLight: boolean
 }) {
-  const clamped = Math.max(0, Math.min(80, pity))
+  const safePity = Number.isFinite(pity) ? Math.max(0, Math.round(pity)) : 0
+  const clamped = Math.min(80, safePity)
   const ratio = clamped / 80
-  const isSoft = clamped >= 66
-  const isHard = clamped >= 74
-  const strokeColor = isHard ? '#d95346' : isSoft ? '#e87d56' : accentHex
+  const isSoft = safePity >= 66
+  const isHard = safePity >= 74
+  const resolvedAccent = isLight && accentHex.toLowerCase() === '#e8c77b' ? '#b47b1e' : accentHex
+  const strokeColor = isHard ? (isLight ? '#b83227' : '#d95346') : isSoft ? (isLight ? '#c2410c' : '#e87d56') : resolvedAccent
+  const trackStroke = isLight ? 'rgba(23,26,33,0.12)' : 'rgba(236,230,216,0.09)'
+  const unlitTick = isLight ? 'rgba(23,26,33,0.18)' : 'rgba(236,230,216,0.16)'
+  const dotRim = isLight ? '#faf8f3' : '#ece6d8'
+
   const r = 74
   const cx = 104
   const cy = 96
@@ -106,11 +120,11 @@ function FrequencyPityGauge({
 
   return (
     <div className="relative flex flex-col items-center justify-center">
-      <svg viewBox="0 0 208 164" className="h-[168px] w-[212px] overflow-visible" aria-label={`当前垫抽 ${clamped} / 80`}>
+      <svg viewBox="0 0 208 164" className="h-[168px] w-[212px] overflow-visible" aria-label={`当前垫抽 ${safePity} / 80`}>
         <defs>
           <linearGradient id="wwPityArcGrad" x1="0%" y1="100%" x2="100%" y2="0%">
-            <stop offset="0%" stopColor={isSoft ? '#e8c77b' : '#5eead4'} />
-            <stop offset="65%" stopColor={isSoft ? '#e87d56' : accentHex} />
+            <stop offset="0%" stopColor={isSoft ? (isLight ? '#b47b1e' : '#e8c77b') : isLight ? '#0f766e' : '#5eead4'} />
+            <stop offset="65%" stopColor={isSoft ? (isLight ? '#c2410c' : '#e87d56') : resolvedAccent} />
             <stop offset="100%" stopColor={strokeColor} />
           </linearGradient>
         </defs>
@@ -120,7 +134,7 @@ function FrequencyPityGauge({
           const major = idx % 5 === 0
           const p1 = polar(deg, r + (major ? 10 : 7))
           const p2 = polar(deg, r + 13)
-          const lit = idx / 20 <= ratio
+          const lit = clamped > 0 && idx / 20 <= ratio
           return (
             <line
               key={idx}
@@ -128,7 +142,7 @@ function FrequencyPityGauge({
               y1={p1.y}
               x2={p2.x}
               y2={p2.y}
-              stroke={lit ? strokeColor : 'rgba(236,230,216,0.16)'}
+              stroke={lit ? strokeColor : unlitTick}
               strokeWidth={major ? 1.5 : 0.9}
               strokeLinecap="round"
             />
@@ -138,7 +152,7 @@ function FrequencyPityGauge({
         <path
           d={describeArc(startDeg, startDeg + arcSpan)}
           fill="none"
-          stroke="rgba(236,230,216,0.09)"
+          stroke={trackStroke}
           strokeWidth="8"
           strokeLinecap="round"
         />
@@ -152,8 +166,8 @@ function FrequencyPityGauge({
             strokeLinecap="round"
             style={{
               filter: isSoft
-                ? 'drop-shadow(0 0 10px rgba(200,70,58,0.68))'
-                : `drop-shadow(0 0 8px ${accentHex}66)`
+                ? 'drop-shadow(0 0 10px rgba(200,70,58,0.62))'
+                : `drop-shadow(0 0 8px ${resolvedAccent}55)`
             }}
           />
         )}
@@ -169,20 +183,13 @@ function FrequencyPityGauge({
         />
 
         {clamped > 0 && (
-          <circle
-            cx={headPos.x}
-            cy={headPos.y}
-            r="4.5"
-            fill={strokeColor}
-            stroke="#ece6d8"
-            strokeWidth="1.5"
-          />
+          <circle cx={headPos.x} cy={headPos.y} r="4.5" fill={strokeColor} stroke={dotRim} strokeWidth="1.5" />
         )}
 
         <g transform="translate(56, 134)">
           {WAVE_BARS.map((h, i) => {
             const barRatio = (i + 1) / WAVE_BARS.length
-            const lit = barRatio <= Math.max(0.06, ratio)
+            const lit = clamped > 0 && barRatio <= Math.max(0.06, ratio)
             const barSoft = barRatio >= 65 / 80
             const scaledH = Math.max(3, Math.round((h / 38) * (lit ? 18 : 7)))
             return (
@@ -193,8 +200,8 @@ function FrequencyPityGauge({
                 width="3"
                 height={scaledH}
                 rx="1.5"
-                fill={lit ? (barSoft ? '#d95346' : strokeColor) : 'rgba(236,230,216,0.14)'}
-                opacity={lit ? 0.92 : 0.45}
+                fill={lit ? (barSoft ? (isLight ? '#b83227' : '#d95346') : strokeColor) : unlitTick}
+                opacity={lit ? 0.92 : 0.55}
               />
             )
           })}
@@ -204,14 +211,16 @@ function FrequencyPityGauge({
       <div className="pointer-events-none absolute top-[44px] flex flex-col items-center text-center">
         <span className="text-[10px] tracking-[0.14em] text-[var(--ww-paper-faint,#6d6a63)]">{bannerLabel}</span>
         <div className="mt-0.5 flex items-baseline gap-1">
-          <CountUp value={clamped} className="ww-num text-4xl font-black leading-none" />
+          <CountUp value={safePity} className="ww-num text-4xl font-black leading-none text-[var(--ww-paper)]" />
           <span className="ww-num text-xs text-[var(--ww-paper-faint,#6d6a63)]">/80</span>
         </div>
         <div className="mt-1.5 flex items-center gap-1">
           {isSoft && <CinnabarSeal>软保底</CinnabarSeal>}
           {guaranteed && <CinnabarSeal>大保底</CinnabarSeal>}
           {!isSoft && !guaranteed && (
-            <span className="ww-num text-[10px] text-[var(--ww-paper-dim,#a9a397)]">距软保底 {Math.max(0, 66 - clamped)} 抽</span>
+            <span className="ww-num text-[10px] text-[var(--ww-paper-dim,#a9a397)]">
+              距软保底 {Math.max(0, 66 - safePity)} 抽
+            </span>
           )}
         </div>
       </div>
@@ -219,8 +228,8 @@ function FrequencyPityGauge({
   )
 }
 
-function DpProbabilityGauge({ pct, color }: { pct: number; color: string }) {
-  const clamped = Math.max(0, Math.min(100, pct))
+function DpProbabilityGauge({ pct, color, isLight }: { pct: number; color: string; isLight: boolean }) {
+  const clamped = Number.isFinite(pct) ? Math.max(0, Math.min(100, pct)) : 0
   const r = 42
   const circ = Math.PI * r
   const offset = circ * (1 - clamped / 100)
@@ -230,7 +239,7 @@ function DpProbabilityGauge({ pct, color }: { pct: number; color: string }) {
         <path
           d="M 12 56 A 42 42 0 0 1 96 56"
           fill="none"
-          stroke="rgba(236,230,216,0.1)"
+          stroke={isLight ? 'rgba(23,26,33,0.12)' : 'rgba(236,230,216,0.1)'}
           strokeWidth="6.5"
           strokeLinecap="round"
         />
@@ -284,7 +293,14 @@ export function ConveneView() {
   )
 
   useEffect(() => {
-    setPlannerState((prev) => ({ ...prev, ...makePlannerDraft(activeProfile?.plannerDraft) }))
+    setSelectedBanner('1')
+    setPlannerState(
+      makePlannerDraft(activeProfile?.plannerDraft, {
+        charPity: analytics.currentLimitedCharPity,
+        guaranteed: analytics.nextLimitedCharGuaranteed,
+        wepPity: analytics.currentLimitedWeaponPity
+      })
+    )
   }, [activeProfile?.uid])
 
   const dpResult = useMemo(
@@ -316,14 +332,14 @@ export function ConveneView() {
         trigger: 'axis',
         axisPointer: {
           type: 'shadow',
-          shadowStyle: { color: isLight ? 'rgba(15,23,42,0.04)' : 'rgba(236,230,216,0.04)' }
+          shadowStyle: { color: isLight ? 'rgba(15,23,42,0.05)' : 'rgba(236,230,216,0.04)' }
         },
         formatter: (params: unknown) => {
           const m = ((Array.isArray(params) ? params[0] : params) as { data?: { meta?: (typeof items)[number] } })?.data
             ?.meta
           if (!m) return ''
-          const tag = m.isOffBanner ? ' · <span style="color:#d95346">歪</span>' : ''
-          return `<div style="font-weight:600">${m.record.name}${tag}</div><div style="margin-top:3px;font-variant-numeric:tabular-nums"><span style="color:${getPityColor(m.pity)};font-weight:700">${m.pity}</span> 抽 <span style="opacity:.6">· ${(m.record.time ?? '').slice(0, 10)}</span></div>`
+          const tag = m.isOffBanner ? ` · <span style="color:${chart.cinnabar}">歪</span>` : ''
+          return `<div style="font-weight:600">${m.record.name}${tag}</div><div style="margin-top:3px;font-variant-numeric:tabular-nums"><span style="color:${getPityColor(m.pity, isLight)};font-weight:700">${m.pity}</span> 抽 <span style="opacity:.65">· ${(m.record.time ?? '').slice(0, 10)}</span></div>`
         }
       },
       grid: { left: 34, right: 14, top: 32, bottom: 38 },
@@ -339,7 +355,7 @@ export function ConveneView() {
           type: 'bar',
           barMaxWidth: 24,
           data: items.map((item) => {
-            const c = getPityColor(item.pity)
+            const c = getPityColor(item.pity, isLight)
             return {
               value: item.pity,
               itemStyle: { color: buildAreaGradient(c, `${c}72`), borderRadius: [4, 4, 0, 0] },
@@ -349,7 +365,7 @@ export function ConveneView() {
           label: {
             show: true,
             position: 'top',
-            color: isLight ? '#334155' : '#ece6d8',
+            color: chart.paper,
             fontSize: 10,
             fontWeight: 600,
             fontFamily: "'Cascadia Code', 'JetBrains Mono', monospace"
@@ -358,7 +374,12 @@ export function ConveneView() {
             silent: true,
             symbol: 'none',
             lineStyle: { color: 'rgba(200,70,58,0.72)', type: 'dashed', width: 1 },
-            label: { formatter: '65 软保底', color: '#e87d56', fontSize: 10, position: 'insideStartTop' },
+            label: {
+              formatter: '65 软保底',
+              color: isLight ? '#b83227' : '#e87d56',
+              fontSize: 10,
+              position: 'insideStartTop'
+            },
             data: [{ yAxis: 65 }]
           }
         }
@@ -370,7 +391,7 @@ export function ConveneView() {
     const curve = analytics.distributionCurve
     return {
       backgroundColor: 'transparent',
-      tooltip: { ...buildGlassTooltip(isLight, 'rgba(94,234,212,0.36)'), trigger: 'axis' },
+      tooltip: { ...buildGlassTooltip(isLight, isLight ? 'rgba(15,118,110,0.34)' : 'rgba(94,234,212,0.36)'), trigger: 'axis' },
       legend: { top: 0, right: 8, textStyle: { color: chart.text, fontSize: 11 } },
       grid: { left: 42, right: 16, top: 32, bottom: 28 },
       xAxis: { ...chart.xAxisBase, type: 'category', data: curve.map((c) => c.pullRangeLabel) },
@@ -397,7 +418,12 @@ export function ConveneView() {
           smooth: true,
           showSymbol: false,
           lineStyle: { color: chart.jade, width: 2 },
-          areaStyle: { color: buildAreaGradient('rgba(94,234,212,0.22)', 'rgba(94,234,212,0.01)') },
+          areaStyle: {
+            color: buildAreaGradient(
+              isLight ? 'rgba(15,118,110,0.18)' : 'rgba(94,234,212,0.22)',
+              'rgba(94,234,212,0.01)'
+            )
+          },
           data: curve.map((c) => Number(c.theoreticalRate.toFixed(4)))
         }
       ]
@@ -457,7 +483,17 @@ export function ConveneView() {
     0,
     Math.min(100, Math.round((Number.isFinite(dpResult.targetSuccessProbability) ? dpResult.targetSuccessProbability : 0) * 100))
   )
-  const successColor = successPct >= 80 ? '#5eead4' : successPct >= 50 ? '#e8c77b' : '#d95346'
+  const successColor = isLight
+    ? successPct >= 80
+      ? '#0f766e'
+      : successPct >= 50
+        ? '#b47b1e'
+        : '#b83227'
+    : successPct >= 80
+      ? '#5eead4'
+      : successPct >= 50
+        ? '#e8c77b'
+        : '#d95346'
   const echoCount = activeProfile?.echoInventory?.length ?? 0
 
   return (
@@ -476,9 +512,9 @@ export function ConveneView() {
                 </span>
               )}
             </div>
-            <div className="h-3.5 w-px bg-white/10" />
+            <div className="h-3.5 w-px bg-[var(--ww-panel-border)]" />
             <div className="ww-num flex flex-wrap items-center gap-4">
-              <span className="flex items-center gap-1.5 text-[var(--ww-jade,#5eead4)]">
+              <span className={`flex items-center gap-1.5 ${isLight ? 'text-[#0f766e]' : 'text-[var(--ww-jade,#5eead4)]'}`}>
                 <CurrencyIcon kind="waveplate" size={16} />
                 <span className="font-semibold">
                   <CountUp value={kuroWidget.waveplatesCurrent ?? 0} />/{kuroWidget.waveplatesMax ?? 240}
@@ -492,7 +528,7 @@ export function ConveneView() {
               {(kuroWidget.towerStarsMax ?? 0) > 0 && (
                 <span className="text-[var(--ww-paper-dim,var(--solis-text-muted))]">
                   深塔{' '}
-                  <b className="text-[var(--ww-gold,#e8c77b)]">
+                  <b className={isLight ? 'text-[#92400e]' : 'text-[var(--ww-gold,#e8c77b)]'}>
                     {kuroWidget.towerStars ?? 0}/{kuroWidget.towerStarsMax}★
                   </b>
                 </span>
@@ -553,6 +589,7 @@ export function ConveneView() {
                     bannerLabel={currentBannerLabel}
                     guaranteed={selectedBanner === '1' && analytics.nextLimitedCharGuaranteed}
                     accentHex={elementHex}
+                    isLight={isLight}
                   />
                 </div>
 
@@ -562,10 +599,7 @@ export function ConveneView() {
                   animate="show"
                   className="grid grid-cols-2 gap-3 md:col-span-7"
                 >
-                  <motion.div
-                    variants={getCardRevealVariant(motionQuality)}
-                    className="ww-panel--flat p-3.5"
-                  >
+                  <motion.div variants={getCardRevealVariant(motionQuality)} className="ww-panel--flat p-3.5">
                     <div className="text-[11px] text-[var(--ww-paper-dim,var(--solis-text-muted))]">总唤取</div>
                     <CountUp
                       value={analytics.totalPulls}
@@ -576,26 +610,22 @@ export function ConveneView() {
                     </div>
                   </motion.div>
 
-                  <motion.div
-                    variants={getCardRevealVariant(motionQuality)}
-                    className="ww-panel--flat ww-rarity-5 p-3.5"
-                  >
+                  <motion.div variants={getCardRevealVariant(motionQuality)} className="ww-panel--flat ww-rarity-5 p-3.5">
                     <div className="text-[11px] text-[var(--ww-paper-dim,var(--solis-text-muted))]">五星出货</div>
                     <CountUp
                       value={analytics.fiveStarTotal}
-                      className="ww-num mt-1 block text-2xl font-bold text-[var(--ww-gold,#e8c77b)]"
+                      className={`ww-num mt-1 block text-2xl font-bold ${
+                        isLight ? 'text-[#92400e]' : 'text-[var(--ww-gold,#e8c77b)]'
+                      }`}
                     />
                     <div className="ww-num mt-1 text-[11px] text-[var(--ww-paper-faint,var(--solis-text-dim))]">
                       角色 {analytics.fiveStarCharCount} · 武器 {analytics.fiveStarWeaponCount}
                     </div>
                   </motion.div>
 
-                  <motion.div
-                    variants={getCardRevealVariant(motionQuality)}
-                    className="ww-panel--flat p-3.5"
-                  >
+                  <motion.div variants={getCardRevealVariant(motionQuality)} className="ww-panel--flat p-3.5">
                     <div className="text-[11px] text-[var(--ww-paper-dim,var(--solis-text-muted))]">平均出金</div>
-                    <div className="ww-num mt-1 text-2xl font-bold text-[var(--ww-jade,#5eead4)]">
+                    <div className={`ww-num mt-1 text-2xl font-bold ${isLight ? 'text-[#0f766e]' : 'text-[var(--ww-jade,#5eead4)]'}`}>
                       {analytics.avgFiveStarPity > 0 ? (
                         <CountUp value={analytics.avgFiveStarPity} decimals={1} />
                       ) : (
@@ -607,10 +637,7 @@ export function ConveneView() {
                     </div>
                   </motion.div>
 
-                  <motion.div
-                    variants={getCardRevealVariant(motionQuality)}
-                    className="ww-panel--flat p-3.5"
-                  >
+                  <motion.div variants={getCardRevealVariant(motionQuality)} className="ww-panel--flat p-3.5">
                     <div className="text-[11px] text-[var(--ww-paper-dim,var(--solis-text-muted))]">不歪率</div>
                     <div className="ww-num mt-1 text-2xl font-bold text-[var(--ww-paper,var(--solis-text))]">
                       {analytics.win5050Rate !== null ? (
@@ -645,7 +672,10 @@ export function ConveneView() {
                 </span>
               </div>
               {currentBanner.avgFiveStarPity > 0 && (
-                <span className="ww-chip ww-num text-[11px]" style={{ color: getPityColor(currentBanner.avgFiveStarPity) }}>
+                <span
+                  className="ww-chip ww-num text-[11px]"
+                  style={{ color: getPityColor(currentBanner.avgFiveStarPity, isLight) }}
+                >
                   池均 {currentBanner.avgFiveStarPity} 抽
                 </span>
               )}
@@ -659,17 +689,17 @@ export function ConveneView() {
 
                 <div className="relative overflow-x-auto pb-2">
                   <div className="relative flex min-w-max items-stretch gap-3 px-1">
-                    <div className="pointer-events-none absolute inset-x-4 top-[26px] h-px bg-gradient-to-r from-transparent via-[rgba(232,199,123,0.32)] to-transparent" />
+                    <div className="pointer-events-none absolute inset-x-4 top-[26px] h-px bg-gradient-to-r from-transparent via-[rgba(232,199,123,0.38)] to-transparent" />
                     {currentBanner.fiveStars.map((item, i) => {
                       const vis = resolveResonatorVisual(item.record.name, artMap, skinMap)
                       const matched = getResonatorByName(item.record.name)
-                      const color = getPityColor(item.pity)
+                      const color = getPityColor(item.pity, isLight)
                       return (
                         <button
                           key={`${item.record.id}_${i}`}
                           type="button"
                           onClick={matched ? () => setFocusResonatorId(matched.id) : undefined}
-                          className={`group relative flex w-[112px] shrink-0 flex-col items-center rounded-xl border border-white/[0.08] bg-[var(--ww-ink-1,#0c1016)]/85 px-2.5 py-3 text-center transition hover:-translate-y-0.5 hover:border-[rgba(232,199,123,0.45)] ${
+                          className={`group relative flex w-[112px] shrink-0 flex-col items-center rounded-xl border border-[var(--ww-panel-border)] bg-[var(--ww-chip-bg)] px-2.5 py-3 text-center transition hover:-translate-y-0.5 hover:border-[rgba(232,199,123,0.52)] ${
                             matched ? 'cursor-pointer' : 'cursor-default'
                           }`}
                         >
@@ -679,11 +709,14 @@ export function ConveneView() {
                                 src={vis.avatarSrc}
                                 alt={item.record.name}
                                 loading="lazy"
+                                onError={(e) => {
+                                  e.currentTarget.style.display = 'none'
+                                }}
                                 className="h-10 w-10 rounded-full object-cover object-top ring-1 ring-[rgba(232,199,123,0.45)] transition group-hover:scale-105"
                               />
                             ) : (
                               <div
-                                className="flex h-10 w-10 items-center justify-center rounded-full border border-[rgba(232,199,123,0.35)] bg-[var(--ww-ink-2,#121821)] text-xs font-bold"
+                                className="flex h-10 w-10 items-center justify-center rounded-full border border-[rgba(232,199,123,0.38)] bg-[var(--ww-ink-2)] text-xs font-bold"
                                 style={{ color }}
                               >
                                 5★
@@ -695,9 +728,9 @@ export function ConveneView() {
                                 item.isOffBanner
                                   ? undefined
                                   : {
-                                      background: 'rgba(232,199,123,0.18)',
-                                      color: '#e8c77b',
-                                      borderColor: 'rgba(232,199,123,0.48)'
+                                      background: isLight ? 'rgba(180,123,30,0.14)' : 'rgba(232,199,123,0.18)',
+                                      color: isLight ? '#92400e' : '#e8c77b',
+                                      borderColor: isLight ? 'rgba(180,123,30,0.45)' : 'rgba(232,199,123,0.48)'
                                     }
                               }
                             >
@@ -745,7 +778,7 @@ export function ConveneView() {
                     className={`ww-num rounded-full px-3 py-1 text-xs transition ${
                       active
                         ? 'ww-chip ww-chip--element font-bold'
-                        : 'text-[var(--ww-paper-dim,var(--solis-text-muted))] hover:bg-white/[0.06] hover:text-[var(--ww-paper,var(--solis-text))]'
+                        : 'text-[var(--ww-paper-dim,var(--solis-text-muted))] hover:bg-[var(--ww-ink-3)]/45 hover:text-[var(--ww-paper,var(--solis-text))]'
                     }`}
                   >
                     {qt.label}
@@ -766,6 +799,7 @@ export function ConveneView() {
                     icon: 'astrite' as const,
                     value: plannerState.astrite,
                     step: 160,
+                    max: 500000,
                     onChange: (v: number) => patchPlanner({ astrite: v })
                   },
                   {
@@ -773,6 +807,7 @@ export function ConveneView() {
                     icon: 'radiantTide' as const,
                     value: plannerState.radiantTide,
                     step: 1,
+                    max: 5000,
                     onChange: (v: number) => patchPlanner({ radiantTide: v })
                   },
                   {
@@ -780,6 +815,7 @@ export function ConveneView() {
                     icon: 'forgingTide' as const,
                     value: plannerState.forgingTide,
                     step: 1,
+                    max: 5000,
                     onChange: (v: number) => patchPlanner({ forgingTide: v })
                   },
                   {
@@ -787,13 +823,13 @@ export function ConveneView() {
                     icon: null,
                     value: plannerState.daysUntilEnd,
                     step: 1,
-                    max: 120,
+                    max: 365,
                     onChange: (v: number) => patchPlanner({ daysUntilEnd: v })
                   }
                 ].map((f) => (
                   <label
                     key={f.label}
-                    className="block rounded-xl border border-white/[0.08] bg-[var(--ww-ink-1,#0c1016)]/80 px-3 py-2 transition focus-within:border-[rgba(var(--ww-element-rgb,232,199,123),0.48)]"
+                    className="block rounded-xl border border-[var(--ww-panel-border)] bg-[var(--ww-chip-bg)] px-3 py-2 transition focus-within:border-[rgba(var(--ww-element-rgb,232,199,123),0.52)]"
                   >
                     <span className="flex items-center gap-1.5 text-[11px] text-[var(--ww-paper-dim,var(--solis-text-muted))]">
                       {f.icon && <CurrencyIcon kind={f.icon} size={14} />}
@@ -805,7 +841,7 @@ export function ConveneView() {
                       max={f.max}
                       step={f.step}
                       value={f.value}
-                      onChange={(e) => f.onChange(Math.max(0, Number(e.target.value) || 0))}
+                      onChange={(e) => f.onChange(clampInt(e.target.value, f.max))}
                       className="ww-num mt-1 w-full bg-transparent text-sm font-bold text-[var(--ww-paper,var(--solis-text))] outline-none"
                     />
                   </label>
@@ -836,8 +872,8 @@ export function ConveneView() {
                 })}
               </div>
 
-              <div className="flex items-center justify-between gap-4 rounded-xl border border-white/[0.08] bg-[var(--ww-ink-1,#0c1016)]/80 px-4 py-3">
-                <DpProbabilityGauge pct={successPct} color={successColor} />
+              <div className="flex items-center justify-between gap-4 rounded-xl border border-[var(--ww-panel-border)] bg-[var(--ww-chip-bg)] px-4 py-3">
+                <DpProbabilityGauge pct={successPct} color={successColor} isLight={isLight} />
                 <div className="grid flex-1 grid-cols-3 gap-2 text-center">
                   <div>
                     <div className="text-[11px] text-[var(--ww-paper-faint,var(--solis-text-dim))]">预算</div>
@@ -848,13 +884,13 @@ export function ConveneView() {
                   </div>
                   <div>
                     <div className="text-[11px] text-[var(--ww-paper-faint,var(--solis-text-dim))]">P80</div>
-                    <div className="ww-num mt-1 text-lg font-bold text-[var(--ww-jade,#5eead4)]">
+                    <div className={`ww-num mt-1 text-lg font-bold ${isLight ? 'text-[#0f766e]' : 'text-[var(--ww-jade,#5eead4)]'}`}>
                       {dpResult.p80Pulls}
                     </div>
                   </div>
                   <div>
                     <div className="text-[11px] text-[var(--ww-paper-faint,var(--solis-text-dim))]">P95</div>
-                    <div className="ww-num mt-1 text-lg font-bold text-[var(--ww-gold,#e8c77b)]">
+                    <div className={`ww-num mt-1 text-lg font-bold ${isLight ? 'text-[#92400e]' : 'text-[var(--ww-gold,#e8c77b)]'}`}>
                       {dpResult.p95Pulls}
                     </div>
                   </div>

@@ -3023,3 +3023,166 @@ async fn prop_10_kuro_app_sms_login_and_ios_rolebox_echo_sync() {
     let seen = seen_sources.lock().unwrap().clone();
     assert!(seen.iter().all(|(_, s)| s == "ios"), "expected all calls to use source=ios, got: {seen:?}");
 }
+
+// ============================================================================
+// Suite 11: Round 1 Audit Regressions (RFC-4180, Mobile Norm, OCR BOM, WebDAV Redirect, .part Cleanup)
+// ============================================================================
+
+#[tokio::test]
+async fn prop_11_round1_audit_regressions() {
+    use crate::connectors::backup_sync::{
+        decrypt_backup_bundle, encrypt_backup_bundle_with_iters, webdav_download_unchecked,
+        webdav_upload_unchecked,
+    };
+    use crate::connectors::echo_ocr::{ocr_echo_from_image, parse_echo_ocr_text};
+    use crate::connectors::kuro_bbs::normalize_cn_mobile;
+    use std::sync::Mutex;
+
+    // 1. RFC-4180 multi-line quoted CSV (embedded \r\n, \n, escaped "") + dynamic APP_EXPORT_VERSION
+    let io = UniversalIOConnector;
+    let multiline_csv = "\u{feff}id,cardPoolType,name,resourceType,qualityLevel,count,time\r\n\"id,1\r\nline2\",\"1\",\"今汐 \"\"龙女\"\"\n专武\",角色,5,1,\"2026-01-01 12:00:00\"\r\n\"id_2\",\"2\",\"时和岁稔\",武器,5,1,\"2026-01-01 12:01:00\"";
+    let parsed_csv = io.parse_import_text(multiline_csv, Some("multiline.csv")).expect("multiline RFC-4180 CSV failed");
+    assert_eq!(parsed_csv.records.len(), 2, "embedded newline split a quoted CSV record!");
+    assert_eq!(parsed_csv.records[0].id, "id,1\r\nline2");
+    assert_eq!(parsed_csv.records[0].name, "今汐 \"龙女\"\n专武");
+    assert_eq!(parsed_csv.records[1].name, "时和岁稔");
+
+    let sample_prof = UidProfile {
+        uid: "108880001".into(),
+        label: "VerCheck".into(),
+        region: ServerRegion::Cn,
+        is_demo: Some(false),
+        created_at: "2026-01-01T00:00:00Z".into(),
+        updated_at: "2026-01-01T00:00:00Z".into(),
+        records: parsed_csv.records.clone(),
+        echo_inventory: Vec::new(),
+        builds: HashMap::new(),
+        planner_draft: None,
+        kuro_widget: None,
+        synced_resonators: None,
+    };
+    let (wwgf_json, _) = io.serialize_export(&sample_prof, ExportFormat::Wwgf);
+    assert!(wwgf_json.contains(env!("CARGO_PKG_VERSION")), "stale APP_EXPORT_VERSION in WWGF!");
+
+    // 2. GameUserSettings.ini rejects NaN / Infinity floats cleanly
+    let ini = LocalGameConnector.parse_game_user_settings_ini(
+        "[ScalabilityGroups]\nFrameRateLimit=NaN\nsg.ShadowQuality=Infinity\nResolutionSizeX=2560\nResolutionSizeY=1440\n",
+        None,
+    );
+    assert!(ini.frame_rate_limit.is_none());
+    assert!(ini.shadow_quality.is_none());
+    assert_eq!(ini.resolution_x, Some(2560));
+
+    // 3. KuroBBS mobile normalization, uncataloged-only count accuracy, and App session skips wasted H5 calculator calls
+    assert_eq!(normalize_cn_mobile("+86 138-0013-8000").as_deref(), Some("13800138000"));
+    assert_eq!(normalize_cn_mobile("8613800138000").as_deref(), Some("13800138000"));
+    assert_eq!(normalize_cn_mobile(" (138) 0013 8000 ").as_deref(), Some("13800138000"));
+    assert!(normalize_cn_mobile("23800138000").is_none());
+    assert!(normalize_cn_mobile("12345").is_none());
+
+    let uncat_only = KuroBbsConnector.parse_kuro_payload(&json!({
+        "roleList": [
+            { "roleName": "未来新角色A", "level": 90, "echoes": [] },
+            { "roleName": "未来新角色B", "level": 80, "echoes": [] }
+        ]
+    }));
+    assert!(uncat_only.success);
+    assert!(uncat_only.message.contains("2 位共鸣者"), "uncataloged-only message wrong: {}", uncat_only.message);
+
+    // App session receiving 220 on roleData must NOT hit /aki/calculator/*
+    let tmp_app = TempDirGuard::new("kuro_app_no_h5_waste");
+    let vault_app = CredentialVault::new(tmp_app.path().to_path_buf());
+    vault_app
+        .save_kuro_session_with_source("app_token_expired_1234567890", None, Some("108880001"), Some("7788"), None, Some("ios"))
+        .unwrap();
+    let hit_calc = Arc::new(Mutex::new(false));
+    let hit_calc_c = Arc::clone(&hit_calc);
+    let (app_url, app_h) = spawn_mock_server(move |req| {
+        if req.path.contains("/aki/calculator/") {
+            *hit_calc_c.lock().unwrap() = true;
+        }
+        if req.path.contains("/user/role/findRoleList") {
+            return MockHttpResponse::json(200, &json!({ "code": 200, "data": [{ "gameId": 3, "roleId": "108880001", "userId": "7788", "serverId": "76402e5b20be2c39f095a152090afddc" }] }));
+        }
+        MockHttpResponse::json(200, &json!({ "code": 220, "msg": "登录已过期" }))
+    })
+    .await;
+    let http = HttpClients::new();
+    let app_fail = KuroBbsConnector.sync_resonators_with_base(&http, &vault_app, None, &app_url).await;
+    app_h.abort();
+    assert!(!app_fail.success);
+    assert!(!*hit_calc.lock().unwrap(), "App session wasted requests on H5 calculator endpoint!");
+
+    // 4. OCR strips UTF-8 BOM + NUL bytes and rejects missing / empty image files safely
+    let bom_ocr = parse_echo_ocr_text("\u{feff}角\0\nCOST 4\n+25\n暴击 22.0%\n");
+    assert_eq!(bom_ocr.echo.name, "角");
+    assert_eq!(bom_ocr.echo.cost, 4);
+    assert_eq!(bom_ocr.echo.main_stat_key, "crit_rate");
+
+    let tmp_ocr = TempDirGuard::new("ocr_edge");
+    assert!(!ocr_echo_from_image(&tmp_ocr.path().join("missing.png")).success);
+    let empty_png = tmp_ocr.path().join("empty.png");
+    fs::write(&empty_png, b"").unwrap();
+    assert!(!ocr_echo_from_image(&empty_png).success);
+
+    // 5. Encrypted backup rejects crafted oversized salt/nonce base64 BEFORE decode + strips nested secrets in arrays
+    let bad_env = json!({
+        "format": "solis-encrypted-backup",
+        "version": 1,
+        "kdf": "pbkdf2-hmac-sha256",
+        "iterations": 120000,
+        "saltB64": "A".repeat(1024),
+        "nonceB64": "B".repeat(16),
+        "ciphertextB64": "AAAA"
+    });
+    assert!(decrypt_backup_bundle(&bad_env.to_string(), "pass").is_err());
+
+    let nested_secrets = json!({
+        "profiles": [{ "uid": "101", "nestedArr": [{ "kuroBbsToken": "leak1", "webdavPassword": "leak2", "ok": 42 }] }]
+    });
+    let enc_nested = encrypt_backup_bundle_with_iters(&nested_secrets, "pass123", 10_000).unwrap();
+    let dec_nested = decrypt_backup_bundle(&enc_nested, "pass123").unwrap();
+    let inner_obj = &dec_nested["profiles"][0]["nestedArr"][0];
+    assert_eq!(inner_obj["ok"], 42);
+    assert!(inner_obj.get("kuroBbsToken").is_none());
+    assert!(inner_obj.get("webdavPassword").is_none());
+
+    // 6. WebDAV strictly blocks cross-host redirects (prevents Basic Auth credential leakage!)
+    let (redir_url, redir_h) = spawn_mock_server(|_req| MockHttpResponse {
+        status: 302,
+        content_type: "text/plain".into(),
+        extra_headers: vec![("Location".into(), "http://evil.invalid/steal".into())],
+        body: Vec::new(),
+    })
+    .await;
+    let dl_redir = webdav_download_unchecked(&http, &format!("{redir_url}/dav/"), "u", "p").await;
+    let ul_redir = webdav_upload_unchecked(&http, &format!("{redir_url}/dav/"), "u", "p", "{}".into()).await;
+    redir_h.abort();
+    assert!(dl_redir.is_err(), "cross-host WebDAV GET redirect was NOT blocked!");
+    assert!(ul_redir.is_err(), "cross-host WebDAV PUT redirect was NOT blocked!");
+
+    // 7. Updater SHA-256 mismatch leaves ZERO .exe or .part files behind
+    let tmp_upd = TempDirGuard::new("upd_part_cleanup");
+    let (upd_url, upd_h) = spawn_mock_server(|_req| MockHttpResponse {
+        status: 200,
+        content_type: "application/octet-stream".into(),
+        extra_headers: Vec::new(),
+        body: b"tampered-installer-bytes".to_vec(),
+    })
+    .await;
+    let upd = GitHubUpdateConnector::with_api_base("1.0.0", "owner/repo", &upd_url);
+    let res_bad_sha = upd
+        .download_update_for_test(
+            &http,
+            &format!("{upd_url}/WuWa.exe"),
+            "WuWa.exe",
+            Some(&"0".repeat(64)),
+            tmp_upd.path(),
+            |_| {},
+        )
+        .await;
+    upd_h.abort();
+    assert!(!res_bad_sha.success);
+    assert!(!tmp_upd.path().join("WuWa.exe").exists(), "bad .exe left behind!");
+    assert!(!tmp_upd.path().join("WuWa.exe.part").exists(), "bad .part left behind!");
+}

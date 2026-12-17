@@ -16,7 +16,9 @@ const RARITY_PILLS = [
 ]
 
 export function LogView() {
+  const activeUid = useSolisStore((s) => s.activeProfile?.uid)
   const records = useSolisStore((s) => s.activeProfile?.records)
+  const themeId = useSolisStore((s) => s.appearance.themeId)
   const artMap = useSolisStore((s) => s.resonatorArtMap)
   const skinMap = useSolisStore((s) => s.skinEnabledMap)
   const setImportModalOpen = useSolisStore((s) => s.setImportModalOpen)
@@ -25,6 +27,7 @@ export function LogView() {
   const [banner, setBanner] = useState<'all' | BannerType>('all')
   const [rarity, setRarity] = useState<0 | 3 | 4 | 5>(0)
   const [query, setQuery] = useState('')
+  const isLight = themeId === 'daybreak-light'
 
   const rows = useMemo(() => {
     const ordered = sortRecordsChronologically(records ?? [])
@@ -60,8 +63,9 @@ export function LogView() {
   })
 
   useEffect(() => {
-    scrollRef.current?.scrollTo({ top: 0 })
-  }, [banner, rarity, query])
+    if (scrollRef.current) scrollRef.current.scrollTop = 0
+    virtualizer.scrollToOffset(0)
+  }, [banner, rarity, query, activeUid, filtered.length, virtualizer])
 
   const reset = () => {
     setBanner('all')
@@ -87,11 +91,12 @@ export function LogView() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="搜索名称..."
-              className="w-44 rounded-full border border-white/10 bg-[var(--ww-ink-1,#0c1016)]/80 py-1.5 pl-8 pr-7 text-xs text-[var(--ww-paper,var(--solis-text))] outline-none transition placeholder:text-[var(--ww-paper-faint,var(--solis-text-dim))] focus:border-[var(--ww-element,var(--solis-accent))]"
+              className="w-44 rounded-full border border-[var(--ww-panel-border)] bg-[var(--ww-chip-bg)] py-1.5 pl-8 pr-7 text-xs text-[var(--ww-paper,var(--solis-text))] outline-none transition placeholder:text-[var(--ww-paper-faint,var(--solis-text-dim))] focus:border-[var(--ww-element,var(--solis-accent))]"
             />
             {query && (
               <button
                 type="button"
+                aria-label="清除搜索"
                 onClick={() => setQuery('')}
                 className="absolute right-2.5 top-2 text-[var(--ww-paper-faint,var(--solis-text-dim))] hover:text-[var(--ww-paper,var(--solis-text))]"
               >
@@ -103,7 +108,7 @@ export function LogView() {
           <select
             value={banner}
             onChange={(e) => setBanner(e.target.value as 'all' | BannerType)}
-            className="rounded-full border border-white/10 bg-[var(--ww-ink-1,#0c1016)]/85 px-3 py-1.5 text-xs text-[var(--ww-paper,var(--solis-text))] outline-none focus:border-[var(--ww-element,var(--solis-accent))]"
+            className="rounded-full border border-[var(--ww-panel-border)] bg-[var(--ww-chip-bg)] px-3 py-1.5 text-xs text-[var(--ww-paper,var(--solis-text))] outline-none focus:border-[var(--ww-element,var(--solis-accent))]"
           >
             <option value="all">全部卡池</option>
             {Object.entries(BANNER_LABELS).map(([k, label]) => (
@@ -124,7 +129,7 @@ export function LogView() {
         <EmptyImportCard title="暂无唤取流水" onImport={() => setImportModalOpen(true)} />
       ) : (
         <div className="ww-panel--flat flex min-h-0 flex-1 flex-col overflow-hidden">
-          <div className="grid grid-cols-12 border-b border-white/10 bg-[var(--ww-ink-1,#0c1016)]/90 px-5 py-3 text-[11px] font-medium tracking-wide text-[var(--ww-paper-dim,var(--solis-text-muted))]">
+          <div className="grid grid-cols-12 border-b border-[var(--ww-panel-border)] bg-[var(--ww-ink-1)]/90 px-5 py-3 text-[11px] font-medium tracking-wide text-[var(--ww-paper-dim,var(--solis-text-muted))]">
             <div className="col-span-1">#</div>
             <div className="col-span-4">名称</div>
             <div className="col-span-1">星级</div>
@@ -136,7 +141,7 @@ export function LogView() {
           {filtered.length === 0 ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-2.5 py-12">
               <span className="text-xs text-[var(--ww-paper-faint,var(--solis-text-dim))]">无匹配记录</span>
-              <button type="button" onClick={reset} className="ww-btn ww-btn--ghost px-3.5 py-1 text-xs">
+              <button type="button" onClick={reset} className="ww-btn px-3.5 py-1 text-xs">
                 清除筛选
               </button>
             </div>
@@ -144,20 +149,26 @@ export function LogView() {
             <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
               <div style={{ height: `${virtualizer.getTotalSize()}px`, position: 'relative' }}>
                 {virtualizer.getVirtualItems().map((vRow) => {
-                  const { record: rec, seq, pity } = filtered[vRow.index]
+                  const rowData = filtered[vRow.index]
+                  if (!rowData) return null
+                  const { record: rec, seq, pity } = rowData
                   const isFive = rec.qualityLevel === 5
                   const isFour = rec.qualityLevel === 4
                   const vis = isFive ? resolveResonatorVisual(rec.name, artMap, skinMap) : null
                   const matchedResonator = isFive ? getResonatorByName(rec.name) : undefined
                   const rowTint = isFive
-                    ? 'ww-rarity-5 bg-[linear-gradient(90deg,rgba(232,199,123,0.13)_0%,rgba(232,199,123,0.03)_52%,transparent_100%)] border-l-2 border-l-[var(--ww-gold,#e8c77b)]'
+                    ? 'ww-rarity-5 bg-[linear-gradient(90deg,rgba(232,199,123,0.16)_0%,rgba(232,199,123,0.03)_52%,transparent_100%)] border-l-2 border-l-[var(--ww-gold,#e8c77b)]'
                     : isFour
-                      ? 'ww-rarity-4 bg-[linear-gradient(90deg,rgba(180,140,255,0.08)_0%,rgba(180,140,255,0.015)_45%,transparent_100%)] border-l-2 border-l-[var(--ww-violet,#b48cff)]/70'
+                      ? 'ww-rarity-4 bg-[linear-gradient(90deg,rgba(180,140,255,0.1)_0%,rgba(180,140,255,0.015)_45%,transparent_100%)] border-l-2 border-l-[var(--ww-violet,#b48cff)]/70'
                       : 'border-l-2 border-l-transparent'
                   const nameCls = isFive
-                    ? 'font-semibold text-[var(--ww-gold,#e8c77b)]'
+                    ? isLight
+                      ? 'font-semibold text-[#92400e]'
+                      : 'font-semibold text-[var(--ww-gold,#e8c77b)]'
                     : isFour
-                      ? 'font-medium text-[var(--ww-violet,#b48cff)]'
+                      ? isLight
+                        ? 'font-medium text-[#6d28d9]'
+                        : 'font-medium text-[var(--ww-violet,#b48cff)]'
                       : 'text-[var(--ww-paper-dim,var(--solis-text-muted))]'
 
                   return (
@@ -172,7 +183,7 @@ export function LogView() {
                         height: `${vRow.size}px`,
                         transform: `translateY(${vRow.start}px)`
                       }}
-                      className={`grid grid-cols-12 items-center border-b border-white/[0.05] px-5 text-xs transition-colors hover:bg-white/[0.045] ${rowTint} ${
+                      className={`grid grid-cols-12 items-center border-b border-[var(--ww-panel-border)]/60 px-5 text-xs transition-colors hover:bg-[var(--ww-ink-3)]/35 ${rowTint} ${
                         matchedResonator ? 'cursor-pointer' : ''
                       }`}
                     >
@@ -184,6 +195,10 @@ export function LogView() {
                           <img
                             src={vis.avatarSrc}
                             alt={rec.name}
+                            loading="lazy"
+                            onError={(e) => {
+                              e.currentTarget.style.display = 'none'
+                            }}
                             className="h-6 w-6 shrink-0 rounded-full object-cover object-top ring-1 ring-[rgba(232,199,123,0.42)]"
                           />
                         )}
@@ -196,7 +211,7 @@ export function LogView() {
                       </div>
                       <div className="ww-num col-span-1 text-right">
                         {isFive ? (
-                          <span className="font-bold" style={{ color: getPityColor(pity) }}>
+                          <span className="font-bold" style={{ color: getPityColor(pity, isLight) }}>
                             {pity}
                           </span>
                         ) : (

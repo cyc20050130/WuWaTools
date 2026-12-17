@@ -23,6 +23,11 @@ function HoloPullCard({
 }) {
   const ref = useRef<HTMLButtonElement | null>(null)
   const [t, setT] = useState({ rx: 0, ry: 0, sx: 50, sy: 50, on: false })
+  const [imgErr, setImgErr] = useState(false)
+
+  useEffect(() => {
+    setImgErr(false)
+  }, [avatarSrc])
 
   const onMove = useCallback((e: React.MouseEvent<HTMLButtonElement>) => {
     const r = ref.current?.getBoundingClientRect()
@@ -66,10 +71,11 @@ function HoloPullCard({
             background: `linear-gradient(${115 + t.ry * 2.5}deg, transparent 22%, rgba(255,248,230,0.14) 50%, transparent 78%)`
           }}
         />
-        {avatarSrc ? (
+        {avatarSrc && !imgErr ? (
           <img
             src={avatarSrc}
             alt={item.record.name}
+            onError={() => setImgErr(true)}
             className="relative z-10 h-10 w-10 shrink-0 rounded-lg object-cover object-top ring-1 ring-[rgba(232,199,123,0.35)]"
           />
         ) : (
@@ -114,7 +120,6 @@ function ConveneLightMotesCanvas({ isFiveStar, active }: { isFiveStar: boolean; 
     const cx = w / 2
     const cy = h * 0.52
 
-    // Rising pillar motes + radial burst motes
     const ps = Array.from({ length: 84 }, (_, i) => {
       const isPillar = i < 36
       const angle = (Math.PI * 2 * (i - 36)) / 48 + (Math.random() - 0.5) * 0.28
@@ -137,11 +142,11 @@ function ConveneLightMotesCanvas({ isFiveStar, active }: { isFiveStar: boolean; 
 
     let frame = 0
     let raf = 0
+    let finished = false
+
     const tick = () => {
-      if (document.hidden) {
-        raf = requestAnimationFrame(tick)
-        return
-      }
+      raf = 0
+      if (document.hidden || finished) return
       frame++
       ctx.clearRect(0, 0, w, h)
       ctx.globalCompositeOperation = 'lighter'
@@ -180,9 +185,27 @@ function ConveneLightMotesCanvas({ isFiveStar, active }: { isFiveStar: boolean; 
       ctx.globalCompositeOperation = 'source-over'
       ctx.globalAlpha = 1
       if (alive) raf = requestAnimationFrame(tick)
+      else finished = true
     }
-    raf = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(raf)
+
+    const onVis = () => {
+      if (document.hidden) {
+        if (raf) {
+          cancelAnimationFrame(raf)
+          raf = 0
+        }
+      } else if (!finished && !raf) {
+        raf = requestAnimationFrame(tick)
+      }
+    }
+
+    document.addEventListener('visibilitychange', onVis)
+    if (!document.hidden) raf = requestAnimationFrame(tick)
+    return () => {
+      finished = true
+      if (raf) cancelAnimationFrame(raf)
+      document.removeEventListener('visibilitychange', onVis)
+    }
   }, [isFiveStar, active])
 
   return <canvas ref={ref} className="pointer-events-none fixed inset-0 z-[101]" aria-hidden="true" />
@@ -195,11 +218,7 @@ function StarDiamond({ filled, color, delay, instant }: { filled: boolean; color
       className="h-5 w-5"
       initial={instant ? { opacity: 1, scale: 1 } : { opacity: 0, scale: 0, rotate: -45 }}
       animate={filled ? { opacity: 1, scale: 1, rotate: 0 } : { opacity: 0, scale: 0 }}
-      transition={
-        instant
-          ? { duration: 0.05 }
-          : { delay, ...WW_SPRINGS.seal }
-      }
+      transition={instant ? { duration: 0.05 } : { delay, ...WW_SPRINGS.seal }}
       style={{ filter: `drop-shadow(0 0 8px ${color})` }}
       aria-hidden="true"
     >
@@ -215,8 +234,14 @@ export function GoldPullShowcase({ items }: { items: FiveStarPullItem[] }) {
   const appearance = useSolisStore((s) => s.appearance)
   const [activeBurst, setActiveBurst] = useState<FiveStarPullItem | null>(null)
   const [burstKey, setBurstKey] = useState(0)
-  // Stage: 'pillar' -> 'stars' -> 'reveal'
   const [stage, setStage] = useState<'pillar' | 'stars' | 'reveal'>('pillar')
+  const [splashErr, setSplashErr] = useState(false)
+  const timersRef = useRef<number[]>([])
+
+  const clearStageTimers = useCallback(() => {
+    for (const id of timersRef.current) window.clearTimeout(id)
+    timersRef.current = []
+  }, [])
 
   const isReduced =
     appearance.motionQuality === 'reduced' ||
@@ -225,36 +250,43 @@ export function GoldPullShowcase({ items }: { items: FiveStarPullItem[] }) {
   const recent = [...items].reverse().slice(0, 6)
 
   const trigger = (item: FiveStarPullItem) => {
+    clearStageTimers()
+    setSplashErr(false)
     setActiveBurst(item)
     setBurstKey((k) => k + 1)
     setStage(isReduced ? 'reveal' : 'pillar')
   }
 
   const replay = () => {
+    clearStageTimers()
+    setSplashErr(false)
     setBurstKey((k) => k + 1)
     setStage(isReduced ? 'reveal' : 'pillar')
   }
 
-  // Advance animation stages automatically
+  const closeOverlay = useCallback(() => {
+    clearStageTimers()
+    setActiveBurst(null)
+  }, [clearStageTimers])
+
   useEffect(() => {
     if (!activeBurst || isReduced) return
+    clearStageTimers()
     setStage('pillar')
     const t1 = window.setTimeout(() => setStage('stars'), 480)
     const t2 = window.setTimeout(() => setStage('reveal'), 1080)
-    return () => {
-      window.clearTimeout(t1)
-      window.clearTimeout(t2)
-    }
-  }, [activeBurst, burstKey, isReduced])
+    timersRef.current = [t1, t2]
+    return clearStageTimers
+  }, [activeBurst, burstKey, isReduced, clearStageTimers])
 
   useEffect(() => {
     if (!activeBurst) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setActiveBurst(null)
+      if (e.key === 'Escape') closeOverlay()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [activeBurst])
+  }, [activeBurst, closeOverlay])
 
   const tier = activeBurst ? PITY_TIER_META[activeBurst.tier] : null
   const burstVis = activeBurst ? resolveResonatorVisual(activeBurst.record.name, resonatorArtMap, skinEnabledMap) : null
@@ -264,11 +296,16 @@ export function GoldPullShowcase({ items }: { items: FiveStarPullItem[] }) {
   const beamColor = isFiveStar ? '#e8c77b' : '#b48cff'
   const beamCore = isFiveStar ? '#fef9c3' : '#f3e8ff'
 
+  useEffect(() => {
+    setSplashErr(false)
+  }, [burstVis?.splashSrc])
+
   const handleOverlayClick = () => {
     if (stage !== 'reveal') {
+      clearStageTimers()
       setStage('reveal')
     } else {
-      setActiveBurst(null)
+      closeOverlay()
     }
   }
 
@@ -314,26 +351,25 @@ export function GoldPullShowcase({ items }: { items: FiveStarPullItem[] }) {
           <AnimatePresence>
             {activeBurst && tier && (
               <motion.div
+                data-ww-overlay="true"
                 key={`convene_${burstKey}`}
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 transition={{ duration: isReduced ? 0.08 : 0.22 }}
                 onClick={handleOverlayClick}
-                className="fixed inset-0 z-[100] flex items-center justify-center overflow-hidden bg-[var(--ww-ink-0)]/92 p-4 backdrop-blur-xl select-none"
+                className="fixed inset-0 z-[100] flex items-center justify-center overflow-hidden bg-[#07090c]/92 p-4 text-[#ece6d8] backdrop-blur-xl select-none"
               >
-                {/* Particle Canvas */}
                 {!isReduced && <ConveneLightMotesCanvas key={burstKey} isFiveStar={isFiveStar} active />}
 
-                {/* Close button (always exits immediately) */}
                 <button
                   type="button"
                   aria-label="关闭演播"
                   onClick={(e) => {
                     e.stopPropagation()
-                    setActiveBurst(null)
+                    closeOverlay()
                   }}
-                  className="fixed right-5 top-5 z-[110] flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-black/50 text-white/80 transition hover:bg-black/80 hover:text-white"
+                  className="fixed right-5 top-5 z-[110] flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-black/55 text-white/80 transition hover:bg-black/80 hover:text-white"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -358,7 +394,7 @@ export function GoldPullShowcase({ items }: { items: FiveStarPullItem[] }) {
                   />
                 )}
 
-                {/* Phase 2: Central Star Unfold Arc (before final reveal) */}
+                {/* Phase 2: Central Star Unfold Arc */}
                 {stage !== 'reveal' && (
                   <div className="relative z-[105] flex flex-col items-center gap-4">
                     <div className="flex items-center gap-3">
@@ -374,15 +410,15 @@ export function GoldPullShowcase({ items }: { items: FiveStarPullItem[] }) {
                     </div>
                     <motion.div
                       initial={{ opacity: 0 }}
-                      animate={{ opacity: 0.7 }}
-                      className="ww-title text-xs tracking-[0.28em] text-[var(--ww-paper-dim)]"
+                      animate={{ opacity: 0.78 }}
+                      className="ww-title text-xs tracking-[0.28em] text-[#a9a397]"
                     >
                       {isFiveStar ? '五星共鸣 · 唤取降临' : '四星共鸣'}
                     </motion.div>
                   </div>
                 )}
 
-                {/* Phase 3: Ink Spread Reveal + Official Splash Card */}
+                {/* Phase 3: Ink Spread Reveal + Official Splash Card (explicit dark ink surface for all themes) */}
                 {stage === 'reveal' && (
                   <motion.div
                     initial={
@@ -392,29 +428,25 @@ export function GoldPullShowcase({ items }: { items: FiveStarPullItem[] }) {
                     }
                     animate={{ opacity: 1, clipPath: 'circle(120% at 50% 44%)', scale: 1 }}
                     exit={{ opacity: 0, scale: 0.95 }}
-                    transition={
-                      isReduced
-                        ? { duration: 0.12 }
-                        : { duration: 0.48, ease: WW_EASINGS.inkBrush }
-                    }
+                    transition={isReduced ? { duration: 0.12 } : { duration: 0.48, ease: WW_EASINGS.inkBrush }}
                     onClick={(e) => e.stopPropagation()}
-                    className="ww-panel ww-panel--hero ww-ticks relative z-[105] w-full max-w-md overflow-hidden p-6 text-center"
+                    className="ww-ticks relative z-[105] w-full max-w-md overflow-hidden rounded-xl border bg-[#0c1016]/95 p-6 text-center text-[#ece6d8]"
                     style={{
                       borderColor: `${beamColor}88`,
                       boxShadow: `0 0 80px -12px ${beamColor}55`
                     }}
                   >
-                    {/* Ink-wash halo behind splash */}
                     <div
                       className="relative -mx-6 -mt-6 mb-4 h-80 overflow-hidden"
                       style={{
-                        background: `radial-gradient(circle at 50% 44%, ${beamColor}40 0%, rgba(12,16,22,0.85) 72%)`
+                        background: `radial-gradient(circle at 50% 44%, ${beamColor}40 0%, rgba(12,16,22,0.88) 72%)`
                       }}
                     >
-                      {burstVis?.splashSrc ? (
+                      {burstVis?.splashSrc && !splashErr ? (
                         <motion.img
                           src={burstVis.splashSrc}
                           alt={activeBurst.record.name}
+                          onError={() => setSplashErr(true)}
                           initial={isReduced ? { opacity: 1 } : { opacity: 0, scale: 1.08 }}
                           animate={{ opacity: 1, scale: 1 }}
                           transition={{ duration: 0.42, ease: WW_EASINGS.silk }}
@@ -427,32 +459,23 @@ export function GoldPullShowcase({ items }: { items: FiveStarPullItem[] }) {
                       ) : (
                         <div className="flex h-full items-center justify-center">
                           {burstMeta ? (
-                            <ElementSigil element={burstMeta.element} className="h-24 w-24 text-[var(--ww-gold)] opacity-75" />
+                            <ElementSigil element={burstMeta.element} className="h-24 w-24 text-[#e8c77b] opacity-80" />
                           ) : (
-                            <Sparkles className="h-16 w-16 text-[var(--ww-gold)] opacity-75" />
+                            <Sparkles className="h-16 w-16 text-[#e8c77b] opacity-80" />
                           )}
                         </div>
                       )}
-                      <div className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-[var(--ww-ink-1)] via-[var(--ww-ink-1)]/60 to-transparent" />
+                      <div className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-[#0c1016] via-[#0c1016]/65 to-transparent" />
                     </div>
 
-                    {/* Stars Row */}
                     <div className="mb-2 flex items-center justify-center gap-1.5">
                       {Array.from({ length: starCount }, (_, idx) => (
-                        <StarDiamond
-                          key={idx}
-                          filled
-                          color={beamColor}
-                          delay={idx * 0.05}
-                          instant={isReduced}
-                        />
+                        <StarDiamond key={idx} filled color={beamColor} delay={idx * 0.05} instant={isReduced} />
                       ))}
                     </div>
 
                     <div className="flex items-center justify-center gap-2">
-                      <span className="ww-title text-3xl font-black text-[var(--ww-gold)]">
-                        {activeBurst.record.name}
-                      </span>
+                      <span className="ww-title text-3xl font-black text-[#e8c77b]">{activeBurst.record.name}</span>
                       <CinnabarSeal>
                         {activeBurst.isOffBanner ? '歪常驻' : activeBurst.isGuaranteed ? '大保底' : '限定'}
                       </CinnabarSeal>
@@ -461,13 +484,10 @@ export function GoldPullShowcase({ items }: { items: FiveStarPullItem[] }) {
                     <div className="ww-brush-divider mx-auto my-3.5 max-w-[200px]" />
 
                     <div className="flex items-center justify-center gap-2 text-xs">
-                      <span
-                        className="ww-num rounded-md px-3 py-1 font-bold text-[var(--ww-ink-0)]"
-                        style={{ backgroundColor: tier.color }}
-                      >
+                      <span className="ww-num rounded-md px-3 py-1 font-bold text-[#07090c]" style={{ backgroundColor: tier.color }}>
                         {activeBurst.pity} 抽 · {tier.label}
                       </span>
-                      <span className="ww-chip text-[11px]">
+                      <span className="rounded-md border border-white/15 bg-white/[0.06] px-2.5 py-1 text-[11px] text-[#ece6d8]">
                         {activeBurst.record.resourceType}
                       </span>
                     </div>
@@ -476,13 +496,13 @@ export function GoldPullShowcase({ items }: { items: FiveStarPullItem[] }) {
                       <button
                         type="button"
                         onClick={replay}
-                        className="ww-btn ww-btn--ghost flex items-center gap-1.5 px-3.5 py-1.5 text-xs"
+                        className="flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.06] px-3.5 py-1.5 text-xs text-[#ece6d8] transition hover:bg-white/[0.12]"
                       >
                         <RotateCcw className="h-3.5 w-3.5" /> 重播演播
                       </button>
                       <button
                         type="button"
-                        onClick={() => setActiveBurst(null)}
+                        onClick={closeOverlay}
                         className="ww-btn ww-btn--primary px-4 py-1.5 text-xs font-bold"
                       >
                         收起
@@ -491,8 +511,7 @@ export function GoldPullShowcase({ items }: { items: FiveStarPullItem[] }) {
                   </motion.div>
                 )}
 
-                {/* Bottom Skip / Exit Hint */}
-                <div className="pointer-events-none fixed bottom-6 left-1/2 z-[108] -translate-x-1/2 text-[11px] tracking-[0.2em] text-[var(--ww-paper-dim)]/75">
+                <div className="pointer-events-none fixed bottom-6 left-1/2 z-[108] -translate-x-1/2 text-[11px] tracking-[0.2em] text-[#a9a397]/80">
                   {stage !== 'reveal' ? '点击任意处跳过 · ESC 退出' : '点击空白处或按 ESC 关闭'}
                 </div>
               </motion.div>

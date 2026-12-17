@@ -16,9 +16,16 @@ const TARGET_PRESETS = [
   { id: '6+1', label: '6+1', charCopies: 7, weaponCopies: 1 }
 ] as const
 
+const clampInt = (raw: string, max: number) => {
+  const n = Number(raw)
+  if (!Number.isFinite(n) || n <= 0) return 0
+  return Math.min(max, Math.floor(n))
+}
+
 export function VersionView() {
   const records = useSolisStore((s) => s.activeProfile?.records)
   const versions = useSolisStore((s) => s.hotRules?.versions)
+  const themeId = useSolisStore((s) => s.appearance.themeId)
   const motionQuality = useSolisStore((s) => s.appearance.motionQuality)
   const artMap = useSolisStore((s) => s.resonatorArtMap)
   const skinMap = useSolisStore((s) => s.skinEnabledMap)
@@ -40,6 +47,7 @@ export function VersionView() {
   const [eventsAstrites, setEventsAstrites] = useState(4000)
   const [presetId, setPresetId] = useState<(typeof TARGET_PRESETS)[number]['id']>('0+1')
 
+  const isLight = themeId === 'daybreak-light'
   const analytics = useMemo(() => analyzeGachaRecords(records ?? []), [records])
   const summaries = useMemo(() => buildVersionSummaries(records ?? [], versions ?? []), [records, versions])
   const reveal = useMemo(() => getCardRevealVariant(motionQuality), [motionQuality])
@@ -81,8 +89,19 @@ export function VersionView() {
     ]
   )
 
-  const probPct = Math.round(budget.dpSummary.targetSuccessProbability * 1000) / 10
-  const probColor = probPct >= 80 ? '#5eead4' : probPct >= 50 ? '#e8c77b' : '#d95346'
+  const rawProb = budget.dpSummary.targetSuccessProbability
+  const probPct = Number.isFinite(rawProb) ? Math.max(0, Math.min(100, Math.round(rawProb * 1000) / 10)) : 0
+  const probColor = isLight
+    ? probPct >= 80
+      ? '#0f766e'
+      : probPct >= 50
+        ? '#b47b1e'
+        : '#b83227'
+    : probPct >= 80
+      ? '#5eead4'
+      : probPct >= 50
+        ? '#e8c77b'
+        : '#d95346'
 
   const syncToConvene = () => {
     updatePlannerDraft({
@@ -157,7 +176,7 @@ export function VersionView() {
               ].map((f) => (
                 <label
                   key={f.label}
-                  className="block rounded-xl border border-white/[0.08] bg-[var(--ww-ink-1,#0c1016)]/75 px-3 py-2 transition focus-within:border-[rgba(var(--ww-element-rgb,232,199,123),0.48)]"
+                  className="block rounded-xl border border-[var(--ww-panel-border)] bg-[var(--ww-chip-bg)] px-3 py-2 transition focus-within:border-[rgba(var(--ww-element-rgb,232,199,123),0.52)]"
                 >
                   <div className="flex items-center gap-1.5 text-[10px] text-[var(--ww-paper-faint,var(--solis-text-dim))]">
                     {f.icon && <CurrencyIcon kind={f.icon} size={13} />}
@@ -169,7 +188,7 @@ export function VersionView() {
                     max={f.max}
                     step={f.step}
                     value={f.val}
-                    onChange={(e) => f.set(Math.max(0, Math.min(f.max, Number(e.target.value) || 0)))}
+                    onChange={(e) => f.set(clampInt(e.target.value, f.max))}
                     className="ww-num mt-0.5 w-full bg-transparent text-sm font-bold text-[var(--ww-paper,var(--solis-text))] outline-none"
                   />
                 </label>
@@ -205,7 +224,9 @@ export function VersionView() {
                 <div className="mt-0.5 flex items-baseline gap-1.5">
                   <CountUp
                     value={budget.totalPulls}
-                    className="ww-num text-3xl font-black text-[var(--ww-element,var(--solis-accent))]"
+                    className={`ww-num text-3xl font-black ${
+                      isLight ? 'text-[#92400e]' : 'text-[var(--ww-element,var(--solis-accent))]'
+                    }`}
                   />
                   <span className="text-xs font-semibold text-[var(--ww-paper-dim,var(--solis-text-muted))]">抽</span>
                 </div>
@@ -223,7 +244,7 @@ export function VersionView() {
               </div>
               <div className="text-right">
                 <div className="flex items-center justify-end gap-1 text-[11px] text-[var(--ww-paper-faint,var(--solis-text-dim))]">
-                  <Sparkles className="h-3 w-3 text-[var(--ww-jade,#5eead4)]" />
+                  <Sparkles className={`h-3 w-3 ${isLight ? 'text-[#0f766e]' : 'text-[var(--ww-jade,#5eead4)]'}`} />
                   目标 {preset.label} 成功率
                 </div>
                 <div className="mt-0.5 text-3xl font-black leading-none" style={{ color: probColor }}>
@@ -233,12 +254,12 @@ export function VersionView() {
               </div>
             </div>
 
-            <div className="mt-3.5 h-2 w-full overflow-hidden rounded-full bg-white/[0.08]">
+            <div className="mt-3.5 h-2 w-full overflow-hidden rounded-full bg-[var(--ww-ink-3)]/70">
               <div
                 className="h-full rounded-full transition-all duration-300"
                 style={{
                   width: `${Math.min(100, Math.max(2, probPct))}%`,
-                  background: `linear-gradient(90deg, var(--ww-jade, #5eead4), ${probColor})`
+                  background: `linear-gradient(90deg, ${isLight ? '#0f766e' : 'var(--ww-jade, #5eead4)'}, ${probColor})`
                 }}
               />
             </div>
@@ -248,10 +269,10 @@ export function VersionView() {
                 期望 <b className="text-[var(--ww-paper,var(--solis-text))]">{budget.dpSummary.expectedPulls}</b> 抽
               </span>
               <span>
-                P50 <b className="text-[var(--ww-jade,#5eead4)]">{budget.dpSummary.p50}</b>
+                P50 <b className={isLight ? 'text-[#0f766e]' : 'text-[var(--ww-jade,#5eead4)]'}>{budget.dpSummary.p50}</b>
               </span>
               <span>
-                P90 <b className="text-[var(--ww-gold,#e8c77b)]">{budget.dpSummary.p90}</b>
+                P90 <b className={isLight ? 'text-[#92400e]' : 'text-[var(--ww-gold,#e8c77b)]'}>{budget.dpSummary.p90}</b>
               </span>
             </div>
           </div>
@@ -283,14 +304,16 @@ export function VersionView() {
                 </div>
                 <div className="ww-num flex items-center gap-5 text-xs text-[var(--ww-paper-dim,var(--solis-text-muted))]">
                   <span>{v.totalPulls.toLocaleString()} 抽</span>
-                  <span className="font-semibold text-[var(--ww-gold,#e8c77b)]">{v.fiveStars.length} 金</span>
+                  <span className={`font-semibold ${isLight ? 'text-[#92400e]' : 'text-[var(--ww-gold,#e8c77b)]'}`}>
+                    {v.fiveStars.length} 金
+                  </span>
                   {Number.isFinite(v.avgPity) && v.avgPity > 0 && (
-                    <span style={{ color: getPityColor(v.avgPity) }}>均 {v.avgPity}</span>
+                    <span style={{ color: getPityColor(v.avgPity, isLight) }}>均 {v.avgPity}</span>
                   )}
                 </div>
               </div>
               {v.fiveStars.length > 0 && (
-                <div className="mt-3.5 flex flex-wrap gap-2 border-t border-white/[0.06] pt-3">
+                <div className="mt-3.5 flex flex-wrap gap-2 border-t border-[var(--ww-panel-border)] pt-3">
                   {v.fiveStars.map((f, i) => (
                     <FiveStarChip
                       key={`${f.record.id}_${i}`}
@@ -299,6 +322,7 @@ export function VersionView() {
                       artMap={artMap}
                       skinMap={skinMap}
                       size="md"
+                      isLight={isLight}
                       onSelect={(id) => setFocusResonatorId(id)}
                     />
                   ))}

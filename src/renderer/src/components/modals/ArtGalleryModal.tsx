@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { ExternalLink, FolderOpen, ImagePlus, Link2, Loader2, Search, Sparkles, Trash2 } from 'lucide-react'
 import { ModalShell } from './ModalShell'
 import { CinnabarSeal, ElementSigil } from '@renderer/components/wuwa/WuWaEmblems'
@@ -9,12 +9,13 @@ import { ELEMENT_LABELS, RESONATOR_CATALOG, getResonatorById } from '@shared/dat
 const PIXIV_BTNS: { style: 'allure' | 'popular' | 'latest'; label: string; cls: string }[] = [
   { style: 'allure', label: '泳装 / 礼服', cls: 'ww-btn ww-btn--seal font-bold' },
   { style: 'popular', label: '高人气美图', cls: 'ww-btn ww-btn--primary font-bold' },
-  { style: 'latest', label: '最新作品', cls: 'ww-btn ww-btn--ghost border-sky-400/45 text-sky-200 hover:bg-sky-500/15' }
+  { style: 'latest', label: '最新作品', cls: 'ww-btn ww-btn--ghost border-sky-500/45 text-sky-500 hover:bg-sky-500/15' }
 ]
 
 export function ArtGalleryModal() {
   const open = useSolisStore((s) => s.artGalleryModalOpen)
   const resonatorId = useSolisStore((s) => s.artGalleryResonatorId)
+  const catalogRevision = useSolisStore((s) => s.catalogRevision)
   const setArtGallery = useSolisStore((s) => s.setArtGalleryModal)
   const setFocusResonatorId = useSolisStore((s) => s.setFocusResonatorId)
   const customArtMap = useSolisStore((s) => s.resonatorArtMap)
@@ -30,15 +31,21 @@ export function ArtGalleryModal() {
   const [pixivInput, setPixivInput] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
   const [loading, setLoading] = useState(false)
+  const [splashErr, setSplashErr] = useState(false)
 
+  void catalogRevision
   const meta = getResonatorById(resonatorId) ?? RESONATOR_CATALOG[0]
   const elem = ELEMENT_LABELS[meta.element]
   const visual = resolveResonatorVisual(meta.id, customArtMap, skinEnabledMap)
 
+  useEffect(() => {
+    setSplashErr(false)
+  }, [meta.id, visual.splashSrc])
+
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
     return q ? RESONATOR_CATALOG.filter((r) => r.name.toLowerCase().includes(q) || r.id.toLowerCase().includes(q)) : RESONATOR_CATALOG
-  }, [searchQuery])
+  }, [searchQuery, catalogRevision])
 
   const openPixiv = (style: 'popular' | 'allure' | 'latest') => {
     const url = getPixivSearchUrl(meta.id, style)
@@ -86,10 +93,11 @@ export function ArtGalleryModal() {
                 </span>
               )}
             </div>
-            {visual.splashSrc ? (
+            {visual.splashSrc && !splashErr ? (
               <img
                 src={visual.splashSrc}
                 alt={meta.name}
+                onError={() => setSplashErr(true)}
                 className={`h-full w-full ${
                   visual.isTransparentCutout
                     ? 'object-contain object-bottom pt-3 drop-shadow-[0_14px_26px_rgba(0,0,0,0.85)]'
@@ -97,10 +105,10 @@ export function ArtGalleryModal() {
                 }`}
               />
             ) : (
-              <div className="flex h-full flex-col items-center justify-center p-4 text-center">
+              <div className="flex h-full flex-col items-center justify-center p-4 text-center text-[#ece6d8]">
                 <ElementSigil element={meta.element} className="h-14 w-14 opacity-70" />
                 <div className="ww-title mt-3 text-sm font-bold">{meta.name}</div>
-                <div className="mt-1 text-[11px] text-[var(--ww-paper-dim)]">可在右侧从 Pixiv 或本地导入立绘</div>
+                <div className="mt-1 text-[11px] text-[#a9a397]">可在右侧从 Pixiv 或本地导入立绘</div>
               </div>
             )}
             <div className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-black/90 via-black/45 to-transparent p-3.5">
@@ -167,10 +175,10 @@ export function ArtGalleryModal() {
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="筛选共鸣者..."
-                    className="w-full rounded-md border border-white/10 bg-[var(--ww-ink-0)]/80 py-1 pl-8 pr-2.5 text-xs text-[var(--ww-paper)] outline-none focus:border-[var(--ww-element)]"
+                    className="w-full rounded-md border border-[var(--ww-panel-border)] bg-[var(--ww-ink-0)]/80 py-1 pl-8 pr-2.5 text-xs text-[var(--ww-paper)] outline-none focus:border-[var(--ww-element)]"
                   />
                 </div>
-                <div className="grid shrink-0 grid-cols-2 gap-1 rounded-md border border-white/10 bg-[var(--ww-ink-0)]/80 p-0.5">
+                <div className="grid shrink-0 grid-cols-2 gap-1 rounded-md border border-[var(--ww-panel-border)] bg-[var(--ww-ink-0)]/80 p-0.5">
                   {(
                     [
                       ['splash', '全身立绘'],
@@ -199,13 +207,13 @@ export function ArtGalleryModal() {
                     className={`flex items-center justify-between rounded-md border px-2 py-1.5 text-left transition ${
                       r.id === meta.id
                         ? 'border-[var(--ww-element)] bg-[rgba(var(--ww-element-rgb),0.14)] font-bold text-[var(--ww-paper)]'
-                        : 'border-white/[0.07] bg-[var(--ww-ink-0)]/65 text-[var(--ww-paper-dim)] hover:border-white/20 hover:text-[var(--ww-paper)]'
+                        : 'border-[var(--ww-panel-border)] bg-[var(--ww-ink-0)]/65 text-[var(--ww-paper-dim)] hover:border-[rgba(var(--ww-element-rgb),0.4)] hover:text-[var(--ww-paper)]'
                     }`}
                   >
                     <span className="truncate">{r.name}</span>
                     <span className="ml-1 flex shrink-0 items-center gap-0.5">
                       {OFFICIAL_ALT_SKINS[r.id] && <span title="含官方典藏皮肤" className="h-1.5 w-1.5 rounded-full bg-[var(--ww-gold)]" />}
-                      {customArtMap[r.id] && <span title="已自定义缓存" className="h-1.5 w-1.5 rounded-full bg-[var(--ww-jade)]" />}
+                      {customArtMap[r.id] && <span title="已自定义缓存" className="h-1.5 w-1.5 rounded-full bg-[var(--solis-secondary)]" />}
                     </span>
                   </button>
                 ))}
@@ -213,7 +221,7 @@ export function ArtGalleryModal() {
             </div>
 
             <div className="ww-panel ww-panel--flat border-sky-500/30 p-3.5">
-              <div className="font-bold text-sky-300">Pixiv 精准找图 · {meta.name}</div>
+              <div className="font-bold text-[var(--ww-element)]">Pixiv 精准找图 · {meta.name}</div>
               <div className="mt-2 flex flex-wrap gap-2">
                 {PIXIV_BTNS.map((b) => (
                   <button type="button" key={b.style} onClick={() => openPixiv(b.style)} className={`flex items-center gap-1 px-3 py-1.5 text-xs ${b.cls}`}>
@@ -235,7 +243,7 @@ export function ArtGalleryModal() {
                     if (e.key === 'Enter') void handleImportPixiv()
                   }}
                   placeholder="https://www.pixiv.net/artworks/123456789 或 123456789"
-                  className="ww-num min-w-0 flex-1 rounded-md border border-white/10 bg-[var(--ww-ink-0)]/80 px-2.5 py-1.5 text-[var(--ww-paper)] outline-none focus:border-[var(--ww-element)]"
+                  className="ww-num min-w-0 flex-1 rounded-md border border-[var(--ww-panel-border)] bg-[var(--ww-ink-0)]/80 px-2.5 py-1.5 text-[var(--ww-paper)] outline-none focus:border-[var(--ww-element)]"
                 />
                 <button
                   type="button"
@@ -257,7 +265,7 @@ export function ArtGalleryModal() {
               <button
                 type="button"
                 onClick={() => void pickLocalCharacterArt({ resonatorId: meta.id, slot })}
-                className="ww-btn ww-btn--ghost flex shrink-0 items-center gap-1.5 border-[rgba(var(--ww-element-rgb),0.4)] px-3 py-1.5 font-semibold text-[var(--ww-jade)]"
+                className="ww-btn ww-btn--ghost flex shrink-0 items-center gap-1.5 border-[rgba(var(--ww-element-rgb),0.4)] px-3 py-1.5 font-semibold text-[var(--solis-secondary)]"
               >
                 <FolderOpen className="h-3.5 w-3.5" /> 选择图片
               </button>
@@ -271,7 +279,7 @@ export function ArtGalleryModal() {
                 <button
                   type="button"
                   onClick={() => void clearResonatorArt(meta.id, slot)}
-                  className="ww-btn ww-btn--ghost flex items-center gap-1 border-rose-500/40 px-3 py-1.5 text-rose-300 hover:bg-rose-500/10"
+                  className="ww-btn ww-btn--ghost flex items-center gap-1 border-rose-500/40 px-3 py-1.5 text-[var(--ww-seal-text)] hover:bg-rose-500/10"
                 >
                   <Trash2 className="h-3.5 w-3.5" /> 恢复内置{slot === 'splash' ? '立绘' : '头像'}
                 </button>

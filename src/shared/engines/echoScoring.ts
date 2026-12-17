@@ -16,6 +16,8 @@ const MAX_TIERS = Float64Array.from(SUBSTAT_KEYS, (k) => SUBSTAT_META[k].tiers[S
 
 const clampW = (w: number | undefined): number =>
   typeof w === 'number' && Number.isFinite(w) ? (w <= 0 ? 0 : w >= 1.5 ? 1.5 : w) : 0
+const finiteNum = (v: number | undefined, fallback = 0): number =>
+  typeof v === 'number' && Number.isFinite(v) ? v : fallback
 const r1 = (v: number): number => { const x = Math.round(v * 10) / 10; return x === 0 ? 0 : x }
 const r2 = (v: number): number => { const x = Math.round(v * 100) / 100; return x === 0 ? 0 : x }
 
@@ -101,7 +103,7 @@ export function evaluateSubstat(sub: EchoSubstat, weights: EchoWeightConfig): Su
 
 export function scoreEchoItem(echo: EchoItem, weights: EchoWeightConfig): EchoItemScore {
   syncCatalogCache()
-  const subs = echo.substats
+  const subs = Array.isArray(echo?.substats) ? echo.substats : []
   const substatDetails = new Array<SubstatEvaluation>(subs.length)
   let rawSum = 0, effectiveSubstatCount = 0
   for (let i = 0; i < subs.length; i++) {
@@ -157,24 +159,26 @@ function buildReport(
   equipped: (EchoItem | null)[], slotScores: (EchoItemScore | null)[]
 ): BuildScoreReport {
   let scoreSum = 0, totalCost = 0
-  const setCounts = new Map<string, number>()
+  const presentEquipped: EchoItem[] = []
   const wm = getWeaponByName(build.weaponName)
-  let cr = meta.baseCritRate + (build.weaponCritRateBonus ?? (wm?.substatKey === 'crit_rate' ? wm.substatValue : 0)) + (build.setCritRateBonus ?? 0)
-  let cd = meta.baseCritDmg + (build.weaponCritDmgBonus ?? (wm?.substatKey === 'crit_dmg' ? wm.substatValue : 0))
-  let er = 100 + (build.weaponErBonus ?? (wm?.substatKey === 'energy_regen' ? wm.substatValue : 0))
+  let cr = finiteNum(meta.baseCritRate, 5) + finiteNum(build.weaponCritRateBonus, wm?.substatKey === 'crit_rate' ? wm.substatValue : 0) + finiteNum(build.setCritRateBonus, 0)
+  let cd = finiteNum(meta.baseCritDmg, 150) + finiteNum(build.weaponCritDmgBonus, wm?.substatKey === 'crit_dmg' ? wm.substatValue : 0)
+  let er = 100 + finiteNum(build.weaponErBonus, wm?.substatKey === 'energy_regen' ? wm.substatValue : 0)
 
   for (let i = 0; i < equipped.length; i++) {
     const e = equipped[i]
     if (!e) continue
+    presentEquipped.push(e)
     scoreSum += slotScores[i]?.score ?? 0
-    totalCost += e.cost
-    setCounts.set(e.sonataSet, (setCounts.get(e.sonataSet) ?? 0) + 1)
-    if (e.mainStatKey === 'crit_rate') cr += e.mainStatValue
-    else if (e.mainStatKey === 'crit_dmg') cd += e.mainStatValue
-    else if (e.mainStatKey === 'energy_regen') er += e.mainStatValue
-    for (let j = 0; j < e.substats.length; j++) {
-      const s = e.substats[j]
-      if (!Number.isFinite(s.value)) continue
+    if (Number.isFinite(e.cost) && e.cost > 0) totalCost += e.cost
+    const mv = Number.isFinite(e.mainStatValue) ? e.mainStatValue : 0
+    if (e.mainStatKey === 'crit_rate') cr += mv
+    else if (e.mainStatKey === 'crit_dmg') cd += mv
+    else if (e.mainStatKey === 'energy_regen') er += mv
+    const subs = Array.isArray(e.substats) ? e.substats : []
+    for (let j = 0; j < subs.length; j++) {
+      const s = subs[j]
+      if (!s || !Number.isFinite(s.value)) continue
       if (s.key === 'crit_rate') cr += s.value
       else if (s.key === 'crit_dmg') cd += s.value
       else if (s.key === 'energy_regen') er += s.value
@@ -186,9 +190,7 @@ function buildReport(
   const { grade, title: gradeTitle } = gradeBuildTotal(totalScore)
   const totalCritRate = r1(cr), totalCritDmg = r1(cd), totalEnergyRegen = r1(er)
 
-  const activeSets = Array.from(setCounts.entries())
-    .sort((a, b) => b[1] - a[1])
-    .map(([name, count]) => ({ name, count, bonus: (count >= 5 ? '5pc' : count >= 2 ? '2pc' : 'none') as '5pc' | '2pc' | 'none' }))
+  const activeSets = computeDistinctActiveSets(presentEquipped)
 
   const diagnostics: DiagnosticWarning[] = []
   if (totalCritRate > 100) {
@@ -270,7 +272,7 @@ export function rankAccountTopEchoes(
   let minPos = 0, minScore = Infinity
 
   for (let ei = 0; ei < inventory.length; ei++) {
-    const subs = inventory[ei].substats
+    const subs = Array.isArray(inventory[ei]?.substats) ? inventory[ei].substats : []
     let m = 0
     for (let s = 0; s < subs.length && m < 16; s++) {
       const kIdx = KEY_IDX[subs[s].key]
@@ -381,7 +383,7 @@ export function computeDistinctActiveSets(
       const count = names.size
       return { name, count, bonus: (count >= 5 ? '5pc' : count >= 2 ? '2pc' : 'none') as '5pc' | '2pc' | 'none' }
     })
-    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+    .sort((a, b) => b.count - a.count || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
 }
 
 function evalSetBonus10FromActive(
@@ -419,9 +421,9 @@ export function computeExpectedDpsIndex(
   const elemDmgKey = `${meta.element}_dmg`
   const flatDivisor = meta.scalingStat === 'hp' ? 150 : meta.scalingStat === 'def' ? 12 : 9
 
-  let cr = meta.baseCritRate + (wm?.substatKey === 'crit_rate' ? wm.substatValue : 0)
-  let cd = meta.baseCritDmg + (wm?.substatKey === 'crit_dmg' ? wm.substatValue : 0)
-  let scalePct = wm?.substatKey === scalePctKey ? wm.substatValue : 0
+  let cr = finiteNum(meta.baseCritRate, 5) + (wm?.substatKey === 'crit_rate' ? finiteNum(wm.substatValue, 0) : 0)
+  let cd = finiteNum(meta.baseCritDmg, 150) + (wm?.substatKey === 'crit_dmg' ? finiteNum(wm.substatValue, 0) : 0)
+  let scalePct = wm?.substatKey === scalePctKey ? finiteNum(wm.substatValue, 0) : 0
   let dmgBonus = 0
 
   for (let i = 0; i < echoes.length; i++) {
@@ -432,9 +434,10 @@ export function computeExpectedDpsIndex(
     else if (e.mainStatKey === 'crit_dmg') cd += mv
     else if (e.mainStatKey === scalePctKey) scalePct += mv
     else if (e.mainStatKey === elemDmgKey) dmgBonus += mv
-    for (let j = 0; j < e.substats.length; j++) {
-      const s = e.substats[j]
-      if (!Number.isFinite(s.value) || s.value <= 0) continue
+    const subs = Array.isArray(e.substats) ? e.substats : []
+    for (let j = 0; j < subs.length; j++) {
+      const s = subs[j]
+      if (!s || !Number.isFinite(s.value) || s.value <= 0) continue
       if (s.key === 'crit_rate') cr += s.value
       else if (s.key === 'crit_dmg') cd += s.value
       else if (s.key === scalePctKey) scalePct += s.value
@@ -443,7 +446,8 @@ export function computeExpectedDpsIndex(
     }
   }
 
-  const recSetNames = new Set(preferredSet ? [preferredSet] : meta.recommendedSets)
+  const trimmedPref = preferredSet?.trim()
+  const recSetNames = new Set(trimmedPref ? [trimmedPref] : meta.recommendedSets)
   const activeSets = computeDistinctActiveSets(echoes)
   const setBonus10 = evalSetBonus10FromActive(activeSets, recSetNames)
   if (setBonus10 >= SET_BONUS_REC_5PC_10) dmgBonus += 30
@@ -490,11 +494,13 @@ export function solveOptimalEchoLoadout(
   const currentDpsIndex = computeExpectedDpsIndex(meta, curEquipped, options?.weaponName, options?.preferredSet)
 
   if (inventory.length === 0 || maxCost === 0) {
+    const optDps = computeExpectedDpsIndex(meta, [], options?.weaponName, options?.preferredSet)
     return {
       resonatorId: meta.id, selectedEchoes: [], selectedIds: [], totalCost: 0, activeSets: [],
       setBonusScore: 0, currentScore, optimalScore: 0, scoreDelta: r1(-currentScore),
-      currentDpsIndex, optimalDpsIndex: computeExpectedDpsIndex(meta, [], options?.weaponName, options?.preferredSet),
-      dpsGainPct: 0, computeTimeMs: r2(performance.now() - t0)
+      currentDpsIndex, optimalDpsIndex: optDps,
+      dpsGainPct: currentDpsIndex > 0 ? r1(((optDps - currentDpsIndex) / currentDpsIndex) * 100) : 0,
+      computeTimeMs: r2(performance.now() - t0)
     }
   }
 
@@ -513,21 +519,24 @@ export function solveOptimalEchoLoadout(
 
   for (let i = 0; i < inventory.length; i++) {
     const e = inventory[i]
-    if (!e || e.cost <= 0 || e.cost > maxCost) continue
+    const cost = e && Number.isInteger(e.cost) ? e.cost : 0
+    if (cost <= 0 || cost > maxCost) continue
     if (!allowOthers && e.equippedBy && e.equippedBy !== meta.id) continue
-    const subs = e.substats
+    const subs = Array.isArray(e.substats) ? e.substats : []
     let rawSum = 0
     for (let s = 0; s < subs.length; s++) {
-      const kIdx = KEY_IDX[subs[s].key]
+      const sub = subs[s]
+      if (!sub) continue
+      const kIdx = KEY_IDX[sub.key]
       if (kIdx === undefined) continue
       const w = wVec[kIdx]
       if (w === 0) continue
-      const v = subs[s].value, maxT = MAX_TIERS[kIdx]
+      const v = sub.value, maxT = MAX_TIERS[kIdx]
       const ratio = Number.isFinite(v) && maxT > 0 ? (v <= 0 ? 0 : v / maxT >= 1.05 ? 1.05 : v / maxT) : 0
       rawSum += r2(ratio * w * SUBSTAT_SCORE_UNIT)
     }
     const s10 = Math.round(r1(rawSum) * 10)
-    const sonata = e.sonataSet || ''
+    const sonata = typeof e.sonataSet === 'string' ? e.sonataSet : ''
     let setId = setNameToId.get(sonata)
     let nameMap: Map<string, number>
     if (setId === undefined) {
@@ -539,10 +548,10 @@ export function solveOptimalEchoLoadout(
     } else {
       nameMap = setNameMaps[setId]
     }
-    const normN = normEchoName(e.name) || `__unnamed_${e.id}`
+    const normN = normEchoName(typeof e.name === 'string' ? e.name : '') || `__unnamed_${e.id}`
     let nameId = nameMap.get(normN)
     if (nameId === undefined) { nameId = nextNameId++; nameMap.set(normN, nameId) }
-    allScored.push({ echo: e, cost: e.cost, s10, setId, nameId, isRec: setIsRec[setId] })
+    allScored.push({ echo: e, cost, s10, setId, nameId, isRec: setIsRec[setId] })
   }
 
   if (allScored.length === 0) {

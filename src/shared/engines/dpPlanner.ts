@@ -21,8 +21,8 @@ for (let p = 0; p < 80; p++) {
 }
 const EXPECTED_M = 0.5 * EXPECTED_F[0]
 
-// Algebraic kernel cache: KERNEL_CACHE[a*8 + b] = exact PMF of (F0^a * M^b), a in 0..11, b in 0..7
-const KERNEL_CACHE: (Float64Array | undefined)[] = new Array(96)
+// Algebraic kernel cache: KERNEL_CACHE[a*8 + b] = exact PMF of (F0^a * M^b), a in 0..19, b in 0..7
+const KERNEL_CACHE: (Float64Array | undefined)[] = new Array(160)
 KERNEL_CACHE[0] = Float64Array.of(1)
 
 function convolveInto(a: Float64Array, lenA: number, b: Float64Array, lenB: number, out: Float64Array): number {
@@ -144,8 +144,10 @@ function getDistribution(c: number, w: number, g: boolean, pc: number, pw: numbe
   return dist
 }
 
-const nonNegInt = (v: number): number => (Number.isFinite(v) && v > 0 ? Math.floor(v) : 0)
-const nonNegNum = (v: number): number => (Number.isFinite(v) && v > 0 ? v : 0)
+const MAX_FINITE_NUM = 1e12
+const MAX_FINITE_INT = 1e9
+const nonNegInt = (v: number): number => (Number.isFinite(v) && v > 0 ? Math.min(MAX_FINITE_INT, Math.floor(v)) : 0)
+const nonNegNum = (v: number): number => (Number.isFinite(v) && v > 0 ? Math.min(MAX_FINITE_NUM, v) : 0)
 
 export function computeExactDPPlanner(input: PlannerInput): PlannerDPResult {
   const t0 = performance.now()

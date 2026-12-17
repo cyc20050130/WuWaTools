@@ -206,10 +206,13 @@ fn match_in_entries(entries: &[CatalogEntry], role_name: &str) -> Option<Catalog
 }
 
 fn atomic_write_file(dest: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent)?;
     }
-    let tmp = dest.with_extension("json.tmp");
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = dest.with_extension(format!("json.{}.{}.tmp", std::process::id(), seq));
     fs::write(&tmp, bytes)?;
     if let Err(err) = fs::rename(&tmp, dest) {
         let _ = fs::remove_file(dest);
@@ -292,7 +295,8 @@ impl CatalogStore {
     /// Fetches, validates, atomically persists, and hot-reloads a catalog JSON from `url`.
     /// Intended for `sync_remote` (after HTTPS enforcement) and deterministic local HTTP mock tests.
     pub async fn sync_remote_from_url_unchecked(&self, http: &HttpClients, url: &str) -> RemoteCatalogSyncResult {
-        let client = if url.starts_with("http://127.0.0.1") || url.starts_with("http://localhost") {
+        let is_loopback = url.starts_with("http://127.0.0.1") || url.starts_with("http://localhost");
+        let client = if is_loopback {
             http.direct_client()
         } else {
             http.proxy_client()
@@ -316,6 +320,10 @@ impl CatalogStore {
                 return RemoteCatalogSyncResult::err(msg);
             }
         };
+
+        if !is_loopback && !resp.url().scheme().eq_ignore_ascii_case("https") {
+            return RemoteCatalogSyncResult::err("远程目录重定向降级为非 HTTPS 链接，已拒绝加载。");
+        }
 
         if !resp.status().is_success() {
             return RemoteCatalogSyncResult::err(format!(

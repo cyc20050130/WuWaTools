@@ -83,12 +83,12 @@ export function ImportHubModal() {
       title="唤取记录导入与快照中心"
       subtitle={
         <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px]">
-          <span className="ww-chip inline-flex items-center gap-1 border-emerald-500/35 text-emerald-300">
+          <span className="ww-chip inline-flex items-center gap-1 border-emerald-500/35 text-[var(--solis-secondary)]">
             <ShieldCheck className="h-3 w-3" /> 本地只读{readyCount > 0 ? ` · 已就绪 (${readyCount})` : ''}
           </span>
           <span
             className={`ww-chip inline-flex items-center gap-1 ${
-              clipboardWatching ? 'border-purple-400/40 text-purple-200' : 'text-[var(--ww-paper-dim)]'
+              clipboardWatching ? 'border-purple-500/45 text-[var(--ww-element)]' : 'text-[var(--ww-paper-dim)]'
             }`}
           >
             <ClipboardCheck className="h-3 w-3" /> 剪贴板监听：{clipboardWatching ? '运行中' : '关闭'}
@@ -101,9 +101,9 @@ export function ImportHubModal() {
       bodyClassName="min-h-0 flex-1 space-y-4 overflow-y-auto p-6"
     >
       {detectedClipboardUrl && (
-        <div className="flex items-center justify-between gap-3 rounded-lg border border-purple-400/40 bg-purple-500/15 px-4 py-2.5 text-xs">
-          <span className="flex items-center gap-2 font-medium text-purple-100">
-            <ClipboardCheck className="h-4 w-4 shrink-0 text-purple-300" />
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-purple-500/40 bg-purple-500/12 px-4 py-2.5 text-xs">
+          <span className="flex items-center gap-2 font-medium text-[var(--ww-paper)]">
+            <ClipboardCheck className="h-4 w-4 shrink-0 text-[var(--ww-element)]" />
             已捕获剪贴板唤取链接 · UID {detectedClipboardUrl.uid} ({detectedClipboardUrl.region === 'global' ? '国际服' : '国服'})
           </span>
           <button
@@ -124,9 +124,9 @@ export function ImportHubModal() {
         <div
           className={`flex items-center justify-between gap-2 rounded-lg border px-4 py-3 text-xs font-semibold ${
             importProgress.stage === 'error'
-              ? 'border-[rgba(200,70,58,0.5)] bg-[var(--ww-cinnabar-soft)] text-rose-200'
+              ? 'border-[rgba(200,70,58,0.5)] bg-[var(--ww-cinnabar-soft)] text-[var(--ww-seal-text)]'
               : importProgress.stage === 'done'
-                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
+                ? 'border-emerald-500/40 bg-emerald-500/10 text-[var(--solis-secondary)]'
                 : 'border-[rgba(var(--ww-element-rgb),0.4)] bg-[rgba(var(--ww-element-rgb),0.1)] text-[var(--ww-paper)]'
           }`}
         >
@@ -178,7 +178,7 @@ export function ImportHubModal() {
           </div>
         </div>
         {scanHint && (
-          <div className="mt-3 rounded-md border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+          <div className="mt-3 rounded-md border border-amber-500/40 bg-amber-500/12 px-3 py-2 text-xs text-[var(--ww-paper)]">
             {scanHint}
           </div>
         )}
@@ -187,7 +187,7 @@ export function ImportHubModal() {
             {gameInstalls.map((inst) => (
               <div
                 key={inst.logPath}
-                className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.08] bg-[var(--ww-ink-0)]/75 px-3 py-2 text-xs"
+                className="flex items-center justify-between gap-2 rounded-lg border border-[var(--ww-panel-border)] bg-[var(--ww-ink-0)]/75 px-3 py-2 text-xs"
               >
                 <div className="min-w-0">
                   <div className="ww-num truncate font-semibold text-[var(--ww-paper)]">
@@ -216,17 +216,17 @@ export function ImportHubModal() {
       <div className="ww-panel ww-panel--flat flex flex-wrap items-center justify-between gap-3 border-[rgba(200,70,58,0.3)] px-4 py-3">
         <div className="flex items-center gap-2.5">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[rgba(200,70,58,0.4)] bg-[var(--ww-cinnabar-soft)]">
-            <KeyRound className="h-4 w-4 text-[#fca5a5]" />
+            <KeyRound className="h-4 w-4 text-[var(--ww-seal-text)]" />
           </div>
           <div>
             <div className="flex items-center gap-2 text-xs font-bold text-[var(--ww-paper)]">
               <span>库街区账号登录 / 同步角色声骸面板</span>
               <span
                 className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                  kuroStatus?.hasToken ? 'bg-emerald-500/20 text-emerald-300' : 'bg-white/10 text-[var(--ww-paper-dim)]'
+                  kuroStatus?.hasToken ? 'bg-emerald-500/15 text-[var(--solis-secondary)]' : 'bg-[var(--ww-chip-bg)] text-[var(--ww-paper-dim)]'
                 }`}
               >
-                <span className={`h-1.5 w-1.5 rounded-full ${kuroStatus?.hasToken ? 'bg-emerald-400' : 'bg-[var(--ww-cinnabar)]'}`} />
+                <span className={`h-1.5 w-1.5 rounded-full ${kuroStatus?.hasToken ? 'bg-emerald-500' : 'bg-[var(--ww-cinnabar)]'}`} />
                 {kuroStatus?.hasToken ? '已绑定' : '未绑定'}
               </span>
             </div>
@@ -251,7 +251,7 @@ export function ImportHubModal() {
         <div className="ww-panel ww-panel--flat p-4">
           <div className="flex items-center justify-between">
             <span className="flex items-center gap-1.5 text-xs font-bold text-[var(--ww-paper)]">
-              <Link2 className="h-3.5 w-3.5 text-[var(--ww-jade)]" />
+              <Link2 className="h-3.5 w-3.5 text-[var(--solis-secondary)]" />
               唤取链接直连 / 云·鸣潮
             </span>
             <button
@@ -259,8 +259,8 @@ export function ImportHubModal() {
               onClick={() => void toggleClipboardWatch(!clipboardWatching)}
               className={`rounded-md px-2 py-0.5 text-[11px] font-semibold transition ${
                 clipboardWatching
-                  ? 'bg-purple-400/20 text-purple-200 ring-1 ring-purple-400/40'
-                  : 'bg-white/[0.05] text-[var(--ww-paper-dim)] hover:text-[var(--ww-paper)]'
+                  ? 'bg-purple-500/15 text-[var(--ww-element)] ring-1 ring-purple-500/40'
+                  : 'bg-[var(--ww-btn-bg)] text-[var(--ww-paper-dim)] hover:text-[var(--ww-paper)]'
               }`}
             >
               {clipboardWatching ? '监听中' : '开启剪贴板监听'}
@@ -274,7 +274,7 @@ export function ImportHubModal() {
                 if (e.key === 'Enter' && manualUrl.trim() && !isFetching) void fetchGachaByUrl(manualUrl.trim())
               }}
               placeholder="粘贴 aki-gm-resources 唤取链接..."
-              className="ww-num min-w-0 flex-1 rounded-md border border-white/10 bg-[var(--ww-ink-0)]/80 px-2.5 py-1.5 text-xs text-[var(--ww-paper)] outline-none focus:border-[var(--ww-element)]"
+              className="ww-num min-w-0 flex-1 rounded-md border border-[var(--ww-panel-border)] bg-[var(--ww-ink-0)]/80 px-2.5 py-1.5 text-xs text-[var(--ww-paper)] outline-none focus:border-[var(--ww-element)]"
             />
             <button
               type="button"
@@ -305,17 +305,22 @@ export function ImportHubModal() {
             e.preventDefault()
             setDragging(false)
             const f = e.dataTransfer.files?.[0]
-            if (f) await importGachaFromText(await f.text(), f.name)
+            if (!f) return
+            try {
+              await importGachaFromText(await f.text(), f.name)
+            } catch (err) {
+              pushToast('error', `文件读取失败：${err instanceof Error ? err.message : String(err)}`)
+            }
           }}
           className={`flex items-center justify-between gap-3 rounded-xl border-2 border-dashed p-4 transition ${
             dragging
               ? 'border-[var(--ww-element)] bg-[rgba(var(--ww-element-rgb),0.12)]'
-              : 'border-white/12 bg-[var(--ww-ink-1)]/70'
+              : 'border-[var(--ww-panel-border)] bg-[var(--ww-panel-flat-bg)]'
           }`}
         >
           <div>
             <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--ww-paper)]">
-              <Upload className="h-3.5 w-3.5 text-[var(--ww-jade)]" />
+              <Upload className="h-3.5 w-3.5 text-[var(--solis-secondary)]" />
               文件导入（拖放或选择）
             </div>
             <div className="mt-1 text-[11px] text-[var(--ww-paper-dim)]">支持 WWGF · UIGF v4 · JSON · CSV</div>
@@ -323,7 +328,7 @@ export function ImportHubModal() {
           <button
             type="button"
             onClick={() => void openImportFileDialog()}
-            className="ww-btn ww-btn--ghost shrink-0 border-emerald-400/40 px-3 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/15"
+            className="ww-btn ww-btn--ghost shrink-0 border-emerald-500/45 px-3 py-1.5 text-xs font-semibold text-[var(--solis-secondary)] hover:bg-emerald-500/15"
           >
             选择文件
           </button>
@@ -356,7 +361,7 @@ export function ImportHubModal() {
             snapshots.map((snap) => (
               <div
                 key={snap.id}
-                className="flex items-center justify-between rounded-lg border border-white/[0.07] bg-[var(--ww-ink-0)]/70 px-3 py-2 text-xs"
+                className="flex items-center justify-between rounded-lg border border-[var(--ww-panel-border)] bg-[var(--ww-ink-0)]/70 px-3 py-2 text-xs"
               >
                 <div className="min-w-0 pr-2">
                   <div className="truncate font-semibold text-[var(--ww-paper)]">{snap.reason}</div>

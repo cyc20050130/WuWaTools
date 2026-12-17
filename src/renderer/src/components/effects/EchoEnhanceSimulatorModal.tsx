@@ -75,22 +75,25 @@ function TuneReactorCanvas({ pulseTrigger, isJackpot, level }: { pulseTrigger: n
     let dispLv = lvRef.current
     let last = performance.now()
     let raf = 0
+    let disposed = false
+
+    const isReduced = () =>
+      document.documentElement.getAttribute('data-motion') === 'reduced' ||
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 
     const draw = (now: number) => {
-      if (document.hidden) {
-        last = now
-        raf = requestAnimationFrame(draw)
-        return
-      }
-      const dt = Math.min((now - last) / 16.6667, 2.5)
+      raf = 0
+      if (disposed || document.hidden) return
+      const reduced = isReduced()
+      const dt = reduced ? 1 : Math.min((now - last) / 16.6667, 2.5)
       last = now
-      dispLv += (lvRef.current - dispLv) * Math.min(1, 0.14 * dt)
+      dispLv = reduced ? lvRef.current : dispLv + (lvRef.current - dispLv) * Math.min(1, 0.14 * dt)
       if (Math.abs(lvRef.current - dispLv) < 0.02) dispLv = lvRef.current
 
       const p = Math.max(0, Math.min(1, dispLv / 25))
       const max = p >= 0.98
-      angle += (0.0085 + p * 0.011) * dt
-      const br = 0.5 + 0.5 * Math.sin(now * 0.0024)
+      if (!reduced) angle += (0.0085 + p * 0.011) * dt
+      const br = reduced ? 0.5 : 0.5 + 0.5 * Math.sin(now * 0.0024)
       ctx.clearRect(0, 0, 280, 280)
 
       const g = ctx.createRadialGradient(140, 140, 12, 140, 140, 98)
@@ -199,10 +202,28 @@ function TuneReactorCanvas({ pulseTrigger, isJackpot, level }: { pulseTrigger: n
         }
         ctx.restore()
       }
-      raf = requestAnimationFrame(draw)
+      if (!disposed && !document.hidden) raf = requestAnimationFrame(draw)
     }
-    raf = requestAnimationFrame(draw)
-    return () => cancelAnimationFrame(raf)
+
+    const onVis = () => {
+      if (document.hidden) {
+        if (raf) {
+          cancelAnimationFrame(raf)
+          raf = 0
+        }
+      } else if (!disposed && !raf) {
+        last = performance.now()
+        raf = requestAnimationFrame(draw)
+      }
+    }
+
+    document.addEventListener('visibilitychange', onVis)
+    if (!document.hidden) raf = requestAnimationFrame(draw)
+    return () => {
+      disposed = true
+      if (raf) cancelAnimationFrame(raf)
+      document.removeEventListener('visibilitychange', onVis)
+    }
   }, [])
 
   return <canvas ref={canvasRef} className="h-[280px] w-[280px]" />
@@ -225,6 +246,11 @@ export function EchoEnhanceSimulatorModal({
   const [banner, setBanner] = useState<{ text: string; isJackpot: boolean } | null>(null)
   const [tuners, setTuners] = useState(0)
   const [simCount, setSimCount] = useState(1)
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    if (open && level === 0 && defaultSet) setSonataSet(defaultSet)
+  }, [open, defaultSet, level])
 
   const mainStatValue = useMemo(() => {
     const f = MAIN_OPTS.find(([k]) => k === mainStatKey)
@@ -323,10 +349,10 @@ export function EchoEnhanceSimulatorModal({
               disabled={level > 0}
               value={cost}
               onChange={(e) => setCost(Number(e.target.value) as EchoCost)}
-              className="rounded-md border border-white/10 bg-[var(--ww-ink-0)]/85 px-2 py-1 text-[var(--ww-paper)] disabled:opacity-50"
+              className="rounded-md border border-[var(--ww-panel-border)] bg-[var(--ww-ink-0)]/85 px-2 py-1 text-[var(--ww-paper)] disabled:opacity-50"
             >
               {[4, 3, 1].map((c) => (
-                <option key={c} value={c}>
+                <option key={c} value={c} className="bg-[var(--ww-ink-1)] text-[var(--ww-paper)]">
                   COST {c}
                 </option>
               ))}
@@ -335,15 +361,15 @@ export function EchoEnhanceSimulatorModal({
               disabled={level > 0}
               value={mainStatKey}
               onChange={(e) => setMainStatKey(e.target.value as MainStatKey)}
-              className="col-span-2 rounded-md border border-white/10 bg-[var(--ww-ink-0)]/85 px-2 py-1 text-[var(--ww-paper)] disabled:opacity-50"
+              className="col-span-2 rounded-md border border-[var(--ww-panel-border)] bg-[var(--ww-ink-0)]/85 px-2 py-1 text-[var(--ww-paper)] disabled:opacity-50"
             >
               {MAIN_OPTS.map(([k]) => (
-                <option key={k} value={k}>
+                <option key={k} value={k} className="bg-[var(--ww-ink-1)] text-[var(--ww-paper)]">
                   主词条：{MAIN_STAT_LABELS[k]}
                 </option>
               ))}
             </select>
-            <div className="col-span-3 flex items-center gap-2 rounded-md border border-white/10 bg-[var(--ww-ink-0)]/85 px-2 py-1">
+            <div className="col-span-3 flex items-center gap-2 rounded-md border border-[var(--ww-panel-border)] bg-[var(--ww-ink-0)]/85 px-2 py-1">
               <SonataIcon name={sonataSet} size={18} className="shrink-0" />
               <select
                 disabled={level > 0}
@@ -352,7 +378,7 @@ export function EchoEnhanceSimulatorModal({
                 className="min-w-0 flex-1 bg-transparent text-[var(--ww-paper)] outline-none disabled:opacity-50"
               >
                 {SONATA_SETS.map((s) => (
-                  <option key={s} value={s} className="bg-[#0c1016]">
+                  <option key={s} value={s} className="bg-[var(--ww-ink-1)] text-[var(--ww-paper)]">
                     合鸣套装：{s}
                   </option>
                 ))}
@@ -408,7 +434,7 @@ export function EchoEnhanceSimulatorModal({
                   return (
                     <div
                       key={slotIdx}
-                      className="flex h-12 items-center justify-between rounded-lg border border-dashed border-white/10 bg-[var(--ww-ink-0)]/45 px-3.5 text-xs text-[var(--ww-paper-faint)]"
+                      className="flex h-12 items-center justify-between rounded-lg border border-dashed border-[var(--ww-panel-border)] bg-[var(--ww-ink-0)]/45 px-3.5 text-xs text-[var(--ww-paper-faint)]"
                     >
                       <span>副词条槽位 0{slotIdx + 1} · 未调谐</span>
                       <span className="ww-num">+{(slotIdx + 1) * 5} 解锁</span>
@@ -426,7 +452,7 @@ export function EchoEnhanceSimulatorModal({
                         ? 'border-[rgba(232,199,123,0.65)] bg-[rgba(232,199,123,0.12)]'
                         : isHigh && d.weight >= 0.6
                           ? 'border-[rgba(94,234,212,0.45)] bg-[rgba(94,234,212,0.08)]'
-                          : 'border-white/[0.08] bg-[var(--ww-ink-1)]/75'
+                          : 'border-[var(--ww-panel-border)] bg-[var(--ww-ink-1)]/75'
                     }`}
                   >
                     <div className="flex items-center justify-between">
@@ -435,7 +461,7 @@ export function EchoEnhanceSimulatorModal({
                         {d.tierLabel === '满档' ? (
                           <CinnabarSeal>满档 T{d.tierIndex + 1}/{d.tierCount}</CinnabarSeal>
                         ) : (
-                          <span className="ww-num rounded bg-white/10 px-1.5 py-0.5 text-[10px]">
+                          <span className="ww-num rounded bg-[var(--ww-chip-bg)] px-1.5 py-0.5 text-[10px] text-[var(--ww-paper-dim)]">
                             {d.tierLabel} T{d.tierIndex + 1}/{d.tierCount}
                           </span>
                         )}
@@ -448,7 +474,7 @@ export function EchoEnhanceSimulatorModal({
                         <span className="w-12 text-right font-bold text-[var(--ww-element)]">+{d.score.toFixed(1)}</span>
                       </div>
                     </div>
-                    <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                    <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--ww-panel-border)]">
                       <motion.div
                         initial={{ width: 0 }}
                         animate={{ width: `${Math.max(14, d.tierPercent)}%` }}
@@ -495,15 +521,21 @@ export function EchoEnhanceSimulatorModal({
               </div>
               <button
                 type="button"
-                disabled={substats.length === 0}
+                disabled={substats.length === 0 || saving}
                 onClick={async () => {
-                  await onSaveToInventory({
-                    ...previewEcho,
-                    id: `sim_${Date.now()}_${Math.floor(Math.random() * 999)}`
-                  })
-                  onClose()
+                  if (saving) return
+                  setSaving(true)
+                  try {
+                    await onSaveToInventory({
+                      ...previewEcho,
+                      id: `sim_${Date.now()}_${Math.floor(Math.random() * 999)}`
+                    })
+                    onClose()
+                  } finally {
+                    setSaving(false)
+                  }
                 }}
-                className="ww-btn ww-btn--ghost flex items-center gap-1.5 border-[rgba(94,234,212,0.5)] bg-teal-500/15 px-3.5 py-2 text-xs font-bold text-teal-200 hover:bg-teal-500/25 disabled:opacity-40"
+                className="ww-btn ww-btn--ghost flex items-center gap-1.5 border-[rgba(94,234,212,0.5)] bg-teal-500/15 px-3.5 py-2 text-xs font-bold text-[var(--solis-secondary)] hover:bg-teal-500/25 disabled:opacity-40"
               >
                 <Save className="h-3.5 w-3.5" /> 收入仓库 / 试穿对比
               </button>

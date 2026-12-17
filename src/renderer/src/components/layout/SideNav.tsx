@@ -65,9 +65,15 @@ export function SideNav() {
   })
   const [uidMenuOpen, setUidMenuOpen] = useState(false)
   const [creatingUid, setCreatingUid] = useState(false)
+  const [submittingUid, setSubmittingUid] = useState(false)
   const [newUid, setNewUid] = useState('')
   const [newLabel, setNewLabel] = useState('')
   const [newRegion, setNewRegion] = useState<'cn' | 'global'>('cn')
+
+  const closeUidMenu = () => {
+    setUidMenuOpen(false)
+    setCreatingUid(false)
+  }
 
   const isReduced = appearance.motionQuality === 'reduced'
 
@@ -86,19 +92,27 @@ export function SideNav() {
   useEffect(() => {
     if (!uidMenuOpen) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setUidMenuOpen(false)
+      if (e.key === 'Escape') {
+        setUidMenuOpen(false)
+        setCreatingUid(false)
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [uidMenuOpen])
 
   const handleCreate = async () => {
-    if (!newUid.trim()) return
-    await createProfile({ uid: newUid.trim(), label: newLabel.trim(), region: newRegion })
-    setNewUid('')
-    setNewLabel('')
-    setCreatingUid(false)
-    setUidMenuOpen(false)
+    if (!newUid.trim() || submittingUid) return
+    setSubmittingUid(true)
+    try {
+      await createProfile({ uid: newUid.trim(), label: newLabel.trim(), region: newRegion })
+      setNewUid('')
+      setNewLabel('')
+      setCreatingUid(false)
+      setUidMenuOpen(false)
+    } finally {
+      setSubmittingUid(false)
+    }
   }
 
   const uidDisplay = activeProfile
@@ -110,7 +124,7 @@ export function SideNav() {
       initial={false}
       animate={{ width: collapsed ? 72 : 212 }}
       transition={isReduced ? { duration: 0.05 } : SOLIS_SPRINGS.snappy}
-      className="relative z-30 flex h-full shrink-0 flex-col justify-between border-r border-[var(--ww-panel-border)] bg-[var(--ww-panel-flat-bg)] select-none"
+      className="relative z-30 flex h-full shrink-0 flex-col justify-between overflow-hidden border-r border-[var(--ww-panel-border)] bg-[var(--ww-panel-flat-bg)] select-none"
     >
       {/* Top highlight hairline */}
       <span
@@ -123,9 +137,9 @@ export function SideNav() {
         {/* Brand seal header */}
         <div
           data-tauri-drag-region
-          className={`solis-drag-region flex h-[54px] shrink-0 items-center ${collapsed ? 'justify-center px-2' : 'justify-between px-3.5'}`}
+          className={`solis-drag-region flex h-[54px] shrink-0 items-center ${collapsed ? 'justify-center px-2' : 'justify-between gap-1.5 px-3'}`}
         >
-          <div data-tauri-drag-region className="flex min-w-0 items-center gap-2.5">
+          <div data-tauri-drag-region className="flex min-w-0 items-center gap-2">
             <div className="relative shrink-0">
               <img
                 src="./app-icon.png"
@@ -139,12 +153,12 @@ export function SideNav() {
               />
             </div>
             {!collapsed && (
-              <div data-tauri-drag-region className="min-w-0">
-                <div className="flex items-center gap-1.5">
-                  <span data-tauri-drag-region className="ww-title truncate text-sm font-bold text-[var(--ww-paper)]">
-                    {t('brand.title')}
-                  </span>
-                  <CinnabarSeal className="shrink-0">{t('nav.sealTag')}</CinnabarSeal>
+              <div data-tauri-drag-region className="min-w-0 flex-1">
+                <span data-tauri-drag-region className="ww-title block whitespace-nowrap text-[13px] font-bold leading-tight text-[var(--ww-paper)]">
+                  {t('brand.title')}
+                </span>
+                <div className="mt-0.5 flex items-center">
+                  <CinnabarSeal className="text-[9px] leading-none">{t('nav.sealTag')}</CinnabarSeal>
                 </div>
               </div>
             )}
@@ -253,7 +267,7 @@ export function SideNav() {
           type="button"
           onClick={() => setUidMenuOpen((v) => !v)}
           title={`${t('nav.uidManager')}: ${uidDisplay}`}
-          className={`group flex w-full items-center rounded-lg border border-white/[0.08] bg-white/[0.03] transition hover:border-[rgba(var(--ww-element-rgb),0.45)] hover:bg-white/[0.06] ${
+          className={`group flex w-full items-center rounded-lg border border-[var(--ww-panel-border)] bg-[var(--ww-btn-bg)] transition hover:border-[rgba(var(--ww-element-rgb),0.45)] hover:bg-[var(--ww-btn-hover-bg)] ${
             collapsed ? 'h-9 justify-center px-0' : 'justify-between px-2.5 py-2'
           }`}
         >
@@ -262,7 +276,7 @@ export function SideNav() {
               <User className="h-3 w-3" />
               <span
                 className={`absolute -right-0.5 -top-0.5 h-1.5 w-1.5 rounded-full ${
-                  activeProfile ? 'bg-[var(--ww-jade)]' : 'bg-[var(--ww-cinnabar)]'
+                  activeProfile ? 'bg-[var(--solis-secondary)]' : 'bg-[var(--ww-cinnabar)]'
                 }`}
               />
             </span>
@@ -288,17 +302,17 @@ export function SideNav() {
             collapsed ? 'h-9 justify-center px-0' : 'justify-between px-2.5 py-2'
           } ${
             kuroStatus?.hasToken
-              ? 'border-emerald-500/30 bg-emerald-500/[0.08] text-[var(--ww-paper)] hover:border-emerald-400/55 hover:bg-emerald-500/[0.14]'
+              ? 'border-emerald-500/35 bg-emerald-500/[0.1] text-[var(--ww-paper)] hover:border-emerald-500/60 hover:bg-emerald-500/[0.16]'
               : 'border-[rgba(200,70,58,0.5)] bg-[var(--ww-cinnabar-soft)] text-[var(--ww-paper)] hover:border-[var(--ww-cinnabar)] hover:brightness-110'
           }`}
         >
           <span className="flex min-w-0 items-center gap-2">
             <span className="relative flex shrink-0 items-center justify-center">
-              <Link2 className={`h-4 w-4 ${kuroStatus?.hasToken ? 'text-emerald-400' : 'text-[var(--ww-cinnabar)]'}`} />
+              <Link2 className={`h-4 w-4 ${kuroStatus?.hasToken ? 'text-emerald-500' : 'text-[var(--ww-cinnabar)]'}`} />
               <span
                 className={`absolute -right-1 -top-1 h-2 w-2 rounded-full ${
                   kuroStatus?.hasToken
-                    ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]'
+                    ? 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.85)]'
                     : 'bg-[var(--ww-cinnabar)] shadow-[0_0_8px_rgba(200,70,58,0.9)]'
                 }`}
               />
@@ -309,8 +323,8 @@ export function SideNav() {
             <span
               className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
                 kuroStatus?.hasToken
-                  ? 'bg-emerald-500/15 text-emerald-300'
-                  : 'bg-[rgba(200,70,58,0.28)] text-[#fca5a5]'
+                  ? 'bg-emerald-500/15 text-[var(--solis-secondary)]'
+                  : 'bg-[rgba(200,70,58,0.22)] text-[var(--ww-seal-text)]'
               }`}
             >
               {kuroStatus?.hasToken ? 'ON' : 'LINK'}
@@ -369,11 +383,12 @@ export function SideNav() {
           <AnimatePresence>
             {uidMenuOpen && (
               <motion.div
+                data-ww-overlay="true"
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 transition={{ duration: isReduced ? 0.05 : 0.16 }}
-                onClick={() => setUidMenuOpen(false)}
+                onClick={closeUidMenu}
                 className="fixed inset-0 z-[200] bg-black/50 backdrop-blur-[2px]"
               >
                 <motion.div
@@ -382,8 +397,8 @@ export function SideNav() {
                   exit={isReduced ? { opacity: 0 } : { opacity: 0, x: -8, y: 4, scale: 0.97 }}
                   transition={isReduced ? { duration: 0.05 } : SOLIS_SPRINGS.snappy}
                   onClick={(e) => e.stopPropagation()}
-                  style={{ left: collapsed ? 84 : 224 }}
-                  className="ww-panel ww-panel--hero ww-ticks fixed bottom-4 w-80 p-4 shadow-2xl"
+                  style={{ left: `max(12px, min(${collapsed ? 84 : 224}px, calc(100vw - 332px)))` }}
+                  className="ww-panel ww-panel--hero ww-ticks fixed bottom-4 max-h-[calc(100vh-32px)] w-80 max-w-[calc(100vw-24px)] overflow-y-auto p-4 shadow-2xl"
                 >
                   <div className="mb-2.5 flex items-center justify-between gap-2 text-xs">
                     <div className="flex items-center gap-2">
@@ -418,20 +433,20 @@ export function SideNav() {
                         e.preventDefault()
                         void handleCreate()
                       }}
-                      className="mb-3 space-y-2 rounded-lg border border-white/[0.08] bg-[var(--ww-ink-0)]/75 p-3"
+                      className="mb-3 space-y-2 rounded-lg border border-[var(--ww-panel-border)] bg-[var(--ww-ink-0)]/75 p-3"
                     >
                       <input
                         autoFocus
                         value={newUid}
                         onChange={(e) => setNewUid(e.target.value)}
                         placeholder={t('nav.uidPlaceholder')}
-                        className="ww-num w-full rounded-md border border-white/10 bg-[var(--ww-ink-1)] px-2.5 py-2 text-xs text-[var(--ww-paper)] outline-none focus:border-[var(--ww-element)]"
+                        className="ww-num w-full rounded-md border border-[var(--ww-panel-border)] bg-[var(--ww-ink-1)] px-2.5 py-2 text-xs text-[var(--ww-paper)] outline-none focus:border-[var(--ww-element)]"
                       />
                       <input
                         value={newLabel}
                         onChange={(e) => setNewLabel(e.target.value)}
                         placeholder={t('nav.labelPlaceholder')}
-                        className="w-full rounded-md border border-white/10 bg-[var(--ww-ink-1)] px-2.5 py-2 text-xs text-[var(--ww-paper)] outline-none focus:border-[var(--ww-element)]"
+                        className="w-full rounded-md border border-[var(--ww-panel-border)] bg-[var(--ww-ink-1)] px-2.5 py-2 text-xs text-[var(--ww-paper)] outline-none focus:border-[var(--ww-element)]"
                       />
                       <div className="flex items-center justify-between pt-1">
                         <div className="flex gap-1.5 text-[11px]">
@@ -448,7 +463,7 @@ export function SideNav() {
                               className={`rounded px-2.5 py-1 transition ${
                                 newRegion === r
                                   ? 'bg-[var(--ww-element)] font-semibold text-[var(--ww-ink-0)]'
-                                  : 'bg-white/[0.05] text-[var(--ww-paper-dim)] hover:text-[var(--ww-paper)]'
+                                  : 'bg-[var(--ww-btn-bg)] text-[var(--ww-paper-dim)] hover:text-[var(--ww-paper)]'
                               }`}
                             >
                               {label}
@@ -457,7 +472,7 @@ export function SideNav() {
                         </div>
                         <button
                           type="submit"
-                          disabled={!newUid.trim()}
+                          disabled={!newUid.trim() || submittingUid}
                           className="ww-btn ww-btn--primary px-3.5 py-1 text-xs font-semibold disabled:opacity-40"
                         >
                           {t('nav.createConfirm')}
@@ -478,14 +493,14 @@ export function SideNav() {
                             className={`group flex items-center justify-between rounded-lg border px-2.5 py-2 text-xs transition ${
                               isCurrent
                                 ? 'border-[rgba(var(--ww-element-rgb),0.45)] bg-[rgba(var(--ww-element-rgb),0.12)] text-[var(--ww-paper)]'
-                                : 'border-transparent bg-white/[0.02] text-[var(--ww-paper-dim)] hover:border-white/10 hover:bg-white/[0.05] hover:text-[var(--ww-paper)]'
+                                : 'border-transparent bg-[var(--ww-btn-bg)] text-[var(--ww-paper-dim)] hover:border-[var(--ww-panel-border)] hover:bg-[var(--ww-btn-hover-bg)] hover:text-[var(--ww-paper)]'
                             }`}
                           >
                             <button
                               type="button"
                               onClick={() => {
                                 void switchProfile(p.uid)
-                                setUidMenuOpen(false)
+                                closeUidMenu()
                               }}
                               className="min-w-0 flex-1 text-left"
                             >

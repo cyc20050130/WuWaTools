@@ -71,8 +71,9 @@ float inkMotes(vec2 auv, float sc, vec2 drift, float thresh, float sz) {
 }
 
 void main() {
-  vec2 uv = gl_FragCoord.xy / u_res.xy;
-  float asp = u_res.x / max(u_res.y, 1.0);
+  vec2 safeRes = max(u_res, vec2(1.0));
+  vec2 uv = gl_FragCoord.xy / safeRes;
+  float asp = safeRes.x / safeRes.y;
   vec2 auv = vec2(uv.x * asp, uv.y);
 
   // Subtle parallax drift for ink-wash clouds
@@ -116,7 +117,12 @@ void main() {
     0.54
   );
 
-  gl_FragColor = vec4(col, u_lightMode > 0.5 ? alpha * 0.32 : alpha);
+  if (u_lightMode > 0.5) {
+    float la = alpha * 0.34;
+    gl_FragColor = vec4(col * 0.38, la);
+  } else {
+    gl_FragColor = vec4(col, alpha);
+  }
 }`
 
 function parseCssColorToRgb(raw: string): [number, number, number] {
@@ -145,9 +151,13 @@ function parseCssColorToRgb(raw: string): [number, number, number] {
   return [0.91, 0.78, 0.48]
 }
 
-function readThemeColors() {
+function readThemeColors(customAccent: string | null) {
   const st = getComputedStyle(document.documentElement)
-  const elHex = st.getPropertyValue('--ww-element').trim() || st.getPropertyValue('--solis-accent').trim() || '#e8c77b'
+  const elHex =
+    (customAccent && customAccent.trim()) ||
+    st.getPropertyValue('--ww-element').trim() ||
+    st.getPropertyValue('--solis-accent').trim() ||
+    '#e8c77b'
   const jadeHex = st.getPropertyValue('--ww-jade').trim() || '#5eead4'
   const isLight = document.documentElement.getAttribute('data-theme') === 'daybreak-light'
   return {
@@ -159,38 +169,52 @@ function readThemeColors() {
   }
 }
 
-function isSystemReducedMotion(): boolean {
-  return typeof window !== 'undefined' && (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false)
+function useSystemReducedMotion(): boolean {
+  const [reduced, setReduced] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false) : false
+  )
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const onChange = (e: MediaQueryListEvent) => setReduced(e.matches)
+    setReduced(mq.matches)
+    mq.addEventListener?.('change', onChange)
+    return () => mq.removeEventListener?.('change', onChange)
+  }, [])
+
+  return reduced
 }
 
-function FallbackInkWaveCanvas({ quality }: { quality: MotionQuality }) {
+function FallbackInkWaveCanvas({
+  quality,
+  themeId,
+  customAccent,
+  systemReduced
+}: {
+  quality: MotionQuality
+  themeId: ThemeId
+  customAccent: string | null
+  systemReduced: boolean
+}) {
   const ref = useRef<HTMLCanvasElement | null>(null)
+  const accentRef = useRef<string | null>(customAccent)
+  accentRef.current = customAccent
 
   useEffect(() => {
     const c = ref.current
     const ctx = c?.getContext('2d')
     if (!c || !ctx) return
 
-    let colors = readThemeColors()
-    const staticOnly = quality === 'reduced' || isSystemReducedMotion()
-
-    const resize = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.5)
-      c.width = Math.floor(window.innerWidth * dpr)
-      c.height = Math.floor(window.innerHeight * dpr)
-      c.style.width = `${window.innerWidth}px`
-      c.style.height = `${window.innerHeight}px`
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    }
-    resize()
-
+    let colors = readThemeColors(accentRef.current)
+    const staticOnly = quality === 'reduced' || systemReduced
     let t = 0
     let raf = 0
     let paused = document.hidden
 
     const draw = () => {
-      const w = window.innerWidth
-      const h = window.innerHeight
+      const w = Math.max(1, window.innerWidth)
+      const h = Math.max(1, window.innerHeight)
       const alphaScale = colors.isLight ? 0.34 : 1
       ctx.clearRect(0, 0, w, h)
 
@@ -237,7 +261,7 @@ function FallbackInkWaveCanvas({ quality }: { quality: MotionQuality }) {
         ctx.globalAlpha = b.a
         ctx.lineWidth = b.lw
         for (let x = 0; x <= w; x += 20) {
-          const env = Math.sin((x / Math.max(w, 1)) * Math.PI)
+          const env = Math.sin((x / w) * Math.PI)
           const wave =
             Math.sin(x * b.f + t * b.sp) * b.amp +
             Math.sin(x * b.f * 2.2 - t * b.sp * 1.4) * b.amp * 0.3
@@ -257,13 +281,27 @@ function FallbackInkWaveCanvas({ quality }: { quality: MotionQuality }) {
       raf = requestAnimationFrame(draw)
     }
 
+    const resize = (redrawIfStatic = false) => {
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5)
+      const w = Math.max(1, window.innerWidth)
+      const h = Math.max(1, window.innerHeight)
+      c.width = Math.max(1, Math.floor(w * dpr))
+      c.height = Math.max(1, Math.floor(h * dpr))
+      c.style.width = `${w}px`
+      c.style.height = `${h}px`
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      if (redrawIfStatic && staticOnly) draw()
+    }
+    resize(false)
+
+    const onResize = () => resize(true)
     const onVis = () => {
       paused = document.hidden
       if (!paused && !raf && !staticOnly) raf = requestAnimationFrame(draw)
     }
 
     const observer = new MutationObserver(() => {
-      colors = readThemeColors()
+      colors = readThemeColors(accentRef.current)
       if (staticOnly) draw()
     })
     observer.observe(document.documentElement, {
@@ -271,26 +309,51 @@ function FallbackInkWaveCanvas({ quality }: { quality: MotionQuality }) {
       attributeFilter: ['data-element', 'data-theme', 'style']
     })
 
-    window.addEventListener('resize', resize)
+    window.addEventListener('resize', onResize)
     document.addEventListener('visibilitychange', onVis)
     raf = requestAnimationFrame(draw)
 
     return () => {
       cancelAnimationFrame(raf)
       observer.disconnect()
-      window.removeEventListener('resize', resize)
+      window.removeEventListener('resize', onResize)
       document.removeEventListener('visibilitychange', onVis)
     }
-  }, [quality])
+  }, [quality, themeId, customAccent, systemReduced])
 
   return <canvas ref={ref} className="pointer-events-none fixed inset-0 z-0" aria-hidden="true" />
+}
+
+interface GlHandles {
+  vs: WebGLShader
+  fs: WebGLShader
+  prog: WebGLProgram
+  buf: WebGLBuffer
+  u: {
+    res: WebGLUniformLocation | null
+    time: WebGLUniformLocation | null
+    mouse: WebGLUniformLocation | null
+    element: WebGLUniformLocation | null
+    jade: WebGLUniformLocation | null
+    light: WebGLUniformLocation | null
+  }
 }
 
 export function ResonanceShaderCanvas({ quality, enabled, themeId, customAccent }: ResonanceShaderCanvasProps) {
   const ref = useRef<HTMLCanvasElement | null>(null)
   const [failed, setFailed] = useState(false)
-  const reduced = quality === 'reduced' || isSystemReducedMotion()
+  const systemReduced = useSystemReducedMotion()
+  const reduced = quality === 'reduced' || systemReduced
   const useGL = enabled && quality === 'ultra' && !reduced && !failed
+
+  const accentRef = useRef<string | null>(customAccent)
+  accentRef.current = customAccent
+  const syncThemeRef = useRef<(() => void) | null>(null)
+
+  // Smoothly update WebGL uniforms when themeId / customAccent changes without recreating the context
+  useEffect(() => {
+    syncThemeRef.current?.()
+  }, [themeId, customAccent])
 
   useEffect(() => {
     if (!useGL) return
@@ -319,52 +382,87 @@ export function ResonanceShaderCanvas({ quality, enabled, themeId, customAccent 
       return s
     }
 
-    const vs = compile(gl.VERTEX_SHADER, VS)
-    const fs = compile(gl.FRAGMENT_SHADER, FS)
-    const prog = gl.createProgram()
-    if (!vs || !fs || !prog) {
+    const destroyHandles = (h: GlHandles | null) => {
+      if (!h || gl.isContextLost()) return
+      gl.deleteBuffer(h.buf)
+      gl.deleteProgram(h.prog)
+      gl.deleteShader(h.vs)
+      gl.deleteShader(h.fs)
+    }
+
+    const initHandles = (): GlHandles | null => {
+      const vs = compile(gl.VERTEX_SHADER, VS)
+      const fs = compile(gl.FRAGMENT_SHADER, FS)
+      const prog = gl.createProgram()
+      if (!vs || !fs || !prog) {
+        if (vs) gl.deleteShader(vs)
+        if (fs) gl.deleteShader(fs)
+        if (prog) gl.deleteProgram(prog)
+        return null
+      }
+      gl.attachShader(prog, vs)
+      gl.attachShader(prog, fs)
+      gl.linkProgram(prog)
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+        gl.deleteProgram(prog)
+        gl.deleteShader(vs)
+        gl.deleteShader(fs)
+        return null
+      }
+      gl.useProgram(prog)
+
+      const buf = gl.createBuffer()
+      if (!buf) {
+        gl.deleteProgram(prog)
+        gl.deleteShader(vs)
+        gl.deleteShader(fs)
+        return null
+      }
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf)
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW)
+      const loc = gl.getAttribLocation(prog, 'a_pos')
+      if (loc >= 0) {
+        gl.enableVertexAttribArray(loc)
+        gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0)
+      }
+
+      return {
+        vs,
+        fs,
+        prog,
+        buf,
+        u: {
+          res: gl.getUniformLocation(prog, 'u_res'),
+          time: gl.getUniformLocation(prog, 'u_time'),
+          mouse: gl.getUniformLocation(prog, 'u_mouse'),
+          element: gl.getUniformLocation(prog, 'u_element'),
+          jade: gl.getUniformLocation(prog, 'u_jade'),
+          light: gl.getUniformLocation(prog, 'u_lightMode')
+        }
+      }
+    }
+
+    let handles = initHandles()
+    if (!handles) {
       setFailed(true)
       return
     }
-    gl.attachShader(prog, vs)
-    gl.attachShader(prog, fs)
-    gl.linkProgram(prog)
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-      setFailed(true)
-      return
-    }
-    gl.useProgram(prog)
 
-    const buf = gl.createBuffer()
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf)
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW)
-    const loc = gl.getAttribLocation(prog, 'a_pos')
-    gl.enableVertexAttribArray(loc)
-    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0)
-
-    const u = {
-      res: gl.getUniformLocation(prog, 'u_res'),
-      time: gl.getUniformLocation(prog, 'u_time'),
-      mouse: gl.getUniformLocation(prog, 'u_mouse'),
-      element: gl.getUniformLocation(prog, 'u_element'),
-      jade: gl.getUniformLocation(prog, 'u_jade'),
-      light: gl.getUniformLocation(prog, 'u_lightMode')
-    }
-
-    const initial = readThemeColors()
+    const initial = readThemeColors(accentRef.current)
     const targetEl: [number, number, number] = [...initial.elRgb]
     const curEl: [number, number, number] = [...initial.elRgb]
     let jadeRgb: [number, number, number] = [...initial.jadeRgb]
     let lightMode = initial.isLight ? 1 : 0
 
     const syncTheme = () => {
-      const next = readThemeColors()
+      const next = readThemeColors(accentRef.current)
       targetEl[0] = next.elRgb[0]
       targetEl[1] = next.elRgb[1]
       targetEl[2] = next.elRgb[2]
       jadeRgb = [...next.jadeRgb]
       lightMode = next.isLight ? 1 : 0
     }
+    syncThemeRef.current = syncTheme
 
     const observer = new MutationObserver(syncTheme)
     observer.observe(document.documentElement, {
@@ -377,11 +475,15 @@ export function ResonanceShaderCanvas({ quality, enabled, themeId, customAccent 
 
     const resize = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 1.5)
-      c.width = Math.floor(window.innerWidth * dpr)
-      c.height = Math.floor(window.innerHeight * dpr)
-      c.style.width = `${window.innerWidth}px`
-      c.style.height = `${window.innerHeight}px`
-      gl.viewport(0, 0, c.width, c.height)
+      const w = Math.max(1, window.innerWidth)
+      const h = Math.max(1, window.innerHeight)
+      c.width = Math.max(1, Math.floor(w * dpr))
+      c.height = Math.max(1, Math.floor(h * dpr))
+      c.style.width = `${w}px`
+      c.style.height = `${h}px`
+      if (!gl.isContextLost()) {
+        gl.viewport(0, 0, c.width, c.height)
+      }
     }
     const onMove = (e: MouseEvent) => {
       tm.x = e.clientX / Math.max(window.innerWidth, 1)
@@ -391,10 +493,11 @@ export function ResonanceShaderCanvas({ quality, enabled, themeId, customAccent 
 
     let raf = 0
     let paused = document.hidden
+    let contextLost = false
     const t0 = performance.now()
 
     const render = (now: number) => {
-      if (paused) {
+      if (paused || contextLost || !handles || gl.isContextLost()) {
         raf = 0
         return
       }
@@ -406,42 +509,74 @@ export function ResonanceShaderCanvas({ quality, enabled, themeId, customAccent 
 
       gl.clearColor(0, 0, 0, 0)
       gl.clear(gl.COLOR_BUFFER_BIT)
-      gl.uniform2f(u.res, c.width, c.height)
-      gl.uniform1f(u.time, (now - t0) * 0.001)
-      gl.uniform2f(u.mouse, sm.x, sm.y)
-      gl.uniform3f(u.element, curEl[0], curEl[1], curEl[2])
-      gl.uniform3f(u.jade, jadeRgb[0], jadeRgb[1], jadeRgb[2])
-      gl.uniform1f(u.light, lightMode)
+      gl.uniform2f(handles.u.res, c.width, c.height)
+      gl.uniform1f(handles.u.time, (now - t0) * 0.001)
+      gl.uniform2f(handles.u.mouse, sm.x, sm.y)
+      gl.uniform3f(handles.u.element, curEl[0], curEl[1], curEl[2])
+      gl.uniform3f(handles.u.jade, jadeRgb[0], jadeRgb[1], jadeRgb[2])
+      gl.uniform1f(handles.u.light, lightMode)
       gl.drawArrays(gl.TRIANGLES, 0, 3)
       raf = requestAnimationFrame(render)
     }
 
     const onVis = () => {
       paused = document.hidden
-      if (!paused && !raf) raf = requestAnimationFrame(render)
+      if (!paused && !contextLost && handles && !raf) {
+        raf = requestAnimationFrame(render)
+      }
     }
 
+    const onContextLost = (e: Event) => {
+      e.preventDefault()
+      contextLost = true
+      handles = null
+      cancelAnimationFrame(raf)
+      raf = 0
+    }
+
+    const onContextRestored = () => {
+      contextLost = false
+      handles = initHandles()
+      if (!handles) {
+        setFailed(true)
+        return
+      }
+      resize()
+      syncTheme()
+      if (!paused && !raf) {
+        raf = requestAnimationFrame(render)
+      }
+    }
+
+    c.addEventListener('webglcontextlost', onContextLost, false)
+    c.addEventListener('webglcontextrestored', onContextRestored, false)
     window.addEventListener('resize', resize)
     window.addEventListener('mousemove', onMove, { passive: true })
     document.addEventListener('visibilitychange', onVis)
     raf = requestAnimationFrame(render)
 
     return () => {
+      syncThemeRef.current = null
       cancelAnimationFrame(raf)
       observer.disconnect()
+      c.removeEventListener('webglcontextlost', onContextLost)
+      c.removeEventListener('webglcontextrestored', onContextRestored)
       window.removeEventListener('resize', resize)
       window.removeEventListener('mousemove', onMove)
       document.removeEventListener('visibilitychange', onVis)
-      gl.deleteBuffer(buf)
-      gl.deleteProgram(prog)
-      gl.deleteShader(vs)
-      gl.deleteShader(fs)
+      destroyHandles(handles)
+      handles = null
     }
-  }, [useGL, themeId, customAccent])
+  }, [useGL])
 
   return useGL ? (
     <canvas ref={ref} className="pointer-events-none fixed inset-0 z-0" aria-hidden="true" />
   ) : (
-    <FallbackInkWaveCanvas quality={quality} />
+    <FallbackInkWaveCanvas
+      quality={quality}
+      themeId={themeId}
+      customAccent={customAccent}
+      systemReduced={systemReduced}
+    />
   )
 }

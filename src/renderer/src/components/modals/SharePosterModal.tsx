@@ -19,6 +19,7 @@ export function SharePosterModal() {
   const appearance = useSolisStore((s) => s.appearance)
   const selectedResonatorId = useSolisStore((s) => s.selectedResonatorId)
   const focusResonatorId = useSolisStore((s) => s.focusResonatorId)
+  const catalogRevision = useSolisStore((s) => s.catalogRevision)
   const resonatorArtMap = useSolisStore((s) => s.resonatorArtMap)
   const skinEnabledMap = useSolisStore((s) => s.skinEnabledMap)
   const exportGacha = useSolisStore((s) => s.exportGacha)
@@ -29,7 +30,10 @@ export function SharePosterModal() {
   const [featuredIdOverride, setFeaturedIdOverride] = useState('')
   const [rendering, setRendering] = useState(false)
   const [copiedOk, setCopiedOk] = useState(false)
+  const [splashErr, setSplashErr] = useState(false)
+  const [avatarErr, setAvatarErr] = useState(false)
   const posterRef = useRef<HTMLDivElement | null>(null)
+  const copyTimerRef = useRef<number | null>(null)
 
   useEffect(() => {
     if (open) {
@@ -37,6 +41,14 @@ export function SharePosterModal() {
       setCopiedOk(false)
     }
   }, [open, appearance.maskUidByDefault])
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+    }
+  }, [])
+
+  void catalogRevision
 
   const analytics = useMemo(() => analyzeGachaRecords(activeProfile?.records ?? []), [activeProfile?.records])
   const recentFiveStars = useMemo(() => analytics.banners['1'].fiveStars.slice(-12).reverse(), [analytics])
@@ -57,6 +69,11 @@ export function SharePosterModal() {
     () => resolveResonatorVisual(featuredMeta.id, resonatorArtMap, skinEnabledMap),
     [featuredMeta.id, resonatorArtMap, skinEnabledMap]
   )
+
+  useEffect(() => {
+    setSplashErr(false)
+    setAvatarErr(false)
+  }, [featuredMeta.id, featuredVisual.splashSrc, featuredVisual.avatarSrc])
   const featuredBuild = useMemo(() => {
     const build = activeProfile?.builds[featuredMeta.id]
     if (!activeProfile || !build) return null
@@ -102,7 +119,8 @@ export function SharePosterModal() {
     await window.solisApi.copyPngToClipboard(url)
     setCopiedOk(true)
     pushToast('success', '已将 2× 高清长图复制到剪贴板')
-    setTimeout(() => setCopiedOk(false), 2400)
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+    copyTimerRef.current = window.setTimeout(() => setCopiedOk(false), 2400)
   }
 
   const kpis = [
@@ -127,10 +145,10 @@ export function SharePosterModal() {
             aria-label="封面共鸣者"
             value={featuredMeta.id}
             onChange={(e) => setFeaturedIdOverride(e.target.value)}
-            className="rounded-md border border-white/10 bg-[var(--ww-ink-0)]/85 px-2.5 py-1 text-xs text-[var(--ww-paper)] outline-none focus:border-[var(--ww-element)]"
+            className="rounded-md border border-[var(--ww-panel-border)] bg-[var(--ww-ink-0)]/85 px-2.5 py-1 text-xs text-[var(--ww-paper)] outline-none focus:border-[var(--ww-element)]"
           >
             {RESONATOR_CATALOG.map((r) => (
-              <option key={r.id} value={r.id}>
+              <option key={r.id} value={r.id} className="bg-[var(--ww-ink-1)] text-[var(--ww-paper)]">
                 封面：{r.name}
               </option>
             ))}
@@ -140,14 +158,14 @@ export function SharePosterModal() {
             onClick={() => setPosterTheme(isLight ? 'dark' : 'light')}
             className="ww-btn ww-btn--ghost flex items-center gap-1 px-2.5 py-1 text-xs"
           >
-            {isLight ? <Sun className="h-3.5 w-3.5 text-amber-400" /> : <Moon className="h-3.5 w-3.5 text-[var(--ww-element)]" />}
+            {isLight ? <Sun className="h-3.5 w-3.5 text-amber-500" /> : <Moon className="h-3.5 w-3.5 text-[var(--ww-element)]" />}
             {isLight ? '浅色宣纸' : '深色墨韵'}
           </button>
           <button
             type="button"
             onClick={() => setMaskUid((v) => !v)}
             className={`ww-btn ww-btn--ghost flex items-center gap-1 px-2.5 py-1 text-xs transition ${
-              maskUid ? 'border-[var(--ww-jade)]/50 bg-teal-500/15 text-teal-300' : ''
+              maskUid ? 'border-[var(--solis-secondary)]/50 bg-teal-500/15 text-[var(--solis-secondary)]' : ''
             }`}
           >
             {maskUid ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
@@ -229,13 +247,18 @@ export function SharePosterModal() {
                 </div>
               </div>
             </div>
-            {(featuredVisual.splashSrc || featuredVisual.avatarSrc) && (
+            {(featuredVisual.splashSrc || featuredVisual.avatarSrc) && !splashErr ? (
               <div className="pointer-events-none relative -mr-2 flex w-[42%] items-end justify-end">
                 <img
                   src={featuredVisual.splashSrc || featuredVisual.avatarSrc}
                   alt={featuredMeta.name}
+                  onError={() => setSplashErr(true)}
                   className="max-h-[228px] w-auto object-contain object-bottom drop-shadow-[0_14px_26px_rgba(0,0,0,0.65)]"
                 />
+              </div>
+            ) : (
+              <div className="pointer-events-none relative flex w-[36%] items-center justify-center opacity-25" style={{ color: accentHex }}>
+                <ElementSigil element={featuredMeta.element} className="h-28 w-28" />
               </div>
             )}
           </div>
@@ -287,13 +310,21 @@ export function SharePosterModal() {
                 style={{ backgroundColor: `${accentHex}14`, borderColor: `${accentHex}44` }}
               >
                 <div className="flex items-center gap-3">
-                  {featuredVisual.avatarSrc && (
+                  {featuredVisual.avatarSrc && !avatarErr ? (
                     <img
                       src={featuredVisual.avatarSrc}
                       alt={featuredMeta.name}
+                      onError={() => setAvatarErr(true)}
                       className="h-12 w-12 shrink-0 rounded-lg border object-cover object-top"
                       style={{ borderColor: `${accentHex}66` }}
                     />
+                  ) : (
+                    <div
+                      className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border"
+                      style={{ borderColor: `${accentHex}55`, backgroundColor: `${accentHex}1a`, color: accentHex }}
+                    >
+                      <ElementSigil element={featuredMeta.element} className="h-6 w-6" />
+                    </div>
                   )}
                   <div>
                     <div className="ww-num text-[10px] tracking-widest opacity-65">ECHO BUILD · 5× LV.25</div>
@@ -319,7 +350,7 @@ export function SharePosterModal() {
 
             <div className="ww-num mt-5 flex items-center justify-between border-t pt-3 text-[10px] opacity-55" style={{ borderColor: cardSubtleBorder }}>
               <span>WUWATOOLS · 今州纯本地频率终端 · ZERO CLOUD UPLOAD</span>
-              <span>v1.3.0</span>
+              <span>v1.3.1</span>
             </div>
           </div>
         </div>

@@ -4,6 +4,8 @@ import { describe, expect, it } from 'vitest'
 import { I18N_DICT, translate } from '../src/renderer/src/i18n/index'
 import {
   DEFAULT_VERSION_WINDOWS,
+  ELEMENT_LABELS,
+  MAIN_STAT_LABELS,
   RESONATOR_CATALOG,
   SONATA_CATALOG,
   SONATA_SETS,
@@ -22,6 +24,7 @@ import { computeExactDPPlanner, computeVersionBudget } from '../src/shared/engin
 import {
   compareEmbryoTryOn,
   computeDistinctActiveSets,
+  computeExpectedDpsIndex,
   evaluateResonatorBuild,
   evaluateSubstat,
   rankAccountTopEchoes,
@@ -409,6 +412,29 @@ describe('Property Suite 1: DP Planner Mathematical Axioms & Reference Proof', (
     expect(Number.isFinite(adv.totalAstrites)).toBe(true)
     expect(adv.totalPulls).toBe(0)
     expect(Number.isFinite(adv.dpSummary.targetSuccessProbability)).toBe(true)
+
+    // Round 1 regressions: weapon-only target with targetCopies=0, versionDays=0, MAX_VALUE overflow cap, max 6+5 DP kernel
+    const weapOnly = computeVersionBudget({
+      existingAstrites: 0, existingRadiantTides: 0, existingForgingTides: 0,
+      versionDays: 0, dailyActivity: true, luniteSubscription: true, pioneerPodcast: false,
+      towerStars: 30, whimperingWastesAstrites: 0, eventsAndExplorationAstrites: 0,
+      targetCopies: 0, targetWeaponCopies: 1, currentPity: 0, currentWeaponPity: 0,
+      isGuaranteed: false, bannerType: 'character'
+    })
+    expect(weapOnly.totalPulls).toBe(0)
+    expect(weapOnly.dpSummary.targetSuccessProbability).toBe(0)
+    expect(weapOnly.dpSummary.p95).toBeGreaterThan(0)
+
+    const hugeBudget = computeVersionBudget({
+      existingAstrites: Number.MAX_VALUE, existingRadiantTides: Number.MAX_VALUE, existingForgingTides: 0,
+      versionDays: 42, dailyActivity: true, luniteSubscription: true, pioneerPodcast: true,
+      towerStars: 30, whimperingWastesAstrites: Number.MAX_VALUE, eventsAndExplorationAstrites: Number.MAX_VALUE,
+      targetCopies: 7, targetWeaponCopies: 5, currentPity: 0, currentWeaponPity: 0,
+      isGuaranteed: false, bannerType: 'character'
+    })
+    expect(Number.isFinite(hugeBudget.totalAstrites)).toBe(true)
+    expect(Number.isFinite(hugeBudget.totalPulls)).toBe(true)
+    expect(hugeBudget.dpSummary.targetSuccessProbability).toBe(1)
   })
 })
 
@@ -513,6 +539,18 @@ describe('Property Suite 2: Gacha Analytics Conservation & Stability', () => {
         expect(archivedCount).toBe(records.filter((r) => r.qualityLevel >= 4).length)
       }
     )
+
+    // Round 1 regressions: inverted VersionWindow must never produce negative totalPulls; missing cardPoolType never crashes
+    const sampleRecs: GachaRecord[] = [
+      { id: 'r1', cardPoolType: '1', resourceId: 1, qualityLevel: 5, resourceType: '角色', name: '卡提希娅', count: 1, time: '2025-06-20 12:00:00' },
+      { id: 'r2', cardPoolType: undefined as unknown as BannerType, resourceId: 2, qualityLevel: 3, resourceType: '武器', name: '源能迅刀', count: 1, time: '2025-06-21 12:00:00' }
+    ]
+    const invVer = buildVersionSummaries(sampleRecs, [
+      { version: 'bad', title: 'inverted', start: '2026-01-01', end: '2025-01-01', featured: [] }
+    ])
+    expect(invVer).toHaveLength(0)
+    const safeSummary = analyzeGachaRecords(sampleRecs)
+    expect(safeSummary.totalPulls).toBe(2)
   })
 })
 
@@ -720,6 +758,59 @@ describe('Property Suite 3: Echo Scoring Monotonicity, Bounds & Top-K Parity', (
     const dupRes = solveOptimalEchoLoadout('cartethyia', dupEchoes)
     expect(dupRes.activeSets).toEqual([{ name: '愿戴荣光之旅', count: 1, bonus: 'none' }])
     expect(dupRes.setBonusScore).toBe(0)
+
+    // Round 1 regressions: evaluateResonatorBuild distinct-name Sonata parity + NaN/corrupt echo resilience + empty/maxCost=0/deleted IDs
+    const dupBuildReport = evaluateResonatorBuild(
+      {
+        resonatorId: 'cartethyia', level: 90, resonanceChain: 0, weaponName: '不屈命定之冠',
+        weaponLevel: 90, weaponRank: 1, equippedEchoIds: dupEchoes.map((e) => e.id)
+      },
+      dupEchoes
+    )
+    expect(dupBuildReport.activeSets).toEqual([{ name: '愿戴荣光之旅', count: 1, bonus: 'none' }])
+
+    const emptyOpt = solveOptimalEchoLoadout('cartethyia', [], { currentEquippedIds: ['deleted_id_1', null] })
+    expect(emptyOpt.selectedEchoes).toEqual([])
+    expect(emptyOpt.totalCost).toBe(0)
+    expect(Number.isFinite(emptyOpt.optimalDpsIndex)).toBe(true)
+
+    const zeroCostOpt = solveOptimalEchoLoadout('cartethyia', dupEchoes, {
+      maxCost: 0,
+      currentEquippedIds: [dupEchoes[0].id, 'deleted_id']
+    })
+    expect(zeroCostOpt.selectedEchoes).toEqual([])
+    expect(zeroCostOpt.dpsGainPct).toBeLessThan(0)
+
+    const overCostOpt = solveOptimalEchoLoadout('cartethyia', [{ ...dupEchoes[0], cost: 4 }], { maxCost: 3 })
+    expect(overCostOpt.selectedEchoes).toEqual([])
+
+    const corruptEchoes: EchoItem[] = [
+      { id: 'bad_nan', name: 'NaN声骸', cost: Number.NaN as unknown as EchoCost, level: 25, sonataSet: '愿戴荣光之旅', mainStatKey: 'crit_rate', mainStatValue: Number.NaN, substats: null as unknown as EchoItem['substats'] },
+      { id: 'bad_frac', name: '小数Cost', cost: 3.5 as unknown as EchoCost, level: 25, sonataSet: '愿戴荣光之旅', mainStatKey: 'crit_rate', mainStatValue: 22, substats: [{ key: 'crit_rate', value: 10.5 }] },
+      { ...dupEchoes[0], id: 'good_1' }
+    ]
+    const corruptOpt = solveOptimalEchoLoadout('cartethyia', corruptEchoes)
+    expect(corruptOpt.selectedIds).toEqual(['good_1'])
+    expect(Number.isFinite(corruptOpt.totalCost)).toBe(true)
+    expect(corruptOpt.totalCost).toBe(1)
+
+    const corruptReport = evaluateResonatorBuild(
+      {
+        resonatorId: 'cartethyia', level: 90, resonanceChain: 0, weaponName: '不屈命定之冠',
+        weaponLevel: 90, weaponRank: 1, weaponCritRateBonus: Number.NaN,
+        equippedEchoIds: ['bad_nan', 'good_1', null, null, null]
+      },
+      corruptEchoes
+    )
+    expect(Number.isFinite(corruptReport.totalCritRate)).toBe(true)
+    expect(Number.isFinite(corruptReport.totalCritDmg)).toBe(true)
+    expect(Number.isFinite(corruptReport.totalEnergyRegen)).toBe(true)
+    expect(Number.isFinite(corruptReport.totalCost)).toBe(true)
+
+    const cartMeta = getResonatorById('cartethyia')!
+    expect(computeExpectedDpsIndex(cartMeta, dupEchoes, undefined, '   ')).toBe(
+      computeExpectedDpsIndex(cartMeta, dupEchoes, undefined, undefined)
+    )
   })
 })
 
@@ -777,12 +868,20 @@ describe('Property Suite 4: Catalog Bijection, Schema & Hot-Reload Invariants', 
       for (let i = 1; i < tiers.length; i++) expect(tiers[i]).toBeGreaterThan(tiers[i - 1])
     }
 
-    // Referential integrity: unique IDs/names, every signatureWeapon in WEAPON_CATALOG, every recommendedSet in SONATA_SETS
+    // Referential integrity: unique IDs/names/sonataSets, valid subStatWeights/mainStat keys, every signatureWeapon in WEAPON_CATALOG, every recommendedSet in SONATA_SETS
     const sonataSet = new Set(SONATA_SETS)
+    const validSubKeys = new Set<string>(SUBSTAT_KEYS)
+    expect(sonataSet.size).toBe(SONATA_SETS.length)
     expect(new Set(RESONATOR_CATALOG.map((r) => r.id)).size).toBe(RESONATOR_CATALOG.length)
     expect(new Set(RESONATOR_CATALOG.map((r) => r.name)).size).toBe(RESONATOR_CATALOG.length)
     expect(new Set(WEAPON_CATALOG.map((w) => w.id)).size).toBe(WEAPON_CATALOG.length)
     expect(new Set(WEAPON_CATALOG.map((w) => w.name)).size).toBe(WEAPON_CATALOG.length)
+    for (const rawR of rawCatalog.resonators) {
+      expect(rawR.element in ELEMENT_LABELS).toBe(true)
+      if (rawR.mainStat4) expect(rawR.mainStat4 in MAIN_STAT_LABELS).toBe(true)
+      if (rawR.mainStat3) expect(rawR.mainStat3 in MAIN_STAT_LABELS).toBe(true)
+      for (const k of Object.keys(rawR.subStatWeights ?? {})) expect(validSubKeys.has(k)).toBe(true)
+    }
     for (const r of RESONATOR_CATALOG) {
       expect(getResonatorById(r.id)).toBe(r)
       expect(getResonatorByName(r.name)).toBe(r)
@@ -895,6 +994,40 @@ describe('Property Suite 4: Catalog Bijection, Schema & Hot-Reload Invariants', 
     expect(WEAPON_CATALOG.length).toBe(baseWeapCount)
     expect(SONATA_SETS.length).toBe(baseSonataCount)
     expect(getResonatorById('aemeath')?.name).toBe('爱弥斯')
+
+    // Round 1 regression: applyCatalogOverride sanitizes malformed enums, non-string recommendedSets, NaN weights & inverted versions
+    try {
+      applyCatalogOverride({
+        schemaVersion: 1,
+        resonators: [
+          {
+            id: 'malformed_test', name: '异常数据测试', rarity: 5,
+            element: 'invalid_el' as unknown as ResonatorMeta['element'],
+            weaponType: 'laser' as unknown as ResonatorMeta['weaponType'],
+            scalingStat: 'luck' as unknown as ResonatorMeta['scalingStat'],
+            primaryDmgType: 'boom' as unknown as ResonatorMeta['primaryDmgType'],
+            recommendedEr: Number.NaN, baseCritRate: Number.NaN, baseCritDmg: Number.NaN,
+            recommendedSets: ['', null as unknown as string, 123 as unknown as string],
+            subStatWeights: { crit_rate: Number.NaN, crit_dmg: 'bad' as unknown as number },
+            accentColor: ''
+          }
+        ],
+        versions: [
+          { version: 'inverted', title: 'bad', start: '2026-06-01', end: '2025-01-01', featured: [] }
+        ]
+      })
+      const m = getResonatorById('malformed_test')!
+      expect(m).toBeDefined()
+      expect(m.element in ELEMENT_LABELS).toBe(true)
+      expect(m.recommendedSets.every((s) => typeof s === 'string' && s.length > 0)).toBe(true)
+      expect(Number.isFinite(m.defaultWeights.crit_rate)).toBe(true)
+      expect(Number.isFinite(m.defaultWeights.crit_dmg)).toBe(true)
+      expect(Number.isFinite(m.recommendedEr)).toBe(true)
+      // Invalid versions must NOT wipe valid embedded version windows
+      expect(DEFAULT_VERSION_WINDOWS.length).toBeGreaterThanOrEqual(16)
+    } finally {
+      applyCatalogOverride(null)
+    }
   })
 })
 

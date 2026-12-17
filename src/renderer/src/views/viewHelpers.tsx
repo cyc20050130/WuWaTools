@@ -1,7 +1,8 @@
-import { memo } from 'react'
+import { memo, useEffect, useState } from 'react'
 import { Download } from 'lucide-react'
 import { CinnabarSeal, InkCloud, TacetMarkIcon } from '@renderer/components/wuwa/WuWaEmblems'
 import { resolveResonatorVisual } from '@renderer/components/wuwa/resonatorArt'
+import { getResonatorByName } from '@shared/data/wuwaCatalog'
 import type { ResonatorArtMap, SubstatEvaluation, WuWaElement } from '@shared/types/domain'
 
 export const GRADE_COLORS: Record<string, string> = {
@@ -14,50 +15,64 @@ export const GRADE_COLORS: Record<string, string> = {
   C: '#6d6a63'
 }
 
+export const GRADE_COLORS_LIGHT: Record<string, string> = {
+  ACE: '#a16207',
+  SSS: '#0f766e',
+  SS: '#0369a1',
+  S: '#6d28d9',
+  A: '#047857',
+  B: '#52525b',
+  C: '#71717a'
+}
+
 export const TIER_COLORS: Record<string, string> = {
   满档: '#e8c77b',
   高档: '#5eead4',
-  中档: '#d6d0c4',
+  中档: '#a9a397',
   低档: '#6d6a63'
 }
 
-export const getPityColor = (pity: number) =>
-  pity <= 35 ? '#5eead4' : pity <= 65 ? '#e8c77b' : pity <= 73 ? '#e87d56' : '#d95346'
+export const getPityColor = (pity: number, isLight = false) => {
+  if (isLight) {
+    return pity <= 35 ? '#0f766e' : pity <= 65 ? '#a16207' : pity <= 73 ? '#c2410c' : '#b83227'
+  }
+  return pity <= 35 ? '#5eead4' : pity <= 65 ? '#e8c77b' : pity <= 73 ? '#e87d56' : '#d95346'
+}
 
-export function getRollTierPill(sub: SubstatEvaluation) {
+export function getRollTierPill(sub: SubstatEvaluation, isLight = false) {
   const label = `T${sub.tierIndex + 1}`
   if (sub.tierIndex === sub.tierCount - 1) {
     return {
       label,
-      color: '#e8c77b',
-      bg: 'rgba(232,199,123,0.16)',
-      border: 'rgba(232,199,123,0.46)',
+      color: isLight ? '#92400e' : '#e8c77b',
+      bg: isLight ? 'rgba(217,119,6,0.14)' : 'rgba(232,199,123,0.16)',
+      border: isLight ? 'rgba(180,83,9,0.4)' : 'rgba(232,199,123,0.46)',
       isMax: true
     }
   }
   if (sub.tierPercent >= 65) {
     return {
       label,
-      color: '#5eead4',
-      bg: 'rgba(94,234,212,0.13)',
-      border: 'rgba(94,234,212,0.34)',
+      color: isLight ? '#0f766e' : '#5eead4',
+      bg: isLight ? 'rgba(15,118,110,0.12)' : 'rgba(94,234,212,0.13)',
+      border: isLight ? 'rgba(15,118,110,0.34)' : 'rgba(94,234,212,0.34)',
       isMax: false
     }
   }
   if (sub.tierPercent >= 35) {
     return {
       label,
-      color: '#d6d0c4',
-      bg: 'rgba(236,230,216,0.08)',
-      border: 'rgba(236,230,216,0.18)',
+      color: isLight ? '#334155' : '#d6d0c4',
+      bg: isLight ? 'rgba(51,65,85,0.08)' : 'rgba(236,230,216,0.08)',
+      border: isLight ? 'rgba(51,65,85,0.2)' : 'rgba(236,230,216,0.18)',
       isMax: false
     }
   }
   return {
     label,
-    color: '#8a857c',
-    bg: 'rgba(109,106,99,0.12)',
-    border: 'rgba(109,106,99,0.24)',
+    color: isLight ? '#64748b' : '#8a857c',
+    bg: isLight ? 'rgba(100,116,139,0.08)' : 'rgba(109,106,99,0.12)',
+    border: isLight ? 'rgba(100,116,139,0.2)' : 'rgba(109,106,99,0.24)',
     isMax: false
   }
 }
@@ -108,11 +123,11 @@ export function SegmentedPills<T extends string | number>({
   const pad = compact ? 'px-2.5 py-0.5 text-[11px]' : 'px-3 py-1 text-xs'
   const wrap =
     variant === 'solid'
-      ? 'flex items-center gap-1 rounded-full border border-white/10 bg-[var(--ww-ink-1,#0c1016)]/75 p-1'
+      ? 'flex items-center gap-1 rounded-full border border-[var(--ww-panel-border)] bg-[var(--ww-chip-bg)] p-1'
       : 'flex items-center gap-1'
   const activeCls =
     variant === 'solid'
-      ? 'bg-[var(--ww-element,var(--solis-accent))] text-[var(--ww-ink-0,#07090c)] font-semibold shadow-sm'
+      ? 'bg-[var(--ww-element,var(--solis-accent))] text-[var(--ww-btn-primary-text,#07090c)] font-semibold shadow-sm'
       : 'ww-chip ww-chip--element font-semibold'
   return (
     <div className={wrap}>
@@ -124,7 +139,7 @@ export function SegmentedPills<T extends string | number>({
           className={`ww-num rounded-full transition ${pad} ${
             item.id === value
               ? activeCls
-              : 'text-[var(--ww-paper-dim,var(--solis-text-muted))] hover:bg-white/[0.06] hover:text-[var(--ww-paper,var(--solis-text))]'
+              : 'text-[var(--ww-paper-dim,var(--solis-text-muted))] hover:bg-[var(--ww-ink-3)]/45 hover:text-[var(--ww-paper,var(--solis-text))]'
           }`}
         >
           {item.label}
@@ -141,6 +156,7 @@ export const FiveStarChip = memo(function FiveStarChip({
   artMap,
   skinMap,
   size = 'sm',
+  isLight = false,
   onSelect
 }: {
   name: string
@@ -149,26 +165,34 @@ export const FiveStarChip = memo(function FiveStarChip({
   artMap: ResonatorArtMap
   skinMap: Record<string, boolean>
   size?: 'sm' | 'md'
+  isLight?: boolean
   onSelect?: (resonatorId: string) => void
 }) {
   const vis = resolveResonatorVisual(name, artMap, skinMap)
-  const color = getPityColor(pity)
-  const clickable = Boolean(onSelect && vis.resonatorId)
+  const matched = getResonatorByName(name)
+  const [imgErr, setImgErr] = useState(false)
+  useEffect(() => {
+    setImgErr(false)
+  }, [vis.avatarSrc])
+
+  const color = getPityColor(pity, isLight)
+  const clickable = Boolean(onSelect && matched)
   const Tag = clickable ? 'button' : 'div'
 
   return (
     <Tag
-      {...(clickable ? { type: 'button' as const, onClick: () => onSelect?.(vis.resonatorId) } : {})}
-      className={`group flex items-center gap-1.5 rounded-full border border-[rgba(232,199,123,0.22)] bg-[var(--ww-ink-2,#121821)]/80 py-0.5 pl-1 pr-2.5 text-xs text-[var(--ww-paper,var(--solis-text))] transition hover:border-[rgba(232,199,123,0.48)] hover:bg-[var(--ww-ink-3,#1a2230)]/90 ${
+      {...(clickable ? { type: 'button' as const, onClick: () => matched && onSelect?.(matched.id) } : {})}
+      className={`group flex items-center gap-1.5 rounded-full border border-[rgba(232,199,123,0.28)] bg-[var(--ww-chip-bg)] py-0.5 pl-1 pr-2.5 text-xs text-[var(--ww-paper,var(--solis-text))] transition hover:border-[rgba(232,199,123,0.55)] ${
         clickable ? 'cursor-pointer' : ''
       }`}
     >
-      {vis.avatarSrc ? (
+      {vis.avatarSrc && !imgErr ? (
         <img
           src={vis.avatarSrc}
           alt={name}
           loading="lazy"
-          className={`${size === 'md' ? 'h-6 w-6' : 'h-5 w-5'} rounded-full object-cover object-top ring-1 ring-[rgba(232,199,123,0.35)]`}
+          onError={() => setImgErr(true)}
+          className={`${size === 'md' ? 'h-6 w-6' : 'h-5 w-5'} rounded-full object-cover object-top ring-1 ring-[rgba(232,199,123,0.38)]`}
         />
       ) : (
         <span className="ml-1 h-2 w-2 rounded-full" style={{ backgroundColor: color }} />

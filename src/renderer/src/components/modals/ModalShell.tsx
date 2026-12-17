@@ -54,6 +54,7 @@ export function ModalShell({
     <AnimatePresence>
       {open && (
         <motion.div
+          data-ww-overlay="true"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
@@ -73,7 +74,7 @@ export function ModalShell({
             onClick={(e) => e.stopPropagation()}
             className={
               isDrawer
-                ? `ww-panel ww-panel--hero relative flex h-full w-full ${maxWidth} flex-col border-l border-white/10 p-5 shadow-2xl ${panelClassName}`
+                ? `ww-panel ww-panel--hero relative flex h-full w-full ${maxWidth} flex-col border-l border-[var(--ww-panel-border)] p-5 shadow-2xl ${panelClassName}`
                 : `ww-panel ww-panel--hero ${hud ? 'ww-ticks' : ''} relative flex max-h-[90vh] w-full ${maxWidth} flex-col overflow-hidden shadow-2xl ${panelClassName}`
             }
           >

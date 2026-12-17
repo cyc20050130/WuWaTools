@@ -17,7 +17,7 @@ const CN_SERVER_IDS: &[&str] = &["76402e5b20be2c39f095a152090afddc", "919752ae5e
 const TAIL_PRIMARY_BYTES: u64 = 2 * 1024 * 1024;
 const TAIL_FALLBACK_BYTES: u64 = 12 * 1024 * 1024;
 const MAX_THUMBNAIL_BYTES: u64 = 4 * 1024 * 1024;
-const APP_EXPORT_VERSION: &str = "1.0.0-beta.6";
+const APP_EXPORT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const ALL_BANNERS: &[(&str, &str)] = &[
     ("1", "角色活动唤取"), ("2", "武器活动唤取"), ("3", "角色常驻唤取"),
@@ -60,10 +60,23 @@ pub fn decode_buffer_safe(buf: &[u8]) -> String {
     strip_all_boms(&String::from_utf8_lossy(slice)).replace('\0', "")
 }
 
+fn open_shared_read(file_path: &Path) -> std::io::Result<File> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_SHARE_READ (1) | FILE_SHARE_WRITE (2) | FILE_SHARE_DELETE (4) — never blocked by running game client
+        fs::OpenOptions::new().read(true).share_mode(0x0000_0007).open(file_path)
+    }
+    #[cfg(not(windows))]
+    {
+        File::open(file_path)
+    }
+}
+
 /// Tail-reads at most `max_bytes`; peeks offset-0 UTF-16LE BOM and even-aligns seek for >2MB UTF-16LE logs.
 pub fn read_tail_chunk(file_path: &Path, size: u64, max_bytes: u64) -> std::io::Result<String> {
     if size == 0 || max_bytes == 0 { return Ok(String::new()); }
-    let mut file = File::open(file_path)?;
+    let mut file = open_shared_read(file_path)?;
     let mut head = [0u8; 2];
     let is_utf16le = size >= 2 && file.read_exact(&mut head).is_ok() && head == [0xFF, 0xFE];
     let len = size.min(max_bytes);
@@ -164,7 +177,7 @@ fn read_reg_sz(root: windows_sys::Win32::System::Registry::HKEY, subkey: &str, v
         let (mut ty, mut size) = (0u32, 0u32);
         let ok = RegQueryValueExW(hkey, vn.as_ptr(), std::ptr::null_mut(), &mut ty, std::ptr::null_mut(), &mut size);
         let mut res = None;
-        if ok == 0 && (ty == REG_SZ || ty == REG_EXPAND_SZ) && size >= 2 {
+        if ok == 0 && (ty == REG_SZ || ty == REG_EXPAND_SZ) && (2..=65_536).contains(&size) {
             let wide_len = (size as usize).div_ceil(2);
             let mut wide = vec![0u16; wide_len];
             let mut cap = (wide_len * 2) as u32;
@@ -299,7 +312,7 @@ impl LocalGameConnector {
         for line in ini_content.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('[') && !l.starts_with(';')) {
             if let Some((k, v)) = line.split_once('=') { kv.entry(k.trim()).or_insert_with(|| v.trim()); }
         }
-        let f = |k: &str| kv.get(k).and_then(|v| v.parse::<f64>().ok());
+        let f = |k: &str| kv.get(k).and_then(|v| v.parse::<f64>().ok()).filter(|v| v.is_finite());
         let u = |k: &str| f(k).filter(|v| *v >= 0.0).map(|v| v as u32);
         let b = |k: &str| kv.get(k).and_then(|v| match v.to_ascii_lowercase().as_str() { "true" | "1" => Some(true), "false" | "0" => Some(false), _ => None });
         GameGraphicsSettings {
@@ -528,6 +541,53 @@ pub fn normalize_banner_type(raw: &str) -> String {
     "1".into()
 }
 
+/// RFC-4180 multi-record CSV parser handling quoted commas, escaped `""` quotes, and embedded `\r\n`/`\n` inside quoted fields.
+pub fn parse_csv_records(csv_text: &str) -> Vec<Vec<String>> {
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut cols: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut in_q = false;
+    let mut chars = strip_all_boms(csv_text).chars().peekable();
+
+    while let Some(ch) = chars.next() {
+        if in_q {
+            if ch == '"' && chars.peek() == Some(&'"') {
+                chars.next();
+                cur.push('"');
+            } else if ch == '"' {
+                in_q = false;
+            } else {
+                cur.push(ch);
+            }
+        } else if ch == '"' {
+            in_q = true;
+        } else if ch == ',' {
+            cols.push(cur.trim().into());
+            cur.clear();
+        } else if ch == '\r' || ch == '\n' {
+            if ch == '\r' && chars.peek() == Some(&'\n') {
+                chars.next();
+            }
+            cols.push(cur.trim().into());
+            cur.clear();
+            if cols.iter().any(|c| !c.is_empty()) {
+                rows.push(std::mem::take(&mut cols));
+            } else {
+                cols.clear();
+            }
+        } else {
+            cur.push(ch);
+        }
+    }
+    if !cur.is_empty() || !cols.is_empty() {
+        cols.push(cur.trim().into());
+        if cols.iter().any(|c| !c.is_empty()) {
+            rows.push(cols);
+        }
+    }
+    rows
+}
+
 /// RFC-4180 single-row CSV parser handling quoted commas and escaped `""` quotes.
 pub fn parse_csv_row(line: &str) -> Vec<String> {
     let (mut cols, mut cur, mut in_q) = (Vec::new(), String::new(), false);
@@ -651,20 +711,19 @@ impl UniversalIOConnector {
     }
 
     fn parse_csv(&self, csv_text: &str) -> Result<ParsedImportPayload, String> {
-        let lines: Vec<&str> = strip_all_boms(csv_text).lines().filter(|l| !l.trim().is_empty()).collect();
-        if lines.len() < 2 {
+        let rows = parse_csv_records(csv_text);
+        if rows.len() < 2 {
             return Err("CSV 文件缺少有效数据行，请确认包含表头与至少一条抽卡记录。".into());
         }
-        let headers = parse_csv_row(lines[0]);
+        let headers = &rows[0];
         let col = |names: &[&str]| names.iter().find_map(|t| headers.iter().position(|h| h == t));
         let (i_id, i_pool, i_rid, i_q, i_rt, i_name, i_cnt, i_time) = (
             col(&["id"]), col(&["cardPoolType", "卡池"]), col(&["resourceId"]),
             col(&["qualityLevel", "rarity", "星级"]), col(&["resourceType", "类型"]),
             col(&["name", "名称"]), col(&["count"]), col(&["time", "时间"]),
         );
-        let (stamp, mut seen, mut records) = (Utc::now().timestamp_millis(), HashSet::with_capacity(lines.len()), Vec::with_capacity(lines.len() - 1));
-        for (row_idx, line) in lines[1..].iter().enumerate() {
-            let cols = parse_csv_row(line);
+        let (stamp, mut seen, mut records) = (Utc::now().timestamp_millis(), HashSet::with_capacity(rows.len()), Vec::with_capacity(rows.len() - 1));
+        for (row_idx, cols) in rows[1..].iter().enumerate() {
             let get = |idx: Option<usize>| idx.and_then(|i| cols.get(i)).map(String::as_str).unwrap_or("");
             let explicit_id = get(i_id).trim();
             if !explicit_id.is_empty() && !seen.insert(explicit_id.to_string()) {
