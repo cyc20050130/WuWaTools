@@ -1,11 +1,13 @@
 import { useMemo, useState } from 'react'
 import { motion } from 'motion/react'
 import { ArrowRight, Calculator, Sparkles } from 'lucide-react'
+import { CountUp } from '@renderer/components/wuwa/CountUp'
+import { CinnabarSeal, CurrencyIcon, InkCloud } from '@renderer/components/wuwa/WuWaEmblems'
 import { getCardRevealVariant, getStaggerContainer } from '@renderer/motion/tokens'
 import { useSolisStore } from '@renderer/store/useSolisStore'
 import { computeVersionBudget } from '@shared/engines/dpPlanner'
 import { analyzeGachaRecords, buildVersionSummaries } from '@shared/engines/gachaAnalytics'
-import { EmptyImportCard, FiveStarChip, getPityColor } from './viewHelpers'
+import { EmptyImportCard, FiveStarChip, SegmentedPills, getPityColor } from './viewHelpers'
 
 const TARGET_PRESETS = [
   { id: '0+0', label: '0+0', charCopies: 1, weaponCopies: 0 },
@@ -23,6 +25,7 @@ export function VersionView() {
   const setImportModalOpen = useSolisStore((s) => s.setImportModalOpen)
   const updatePlannerDraft = useSolisStore((s) => s.updatePlannerDraft)
   const setActiveTab = useSolisStore((s) => s.setActiveTab)
+  const setFocusResonatorId = useSolisStore((s) => s.setFocusResonatorId)
   const pushToast = useSolisStore((s) => s.pushToast)
 
   const [versionDays, setVersionDays] = useState(42)
@@ -63,14 +66,23 @@ export function VersionView() {
         bannerType: 'character'
       }),
     [
-      existingAstrites, existingRadiantTides, existingForgingTides, versionDays, dailyActivity,
-      luniteSubscription, pioneerPodcast, towerStars, whimperingWastesAstrites, eventsAstrites,
-      preset, analytics
+      existingAstrites,
+      existingRadiantTides,
+      existingForgingTides,
+      versionDays,
+      dailyActivity,
+      luniteSubscription,
+      pioneerPodcast,
+      towerStars,
+      whimperingWastesAstrites,
+      eventsAstrites,
+      preset,
+      analytics
     ]
   )
 
   const probPct = Math.round(budget.dpSummary.targetSuccessProbability * 1000) / 10
-  const probColor = probPct >= 80 ? '#4ade80' : probPct >= 50 ? '#e8c77b' : '#fb7185'
+  const probColor = probPct >= 80 ? '#5eead4' : probPct >= 50 ? '#e8c77b' : '#d95346'
 
   const syncToConvene = () => {
     updatePlannerDraft({
@@ -89,43 +101,68 @@ export function VersionView() {
   }
 
   return (
-    <div className="space-y-5 pb-10">
-      <div className="solis-card p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <Calculator className="h-4 w-4 text-[var(--solis-accent)]" />
-            <span className="text-sm font-bold">版本星声预算 × DP 规划</span>
-            <span className="font-mono-num rounded-full border border-[var(--solis-border-subtle)] bg-white/[0.04] px-2.5 py-0.5 text-[11px] tabular-nums text-[var(--solis-text-muted)]">
-              当前角色垫抽 {analytics.currentLimitedCharPity}/80{analytics.nextLimitedCharGuaranteed ? ' · 大保底' : ''}
+    <div className="space-y-5 pb-10 xl:pr-10">
+      <div className="ww-panel ww-panel--hero ww-ticks relative overflow-hidden p-5">
+        <InkCloud className="pointer-events-none absolute -right-8 -top-6 h-36 w-60 opacity-20" />
+        <div className="relative flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Calculator className="h-4 w-4 text-[var(--ww-element,var(--solis-accent))]" />
+            <span className="ww-title text-sm font-bold text-[var(--ww-paper,var(--solis-text))]">
+              版本星声预算 × DP 规划
             </span>
+            <span className="ww-chip ww-num text-[11px] text-[var(--ww-paper-dim,var(--solis-text-muted))]">
+              当前角色垫抽 {analytics.currentLimitedCharPity}/80
+            </span>
+            {analytics.nextLimitedCharGuaranteed && <CinnabarSeal>大保底</CinnabarSeal>}
           </div>
           <div className="flex items-center gap-2">
-            <div className="flex gap-1 rounded-full border border-[var(--solis-border-subtle)] bg-black/25 p-0.5 text-xs">
-              {TARGET_PRESETS.map((p) => (
-                <button key={p.id} onClick={() => setPresetId(p.id)} className={`font-mono-num rounded-full px-3 py-1 font-semibold transition ${presetId === p.id ? 'bg-[var(--solis-accent)] text-black' : 'text-[var(--solis-text-muted)] hover:text-[var(--solis-text)]'}`}>
-                  {p.label}
-                </button>
-              ))}
-            </div>
-            <button onClick={syncToConvene} className="solis-btn flex items-center gap-1 bg-[var(--solis-accent)] px-3.5 py-1.5 text-xs font-bold text-black hover:brightness-110">
+            <SegmentedPills
+              items={TARGET_PRESETS.map((p) => ({ id: p.id, label: p.label }))}
+              value={presetId}
+              onChange={setPresetId}
+              compact
+            />
+            <button
+              type="button"
+              onClick={syncToConvene}
+              className="ww-btn ww-btn--primary flex items-center gap-1 px-3.5 py-1.5 text-xs font-bold"
+            >
               同步至唤取 <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>
         </div>
 
-        <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-12">
+        <div className="ww-brush-divider my-4" />
+
+        <div className="relative grid grid-cols-1 gap-4 lg:grid-cols-12">
           <div className="space-y-3 lg:col-span-7">
             <div className="grid grid-cols-2 gap-2.5 text-xs sm:grid-cols-3">
               {[
-                { label: '版本天数', val: versionDays, set: setVersionDays, step: 1, max: 90 },
-                { label: '现有星声', val: existingAstrites, set: setExistingAstrites, step: 160, max: 200000 },
-                { label: '浮金波纹', val: existingRadiantTides, set: setExistingRadiantTides, step: 1, max: 1000 },
-                { label: '铸潮波纹', val: existingForgingTides, set: setExistingForgingTides, step: 1, max: 1000 },
-                { label: '深塔星数', val: towerStars, set: setTowerStars, step: 3, max: 30 },
-                { label: '海墟 / 活动星声', val: whimperingWastesAstrites + eventsAstrites, set: (v: number) => { setWhimperingWastesAstrites(0); setEventsAstrites(v) }, step: 200, max: 50000 }
+                { label: '版本天数', val: versionDays, set: setVersionDays, step: 1, max: 90, icon: null },
+                { label: '现有星声', val: existingAstrites, set: setExistingAstrites, step: 160, max: 200000, icon: 'astrite' as const },
+                { label: '浮金波纹', val: existingRadiantTides, set: setExistingRadiantTides, step: 1, max: 1000, icon: 'radiantTide' as const },
+                { label: '铸潮波纹', val: existingForgingTides, set: setExistingForgingTides, step: 1, max: 1000, icon: 'forgingTide' as const },
+                { label: '深塔星数', val: towerStars, set: setTowerStars, step: 3, max: 30, icon: null },
+                {
+                  label: '海墟 / 活动星声',
+                  val: whimperingWastesAstrites + eventsAstrites,
+                  set: (v: number) => {
+                    setWhimperingWastesAstrites(0)
+                    setEventsAstrites(v)
+                  },
+                  step: 200,
+                  max: 50000,
+                  icon: 'astrite' as const
+                }
               ].map((f) => (
-                <label key={f.label} className="block rounded-xl border border-[var(--solis-border-subtle)] bg-black/20 px-3 py-2">
-                  <div className="text-[10px] text-[var(--solis-text-dim)]">{f.label}</div>
+                <label
+                  key={f.label}
+                  className="block rounded-xl border border-white/[0.08] bg-[var(--ww-ink-1,#0c1016)]/75 px-3 py-2 transition focus-within:border-[rgba(var(--ww-element-rgb,232,199,123),0.48)]"
+                >
+                  <div className="flex items-center gap-1.5 text-[10px] text-[var(--ww-paper-faint,var(--solis-text-dim))]">
+                    {f.icon && <CurrencyIcon kind={f.icon} size={13} />}
+                    <span>{f.label}</span>
+                  </div>
                   <input
                     type="number"
                     min={0}
@@ -133,7 +170,7 @@ export function VersionView() {
                     step={f.step}
                     value={f.val}
                     onChange={(e) => f.set(Math.max(0, Math.min(f.max, Number(e.target.value) || 0)))}
-                    className="font-mono-num mt-0.5 w-full bg-transparent text-sm font-bold tabular-nums text-[var(--solis-text)] outline-none"
+                    className="ww-num mt-0.5 w-full bg-transparent text-sm font-bold text-[var(--ww-paper,var(--solis-text))] outline-none"
                   />
                 </label>
               ))}
@@ -145,38 +182,77 @@ export function VersionView() {
                 { label: '小月卡 (90/天)', on: luniteSubscription, toggle: () => setLuniteSubscription((v) => !v) },
                 { label: '先约电台 (大月卡)', on: pioneerPodcast, toggle: () => setPioneerPodcast((v) => !v) }
               ].map((t) => (
-                <button key={t.label} onClick={t.toggle} className={`rounded-full border px-3 py-1 transition ${t.on ? 'border-[var(--solis-border)] bg-[var(--solis-accent-soft)] font-semibold text-[var(--solis-accent)]' : 'border-[var(--solis-border-subtle)] bg-white/[0.03] text-[var(--solis-text-muted)]'}`}>
+                <button
+                  key={t.label}
+                  type="button"
+                  onClick={t.toggle}
+                  className={`ww-chip transition ${
+                    t.on
+                      ? 'ww-chip--element font-semibold'
+                      : 'text-[var(--ww-paper-dim,var(--solis-text-muted))] hover:text-[var(--ww-paper,var(--solis-text))]'
+                  }`}
+                >
                   {t.label}
                 </button>
               ))}
             </div>
           </div>
 
-          <div className="flex flex-col justify-between rounded-xl border border-[var(--solis-border-subtle)] bg-black/25 p-4 lg:col-span-5">
-            <div className="flex items-end justify-between">
+          <div className="ww-panel--flat flex flex-col justify-between p-4 lg:col-span-5">
+            <div className="flex items-end justify-between gap-3">
               <div>
-                <div className="text-[11px] text-[var(--solis-text-dim)]">版本总可用抽数</div>
-                <div className="font-mono-num mt-0.5 text-3xl font-black tabular-nums text-[var(--solis-accent)]">
-                  {budget.totalPulls} <span className="text-xs font-semibold text-[var(--solis-text-muted)]">抽</span>
+                <div className="text-[11px] text-[var(--ww-paper-faint,var(--solis-text-dim))]">版本总可用抽数</div>
+                <div className="mt-0.5 flex items-baseline gap-1.5">
+                  <CountUp
+                    value={budget.totalPulls}
+                    className="ww-num text-3xl font-black text-[var(--ww-element,var(--solis-accent))]"
+                  />
+                  <span className="text-xs font-semibold text-[var(--ww-paper-dim,var(--solis-text-muted))]">抽</span>
                 </div>
-                <div className="font-mono-num text-[10px] tabular-nums text-[var(--solis-text-dim)]">
-                  {budget.totalAstrites.toLocaleString()} 星声 + {budget.existingTidePulls} 球
+                <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-[var(--ww-paper-dim,var(--solis-text-muted))]">
+                  <span className="inline-flex items-center gap-1">
+                    <CurrencyIcon kind="astrite" size={13} />
+                    <CountUp value={budget.totalAstrites} className="ww-num" />
+                  </span>
+                  <span className="opacity-40">+</span>
+                  <span className="inline-flex items-center gap-1">
+                    <CurrencyIcon kind="radiantTide" size={13} />
+                    <span className="ww-num">{budget.existingTidePulls} 球</span>
+                  </span>
                 </div>
               </div>
-              <div className="text-right font-mono-num tabular-nums">
-                <div className="flex items-center justify-end gap-1 text-[11px] text-[var(--solis-text-dim)]"><Sparkles className="h-3 w-3 text-[var(--solis-secondary)]" />目标 {preset.label} 成功率</div>
-                <div className="mt-0.5 text-3xl font-black leading-none" style={{ color: probColor }}>{probPct.toFixed(1)}%</div>
+              <div className="text-right">
+                <div className="flex items-center justify-end gap-1 text-[11px] text-[var(--ww-paper-faint,var(--solis-text-dim))]">
+                  <Sparkles className="h-3 w-3 text-[var(--ww-jade,#5eead4)]" />
+                  目标 {preset.label} 成功率
+                </div>
+                <div className="mt-0.5 text-3xl font-black leading-none" style={{ color: probColor }}>
+                  <CountUp value={probPct} decimals={1} className="ww-num" />
+                  <span className="text-lg">%</span>
+                </div>
               </div>
             </div>
 
-            <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-white/10">
-              <div className="h-full rounded-full transition-all duration-300" style={{ width: `${Math.min(100, Math.max(2, probPct))}%`, backgroundColor: probColor }} />
+            <div className="mt-3.5 h-2 w-full overflow-hidden rounded-full bg-white/[0.08]">
+              <div
+                className="h-full rounded-full transition-all duration-300"
+                style={{
+                  width: `${Math.min(100, Math.max(2, probPct))}%`,
+                  background: `linear-gradient(90deg, var(--ww-jade, #5eead4), ${probColor})`
+                }}
+              />
             </div>
 
-            <div className="mt-3 flex items-center justify-between font-mono-num text-[11px] tabular-nums text-[var(--solis-text-muted)]">
-              <span>期望 <b className="text-[var(--solis-text)]">{budget.dpSummary.expectedPulls}</b> 抽</span>
-              <span>P50 <b className="text-[var(--solis-secondary)]">{budget.dpSummary.p50}</b></span>
-              <span>P90 <b className="text-[var(--solis-accent)]">{budget.dpSummary.p90}</b></span>
+            <div className="ww-num mt-3 flex items-center justify-between text-[11px] text-[var(--ww-paper-dim,var(--solis-text-muted))]">
+              <span>
+                期望 <b className="text-[var(--ww-paper,var(--solis-text))]">{budget.dpSummary.expectedPulls}</b> 抽
+              </span>
+              <span>
+                P50 <b className="text-[var(--ww-jade,#5eead4)]">{budget.dpSummary.p50}</b>
+              </span>
+              <span>
+                P90 <b className="text-[var(--ww-gold,#e8c77b)]">{budget.dpSummary.p90}</b>
+              </span>
             </div>
           </div>
         </div>
@@ -185,24 +261,46 @@ export function VersionView() {
       {summaries.length === 0 ? (
         <EmptyImportCard title="暂无历史版本唤取记录" onImport={() => setImportModalOpen(true)} />
       ) : (
-        <motion.div variants={getStaggerContainer(motionQuality)} initial="hidden" animate="show" className="space-y-3.5">
-          {summaries.map((v) => (
-            <motion.div key={v.version} variants={reveal} className="solis-card p-5 transition hover:-translate-y-0.5">
+        <motion.div
+          variants={getStaggerContainer(motionQuality)}
+          initial="hidden"
+          animate="show"
+          className="space-y-3"
+        >
+          {summaries.map((v, idx) => (
+            <motion.div
+              key={v.version}
+              variants={reveal}
+              className="ww-panel--flat p-5 transition hover:-translate-y-0.5"
+            >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-3">
-                  <span className="rounded-full bg-[var(--solis-accent)] px-3 py-0.5 font-mono-num text-xs font-bold tabular-nums text-black">{v.version}</span>
-                  <span className="text-sm font-semibold tracking-tight">{v.title}</span>
+                  <span className="ww-chip ww-chip--element ww-num px-3 py-0.5 text-xs font-bold">{v.version}</span>
+                  <span className="ww-title text-sm font-semibold text-[var(--ww-paper,var(--solis-text))]">
+                    {v.title}
+                  </span>
+                  {idx === 0 && <CinnabarSeal>最新</CinnabarSeal>}
                 </div>
-                <div className="flex items-center gap-5 font-mono-num text-xs tabular-nums text-[var(--solis-text-muted)]">
+                <div className="ww-num flex items-center gap-5 text-xs text-[var(--ww-paper-dim,var(--solis-text-muted))]">
                   <span>{v.totalPulls.toLocaleString()} 抽</span>
-                  <span className="font-semibold text-[var(--solis-accent)]">{v.fiveStars.length} 金</span>
-                  {Number.isFinite(v.avgPity) && v.avgPity > 0 && <span style={{ color: getPityColor(v.avgPity) }}>均 {v.avgPity}</span>}
+                  <span className="font-semibold text-[var(--ww-gold,#e8c77b)]">{v.fiveStars.length} 金</span>
+                  {Number.isFinite(v.avgPity) && v.avgPity > 0 && (
+                    <span style={{ color: getPityColor(v.avgPity) }}>均 {v.avgPity}</span>
+                  )}
                 </div>
               </div>
               {v.fiveStars.length > 0 && (
-                <div className="mt-3.5 flex flex-wrap gap-2">
+                <div className="mt-3.5 flex flex-wrap gap-2 border-t border-white/[0.06] pt-3">
                   {v.fiveStars.map((f, i) => (
-                    <FiveStarChip key={`${f.record.id}_${i}`} name={f.record.name} pity={f.pity} artMap={artMap} skinMap={skinMap} size="md" />
+                    <FiveStarChip
+                      key={`${f.record.id}_${i}`}
+                      name={f.record.name}
+                      pity={f.pity}
+                      artMap={artMap}
+                      skinMap={skinMap}
+                      size="md"
+                      onSelect={(id) => setFocusResonatorId(id)}
+                    />
                   ))}
                 </div>
               )}

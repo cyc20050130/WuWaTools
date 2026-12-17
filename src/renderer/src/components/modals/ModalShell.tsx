@@ -2,14 +2,15 @@ import { useEffect, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'motion/react'
 import { X } from 'lucide-react'
-import { HudCornerBrackets } from '@renderer/components/wuwa/WuWaEmblems'
-import { SOLIS_SPRINGS } from '@renderer/motion/tokens'
+import { CinnabarSeal, HudCornerBrackets } from '@renderer/components/wuwa/WuWaEmblems'
+import { WW_SPRINGS } from '@renderer/motion/tokens'
 
 export interface ModalShellProps {
   open: boolean
   onClose: () => void
   title?: ReactNode
   subtitle?: ReactNode
+  seal?: ReactNode
   icon?: ReactNode
   headerRight?: ReactNode
   variant?: 'modal' | 'drawer'
@@ -27,6 +28,7 @@ export function ModalShell({
   onClose,
   title,
   subtitle,
+  seal,
   icon,
   headerRight,
   variant = 'modal',
@@ -55,37 +57,62 @@ export function ModalShell({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
+          transition={{ duration: 0.16 }}
           onClick={onClose}
-          className={`fixed inset-0 ${zIndexClass} flex ${isDrawer ? 'justify-end bg-black/55 backdrop-blur-sm' : 'items-center justify-center bg-black/70 p-4 backdrop-blur-md'}`}
+          className={`fixed inset-0 ${zIndexClass} flex ${
+            isDrawer
+              ? 'justify-end bg-[var(--ww-ink-0)]/65 backdrop-blur-[3px]'
+              : 'items-center justify-center bg-[var(--ww-ink-0)]/75 p-4 backdrop-blur-sm'
+          }`}
         >
           <motion.div
             initial={isDrawer ? { x: '100%' } : { opacity: 0, scale: 0.96, y: 12 }}
             animate={isDrawer ? { x: 0 } : { opacity: 1, scale: 1, y: 0 }}
             exit={isDrawer ? { x: '100%' } : { opacity: 0, scale: 0.96, y: 8 }}
-            transition={SOLIS_SPRINGS.snappy}
+            transition={WW_SPRINGS.snappy}
             onClick={(e) => e.stopPropagation()}
             className={
               isDrawer
-                ? `flex h-full w-full ${maxWidth} flex-col border-l border-[var(--solis-border)] bg-[var(--solis-bg-elevated)] p-5 shadow-2xl backdrop-blur-2xl ${panelClassName}`
-                : `solis-card relative flex max-h-[90vh] w-full ${maxWidth} flex-col overflow-hidden border border-[var(--solis-border)] bg-[var(--solis-bg-elevated)] shadow-2xl ${panelClassName}`
+                ? `ww-panel ww-panel--hero relative flex h-full w-full ${maxWidth} flex-col border-l border-white/10 p-5 shadow-2xl ${panelClassName}`
+                : `ww-panel ww-panel--hero ${hud ? 'ww-ticks' : ''} relative flex max-h-[90vh] w-full ${maxWidth} flex-col overflow-hidden shadow-2xl ${panelClassName}`
             }
           >
             {hud && !isDrawer && <HudCornerBrackets />}
+
             {(title || headerRight) && (
-              <div className={`flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--solis-border-subtle)] ${isDrawer ? 'mb-4 pb-3' : 'px-6 py-4'}`}>
-                <div className="flex items-center gap-2.5">
-                  {icon}
-                  <div>
-                    {title && <h2 className="text-base font-bold tracking-wide">{title}</h2>}
-                    {subtitle && <div className="mt-0.5 text-[11px] text-[var(--solis-text-muted)]">{subtitle}</div>}
+              <div className={isDrawer ? 'mb-3 shrink-0' : 'shrink-0 px-6 pt-4'}>
+                <div className={`flex flex-wrap items-center justify-between gap-2.5 ${isDrawer ? 'pb-3' : 'pb-3.5'}`}>
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    {icon && (
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[rgba(var(--ww-element-rgb),0.3)] bg-[rgba(var(--ww-element-rgb),0.1)] text-[var(--ww-element)]">
+                        {icon}
+                      </span>
+                    )}
+                    <div className="min-w-0">
+                      {title && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h2 className="ww-title truncate text-base font-bold text-[var(--ww-paper)]">{title}</h2>
+                          {seal !== undefined && seal !== null && (
+                            typeof seal === 'string' ? <CinnabarSeal>{seal}</CinnabarSeal> : seal
+                          )}
+                        </div>
+                      )}
+                      {subtitle && <div className="mt-0.5 text-[11px] text-[var(--ww-paper-dim)]">{subtitle}</div>}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {headerRight}
+                    <button
+                      type="button"
+                      aria-label="关闭"
+                      onClick={onClose}
+                      className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--ww-paper-dim)] transition hover:bg-white/10 hover:text-[var(--ww-paper)]"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  {headerRight}
-                  <button aria-label="关闭" onClick={onClose} className="rounded-lg p-1.5 text-[var(--solis-text-muted)] hover:bg-white/10 hover:text-[var(--solis-text)]">
-                    <X className="h-4 w-4" />
-                  </button>
-                </div>
+                <div className="ww-brush-divider" />
               </div>
             )}
             <div className={bodyClassName}>{children}</div>

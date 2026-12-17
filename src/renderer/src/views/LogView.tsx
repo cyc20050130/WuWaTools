@@ -3,7 +3,7 @@ import { useVirtualizer } from '@tanstack/react-virtual'
 import { Search, X } from 'lucide-react'
 import { resolveResonatorVisual } from '@renderer/components/wuwa/resonatorArt'
 import { useSolisStore } from '@renderer/store/useSolisStore'
-import { BANNER_LABELS } from '@shared/data/wuwaCatalog'
+import { BANNER_LABELS, getResonatorByName } from '@shared/data/wuwaCatalog'
 import { sortRecordsChronologically } from '@shared/engines/gachaAnalytics'
 import type { BannerType } from '@shared/types/domain'
 import { EmptyImportCard, SegmentedPills, getPityColor } from './viewHelpers'
@@ -20,6 +20,7 @@ export function LogView() {
   const artMap = useSolisStore((s) => s.resonatorArtMap)
   const skinMap = useSolisStore((s) => s.skinEnabledMap)
   const setImportModalOpen = useSolisStore((s) => s.setImportModalOpen)
+  const setFocusResonatorId = useSolisStore((s) => s.setFocusResonatorId)
 
   const [banner, setBanner] = useState<'all' | BannerType>('all')
   const [rarity, setRarity] = useState<0 | 3 | 4 | 5>(0)
@@ -54,34 +55,46 @@ export function LogView() {
   const virtualizer = useVirtualizer({
     count: filtered.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => 46,
+    estimateSize: () => 48,
     overscan: 14
   })
 
-  useEffect(() => { scrollRef.current?.scrollTo({ top: 0 }) }, [banner, rarity, query])
-  const reset = () => { setBanner('all'); setRarity(0); setQuery('') }
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: 0 })
+  }, [banner, rarity, query])
+
+  const reset = () => {
+    setBanner('all')
+    setRarity(0)
+    setQuery('')
+  }
 
   return (
-    <div className="flex h-full flex-col gap-4 pb-8">
-      <div className="solis-card flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
+    <div className="flex h-full flex-col gap-4 pb-8 xl:pr-6">
+      <div className="ww-panel ww-ticks flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
         <div className="flex items-center gap-3">
-          <span className="text-sm font-semibold">唤取流水</span>
-          <span className="font-mono-num text-xs tabular-nums text-[var(--solis-text-dim)]">
-            {filtered.length.toLocaleString()}{hasFilter && ` / ${rows.length.toLocaleString()}`} 条
+          <span className="ww-title text-sm font-semibold text-[var(--ww-paper,var(--solis-text))]">唤取流水</span>
+          <span className="ww-num text-xs text-[var(--ww-paper-faint,var(--solis-text-dim))]">
+            {filtered.length.toLocaleString()}
+            {hasFilter && ` / ${rows.length.toLocaleString()}`} 条
           </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-2 h-3.5 w-3.5 text-[var(--solis-text-dim)]" />
+            <Search className="pointer-events-none absolute left-3 top-2 h-3.5 w-3.5 text-[var(--ww-paper-faint,var(--solis-text-dim))]" />
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="搜索名称..."
-              className="w-44 rounded-full border border-[var(--solis-border-subtle)] bg-black/25 py-1.5 pl-8 pr-7 text-xs outline-none transition focus:border-[var(--solis-accent)]"
+              className="w-44 rounded-full border border-white/10 bg-[var(--ww-ink-1,#0c1016)]/80 py-1.5 pl-8 pr-7 text-xs text-[var(--ww-paper,var(--solis-text))] outline-none transition placeholder:text-[var(--ww-paper-faint,var(--solis-text-dim))] focus:border-[var(--ww-element,var(--solis-accent))]"
             />
             {query && (
-              <button onClick={() => setQuery('')} className="absolute right-2.5 top-2 text-[var(--solis-text-dim)] hover:text-[var(--solis-text)]">
+              <button
+                type="button"
+                onClick={() => setQuery('')}
+                className="absolute right-2.5 top-2 text-[var(--ww-paper-faint,var(--solis-text-dim))] hover:text-[var(--ww-paper,var(--solis-text))]"
+              >
                 <X className="h-3.5 w-3.5" />
               </button>
             )}
@@ -90,13 +103,17 @@ export function LogView() {
           <select
             value={banner}
             onChange={(e) => setBanner(e.target.value as 'all' | BannerType)}
-            className="rounded-full border border-[var(--solis-border-subtle)] bg-black/25 px-3 py-1.5 text-xs outline-none focus:border-[var(--solis-accent)]"
+            className="rounded-full border border-white/10 bg-[var(--ww-ink-1,#0c1016)]/85 px-3 py-1.5 text-xs text-[var(--ww-paper,var(--solis-text))] outline-none focus:border-[var(--ww-element,var(--solis-accent))]"
           >
             <option value="all">全部卡池</option>
-            {Object.entries(BANNER_LABELS).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+            {Object.entries(BANNER_LABELS).map(([k, label]) => (
+              <option key={k} value={k}>
+                {label}
+              </option>
+            ))}
           </select>
           {hasFilter && (
-            <button onClick={reset} className="rounded-full border border-[var(--solis-border-subtle)] px-2.5 py-1 text-[11px] text-[var(--solis-text-muted)] transition hover:border-[var(--solis-accent)] hover:text-[var(--solis-accent)]">
+            <button type="button" onClick={reset} className="ww-btn ww-btn--ghost px-2.5 py-1 text-[11px]">
               重置
             </button>
           )}
@@ -106,8 +123,8 @@ export function LogView() {
       {rows.length === 0 ? (
         <EmptyImportCard title="暂无唤取流水" onImport={() => setImportModalOpen(true)} />
       ) : (
-        <div className="solis-card flex min-h-0 flex-1 flex-col overflow-hidden">
-          <div className="grid grid-cols-12 border-b border-[var(--solis-border-subtle)] bg-black/20 px-5 py-3 text-xs font-medium text-[var(--solis-text-muted)]">
+        <div className="ww-panel--flat flex min-h-0 flex-1 flex-col overflow-hidden">
+          <div className="grid grid-cols-12 border-b border-white/10 bg-[var(--ww-ink-1,#0c1016)]/90 px-5 py-3 text-[11px] font-medium tracking-wide text-[var(--ww-paper-dim,var(--solis-text-muted))]">
             <div className="col-span-1">#</div>
             <div className="col-span-4">名称</div>
             <div className="col-span-1">星级</div>
@@ -118,8 +135,8 @@ export function LogView() {
 
           {filtered.length === 0 ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-2.5 py-12">
-              <span className="text-xs text-[var(--solis-text-dim)]">无匹配记录</span>
-              <button onClick={reset} className="rounded-full border border-[var(--solis-border)] px-3.5 py-1 text-xs text-[var(--solis-accent)] hover:bg-[var(--solis-accent-soft)]">
+              <span className="text-xs text-[var(--ww-paper-faint,var(--solis-text-dim))]">无匹配记录</span>
+              <button type="button" onClick={reset} className="ww-btn ww-btn--ghost px-3.5 py-1 text-xs">
                 清除筛选
               </button>
             </div>
@@ -129,27 +146,66 @@ export function LogView() {
                 {virtualizer.getVirtualItems().map((vRow) => {
                   const { record: rec, seq, pity } = filtered[vRow.index]
                   const isFive = rec.qualityLevel === 5
+                  const isFour = rec.qualityLevel === 4
                   const vis = isFive ? resolveResonatorVisual(rec.name, artMap, skinMap) : null
-                  const cls = isFive ? 'text-[var(--solis-accent)] font-semibold' : rec.qualityLevel === 4 ? 'text-purple-300' : 'text-[var(--solis-text-muted)]'
+                  const matchedResonator = isFive ? getResonatorByName(rec.name) : undefined
+                  const rowTint = isFive
+                    ? 'ww-rarity-5 bg-[linear-gradient(90deg,rgba(232,199,123,0.13)_0%,rgba(232,199,123,0.03)_52%,transparent_100%)] border-l-2 border-l-[var(--ww-gold,#e8c77b)]'
+                    : isFour
+                      ? 'ww-rarity-4 bg-[linear-gradient(90deg,rgba(180,140,255,0.08)_0%,rgba(180,140,255,0.015)_45%,transparent_100%)] border-l-2 border-l-[var(--ww-violet,#b48cff)]/70'
+                      : 'border-l-2 border-l-transparent'
+                  const nameCls = isFive
+                    ? 'font-semibold text-[var(--ww-gold,#e8c77b)]'
+                    : isFour
+                      ? 'font-medium text-[var(--ww-violet,#b48cff)]'
+                      : 'text-[var(--ww-paper-dim,var(--solis-text-muted))]'
+
                   return (
                     <div
                       key={rec.id}
-                      style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: `${vRow.size}px`, transform: `translateY(${vRow.start}px)` }}
-                      className={`grid grid-cols-12 items-center border-b border-[var(--solis-border-subtle)]/40 px-5 text-xs transition hover:bg-white/[0.04] ${isFive ? 'bg-[var(--solis-accent-soft)]/45' : ''}`}
+                      onClick={matchedResonator ? () => setFocusResonatorId(matchedResonator.id) : undefined}
+                      style={{
+                        position: 'absolute',
+                        top: 0,
+                        left: 0,
+                        width: '100%',
+                        height: `${vRow.size}px`,
+                        transform: `translateY(${vRow.start}px)`
+                      }}
+                      className={`grid grid-cols-12 items-center border-b border-white/[0.05] px-5 text-xs transition-colors hover:bg-white/[0.045] ${rowTint} ${
+                        matchedResonator ? 'cursor-pointer' : ''
+                      }`}
                     >
-                      <div className="col-span-1 font-mono-num text-[11px] tabular-nums text-[var(--solis-text-dim)]">{seq}</div>
-                      <div className={`col-span-4 flex items-center gap-2 truncate ${cls}`}>
-                        {vis?.avatarSrc && <img src={vis.avatarSrc} alt={rec.name} className="h-5 w-5 shrink-0 rounded-full object-cover object-top ring-1 ring-white/15" />}
-                        <span className="truncate">{rec.name}</span>
+                      <div className="ww-num col-span-1 text-[11px] text-[var(--ww-paper-faint,var(--solis-text-dim))]">
+                        {seq}
                       </div>
-                      <div className={`col-span-1 font-mono-num tabular-nums ${cls}`}>{rec.qualityLevel}★</div>
-                      <div className="col-span-2 truncate text-[var(--solis-text-muted)]">
+                      <div className={`col-span-4 flex items-center gap-2 truncate ${nameCls}`}>
+                        {vis?.avatarSrc && (
+                          <img
+                            src={vis.avatarSrc}
+                            alt={rec.name}
+                            className="h-6 w-6 shrink-0 rounded-full object-cover object-top ring-1 ring-[rgba(232,199,123,0.42)]"
+                          />
+                        )}
+                        <span className="truncate">{rec.name}</span>
+                        {isFive && <span className="ww-seal shrink-0">五星</span>}
+                      </div>
+                      <div className={`ww-num col-span-1 ${nameCls}`}>{rec.qualityLevel}★</div>
+                      <div className="col-span-2 truncate text-[var(--ww-paper-dim,var(--solis-text-muted))]">
                         {(BANNER_LABELS[rec.cardPoolType] ?? rec.cardPoolType).replace('唤取', '')}
                       </div>
-                      <div className="col-span-1 text-right font-mono-num tabular-nums">
-                        {isFive ? <span className="font-bold" style={{ color: getPityColor(pity) }}>{pity}</span> : <span className="text-[var(--solis-text-dim)]">{pity}</span>}
+                      <div className="ww-num col-span-1 text-right">
+                        {isFive ? (
+                          <span className="font-bold" style={{ color: getPityColor(pity) }}>
+                            {pity}
+                          </span>
+                        ) : (
+                          <span className="text-[var(--ww-paper-faint,var(--solis-text-dim))]">{pity}</span>
+                        )}
                       </div>
-                      <div className="col-span-3 text-right font-mono-num text-[11px] tabular-nums text-[var(--solis-text-dim)]">{rec.time}</div>
+                      <div className="ww-num col-span-3 text-right text-[11px] text-[var(--ww-paper-faint,var(--solis-text-dim))]">
+                        {rec.time}
+                      </div>
                     </div>
                   )
                 })}

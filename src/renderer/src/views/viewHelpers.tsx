@@ -1,32 +1,103 @@
 import { memo } from 'react'
 import { Download } from 'lucide-react'
-import { TacetMarkIcon } from '@renderer/components/wuwa/WuWaEmblems'
+import { CinnabarSeal, InkCloud, TacetMarkIcon } from '@renderer/components/wuwa/WuWaEmblems'
 import { resolveResonatorVisual } from '@renderer/components/wuwa/resonatorArt'
-import type { ResonatorArtMap, SubstatEvaluation } from '@shared/types/domain'
+import type { ResonatorArtMap, SubstatEvaluation, WuWaElement } from '@shared/types/domain'
 
 export const GRADE_COLORS: Record<string, string> = {
-  ACE: '#e8c77b', SSS: '#5eead4', SS: '#60a5fa', S: '#c084fc', A: '#4ade80', B: '#94a3b8', C: '#64748b'
+  ACE: '#e8c77b',
+  SSS: '#5eead4',
+  SS: '#4cc3f5',
+  S: '#b48cff',
+  A: '#3fe0b0',
+  B: '#a9a397',
+  C: '#6d6a63'
 }
 
 export const TIER_COLORS: Record<string, string> = {
-  满档: '#e8c77b', 高档: '#5eead4', 中档: '#60a5fa', 低档: '#64748b'
+  满档: '#e8c77b',
+  高档: '#5eead4',
+  中档: '#d6d0c4',
+  低档: '#6d6a63'
 }
 
-export const getPityColor = (pity: number) => (pity <= 35 ? '#34d399' : pity <= 65 ? '#e8c77b' : '#fb7185')
+export const getPityColor = (pity: number) =>
+  pity <= 35 ? '#5eead4' : pity <= 65 ? '#e8c77b' : pity <= 73 ? '#e87d56' : '#d95346'
 
 export function getRollTierPill(sub: SubstatEvaluation) {
   const label = `T${sub.tierIndex + 1}`
-  if (sub.tierIndex === sub.tierCount - 1)
-    return { label, color: '#e8c77b', bg: 'rgba(232,199,123,0.16)', border: 'rgba(232,199,123,0.38)' }
-  if (sub.tierPercent >= 65)
-    return { label, color: '#5eead4', bg: 'rgba(94,234,212,0.14)', border: 'rgba(94,234,212,0.32)' }
-  if (sub.tierPercent >= 35)
-    return { label, color: '#60a5fa', bg: 'rgba(96,165,250,0.14)', border: 'rgba(96,165,250,0.28)' }
-  return { label, color: '#94a3b8', bg: 'rgba(148,163,184,0.12)', border: 'rgba(148,163,184,0.22)' }
+  if (sub.tierIndex === sub.tierCount - 1) {
+    return {
+      label,
+      color: '#e8c77b',
+      bg: 'rgba(232,199,123,0.16)',
+      border: 'rgba(232,199,123,0.46)',
+      isMax: true
+    }
+  }
+  if (sub.tierPercent >= 65) {
+    return {
+      label,
+      color: '#5eead4',
+      bg: 'rgba(94,234,212,0.13)',
+      border: 'rgba(94,234,212,0.34)',
+      isMax: false
+    }
+  }
+  if (sub.tierPercent >= 35) {
+    return {
+      label,
+      color: '#d6d0c4',
+      bg: 'rgba(236,230,216,0.08)',
+      border: 'rgba(236,230,216,0.18)',
+      isMax: false
+    }
+  }
+  return {
+    label,
+    color: '#8a857c',
+    bg: 'rgba(109,106,99,0.12)',
+    border: 'rgba(109,106,99,0.24)',
+    isMax: false
+  }
+}
+
+const SONATA_ELEMENT_COLOR: Record<string, { element: WuWaElement | 'neutral'; color: string; rgb: string }> = {
+  愿戴荣光之旅: { element: 'aero', color: '#3fe0b0', rgb: '63, 224, 176' },
+  啸谷长风: { element: 'aero', color: '#3fe0b0', rgb: '63, 224, 176' },
+  流云逝尽之空: { element: 'aero', color: '#3fe0b0', rgb: '63, 224, 176' },
+  息界同调之律: { element: 'aero', color: '#3fe0b0', rgb: '63, 224, 176' },
+  凝夜白霜: { element: 'glacio', color: '#4cc3f5', rgb: '76, 195, 245' },
+  凌冽决断之心: { element: 'glacio', color: '#4cc3f5', rgb: '76, 195, 245' },
+  熔山裂谷: { element: 'fusion', color: '#f06a46', rgb: '240, 106, 70' },
+  无惧浪涛之勇: { element: 'fusion', color: '#f06a46', rgb: '240, 106, 70' },
+  奔狼燎原之焰: { element: 'fusion', color: '#f06a46', rgb: '240, 106, 70' },
+  焚羽猎魔之影: { element: 'fusion', color: '#f06a46', rgb: '240, 106, 70' },
+  长路启航之星: { element: 'fusion', color: '#f06a46', rgb: '240, 106, 70' },
+  彻空冥雷: { element: 'electro', color: '#a970ff', rgb: '169, 112, 255' },
+  荣斗铸锋之冠: { element: 'electro', color: '#a970ff', rgb: '169, 112, 255' },
+  浮星祛暗: { element: 'spectro', color: '#f3d36b', rgb: '243, 211, 107' },
+  此间永驻之光: { element: 'spectro', color: '#f3d36b', rgb: '243, 211, 107' },
+  逆光跃彩之约: { element: 'spectro', color: '#f3d36b', rgb: '243, 211, 107' },
+  沉日劫明: { element: 'havoc', color: '#c8408f', rgb: '200, 64, 143' },
+  幽夜隐匿之帷: { element: 'havoc', color: '#c8408f', rgb: '200, 64, 143' },
+  失序彼岸之梦: { element: 'havoc', color: '#c8408f', rgb: '200, 64, 143' },
+  命理崩毁之弦: { element: 'havoc', color: '#c8408f', rgb: '200, 64, 143' },
+  轻云出月: { element: 'neutral', color: '#5eead4', rgb: '94, 234, 212' },
+  隐世回光: { element: 'neutral', color: '#e8c77b', rgb: '232, 199, 123' },
+  星构寻辉之环: { element: 'neutral', color: '#e8c77b', rgb: '232, 199, 123' }
+}
+
+export function getSonataAccent(sonataSet: string) {
+  return SONATA_ELEMENT_COLOR[sonataSet] ?? { element: 'neutral' as const, color: '#e8c77b', rgb: '232, 199, 123' }
 }
 
 export function SegmentedPills<T extends string | number>({
-  items, value, onChange, variant = 'solid', compact = false
+  items,
+  value,
+  onChange,
+  variant = 'solid',
+  compact = false
 }: {
   items: readonly { id: T; label: string }[]
   value: T
@@ -35,18 +106,25 @@ export function SegmentedPills<T extends string | number>({
   compact?: boolean
 }) {
   const pad = compact ? 'px-2.5 py-0.5 text-[11px]' : 'px-3 py-1 text-xs'
-  const wrap = variant === 'solid' ? 'flex items-center gap-1 rounded-full border border-[var(--solis-border-subtle)] bg-black/20 p-1' : 'flex items-center gap-1'
-  const activeCls = variant === 'solid'
-    ? 'bg-[var(--solis-accent)] text-black font-semibold'
-    : 'border border-[var(--solis-border)] bg-[var(--solis-accent-soft)] font-semibold text-[var(--solis-accent)]'
+  const wrap =
+    variant === 'solid'
+      ? 'flex items-center gap-1 rounded-full border border-white/10 bg-[var(--ww-ink-1,#0c1016)]/75 p-1'
+      : 'flex items-center gap-1'
+  const activeCls =
+    variant === 'solid'
+      ? 'bg-[var(--ww-element,var(--solis-accent))] text-[var(--ww-ink-0,#07090c)] font-semibold shadow-sm'
+      : 'ww-chip ww-chip--element font-semibold'
   return (
     <div className={wrap}>
       {items.map((item) => (
         <button
           key={String(item.id)}
+          type="button"
           onClick={() => onChange(item.id)}
-          className={`rounded-full font-mono-num tabular-nums transition ${pad} ${
-            item.id === value ? activeCls : 'text-[var(--solis-text-muted)] hover:bg-white/5 hover:text-[var(--solis-text)]'
+          className={`ww-num rounded-full transition ${pad} ${
+            item.id === value
+              ? activeCls
+              : 'text-[var(--ww-paper-dim,var(--solis-text-muted))] hover:bg-white/[0.06] hover:text-[var(--ww-paper,var(--solis-text))]'
           }`}
         >
           {item.label}
@@ -57,7 +135,13 @@ export function SegmentedPills<T extends string | number>({
 }
 
 export const FiveStarChip = memo(function FiveStarChip({
-  name, pity, isOffBanner, artMap, skinMap, size = 'sm'
+  name,
+  pity,
+  isOffBanner,
+  artMap,
+  skinMap,
+  size = 'sm',
+  onSelect
 }: {
   name: string
   pity: number
@@ -65,39 +149,69 @@ export const FiveStarChip = memo(function FiveStarChip({
   artMap: ResonatorArtMap
   skinMap: Record<string, boolean>
   size?: 'sm' | 'md'
+  onSelect?: (resonatorId: string) => void
 }) {
   const vis = resolveResonatorVisual(name, artMap, skinMap)
   const color = getPityColor(pity)
+  const clickable = Boolean(onSelect && vis.resonatorId)
+  const Tag = clickable ? 'button' : 'div'
+
   return (
-    <div className="flex items-center gap-1.5 rounded-full border border-[var(--solis-border-subtle)] bg-white/[0.04] py-0.5 pl-1 pr-2.5 text-xs transition hover:border-white/20 hover:bg-white/[0.08]">
+    <Tag
+      {...(clickable ? { type: 'button' as const, onClick: () => onSelect?.(vis.resonatorId) } : {})}
+      className={`group flex items-center gap-1.5 rounded-full border border-[rgba(232,199,123,0.22)] bg-[var(--ww-ink-2,#121821)]/80 py-0.5 pl-1 pr-2.5 text-xs text-[var(--ww-paper,var(--solis-text))] transition hover:border-[rgba(232,199,123,0.48)] hover:bg-[var(--ww-ink-3,#1a2230)]/90 ${
+        clickable ? 'cursor-pointer' : ''
+      }`}
+    >
       {vis.avatarSrc ? (
-        <img src={vis.avatarSrc} alt={name} loading="lazy" className={`${size === 'md' ? 'h-6 w-6' : 'h-5 w-5'} rounded-full object-cover object-top ring-1 ring-white/15`} />
+        <img
+          src={vis.avatarSrc}
+          alt={name}
+          loading="lazy"
+          className={`${size === 'md' ? 'h-6 w-6' : 'h-5 w-5'} rounded-full object-cover object-top ring-1 ring-[rgba(232,199,123,0.35)]`}
+        />
       ) : (
         <span className="ml-1 h-2 w-2 rounded-full" style={{ backgroundColor: color }} />
       )}
       <span className={size === 'sm' ? 'max-w-[76px] truncate font-medium' : 'font-medium'}>{name}</span>
-      <span className="font-mono-num font-bold tabular-nums" style={{ color }}>{pity}</span>
-      {isOffBanner && <span className="rounded bg-rose-500/20 px-1 text-[10px] font-semibold text-rose-300">歪</span>}
-    </div>
+      <span className="ww-num font-bold" style={{ color }}>
+        {pity}
+      </span>
+      {isOffBanner && <CinnabarSeal className="!px-1 !py-0 !text-[9px]">歪</CinnabarSeal>}
+    </Tag>
   )
 })
 
-export function EmptyImportCard({ title, subtitle, onImport, hero = false }: {
+export function EmptyImportCard({
+  title,
+  subtitle,
+  onImport,
+  hero = false
+}: {
   title: string
   subtitle?: string
   onImport: () => void
   hero?: boolean
 }) {
   return (
-    <div className={`solis-card flex flex-col items-center justify-center text-center ${hero ? 'px-6 py-14' : 'h-64 gap-3 px-6'}`}>
+    <div
+      className={`ww-panel ${hero ? 'ww-panel--hero px-6 py-16' : 'ww-panel--flat h-64 gap-3 px-6'} ww-ticks relative flex flex-col items-center justify-center overflow-hidden text-center`}
+    >
+      <InkCloud className="pointer-events-none absolute -right-10 -top-8 h-40 w-64 opacity-25" />
       {hero && (
-        <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border border-[var(--solis-border)] bg-[var(--solis-accent-soft)] text-[var(--solis-accent)]">
+        <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-xl border border-[rgba(var(--ww-element-rgb,232,199,123),0.36)] bg-[rgba(var(--ww-element-rgb,232,199,123),0.12)] text-[var(--ww-element,var(--solis-accent))]">
           <TacetMarkIcon className="h-6 w-6" />
         </div>
       )}
-      <div className={hero ? 'text-lg font-semibold tracking-tight' : 'text-sm font-medium text-[var(--solis-text-muted)]'}>{title}</div>
-      {subtitle && <p className="mt-1 text-xs text-[var(--solis-text-dim)]">{subtitle}</p>}
-      <button onClick={onImport} className={`solis-btn flex items-center gap-1.5 bg-[var(--solis-accent)] text-xs font-semibold text-black ${hero ? 'mt-5 px-5 py-2 shadow-lg' : 'px-4 py-1.5'}`}>
+      <div className={hero ? 'ww-title text-lg font-semibold text-[var(--ww-paper,var(--solis-text))]' : 'text-sm font-medium text-[var(--ww-paper-dim,var(--solis-text-muted))]'}>
+        {title}
+      </div>
+      {subtitle && <p className="mt-1.5 max-w-md text-xs text-[var(--ww-paper-faint,var(--solis-text-dim))]">{subtitle}</p>}
+      <button
+        type="button"
+        onClick={onImport}
+        className={`ww-btn ww-btn--primary flex items-center gap-1.5 text-xs font-semibold ${hero ? 'mt-5 px-5 py-2' : 'px-4 py-1.5'}`}
+      >
         <Download className="h-3.5 w-3.5" /> {hero ? '打开导入中心' : '导入抽卡记录'}
       </button>
     </div>

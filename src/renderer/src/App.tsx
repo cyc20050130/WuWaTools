@@ -2,10 +2,13 @@ import { Suspense, lazy, useEffect, useState, type ReactNode } from 'react'
 import { motion, AnimatePresence } from 'motion/react'
 import { AlertCircle, ClipboardCheck, Download, Link2, Loader2, RefreshCw, Upload, UserPlus, X } from 'lucide-react'
 import { ResonanceShaderCanvas } from '@renderer/components/effects/ResonanceShaderCanvas'
-import { TopNavBar } from '@renderer/components/layout/TopNavBar'
-import { TacetMarkIcon } from '@renderer/components/wuwa/WuWaEmblems'
+import { SideNav } from '@renderer/components/layout/SideNav'
+import { SplashBackdrop } from '@renderer/components/layout/SplashBackdrop'
+import { TitleStrip } from '@renderer/components/layout/TitleStrip'
+import { FrequencyLoader } from '@renderer/components/wuwa/FrequencyLoader'
+import { CinnabarSeal, TacetMarkIcon } from '@renderer/components/wuwa/WuWaEmblems'
 import { useT } from '@renderer/i18n'
-import { SOLIS_EASINGS, SOLIS_SPRINGS, getViewTransition, getViewVariants } from '@renderer/motion/tokens'
+import { WW_EASINGS, WW_SPRINGS, getInkWipeVariants } from '@renderer/motion/tokens'
 import { useSolisStore } from '@renderer/store/useSolisStore'
 import { ConveneView } from '@renderer/views/ConveneView'
 import type { ViewTab } from '@shared/types/domain'
@@ -25,7 +28,9 @@ const SHORTCUT_TABS: ViewTab[] = ['convene', 'echo', 'archive', 'version', 'log'
 
 function LazyOnOpen({ open, children }: { open: boolean; children: ReactNode }) {
   const [everOpened, setEverOpened] = useState(open)
-  useEffect(() => { if (open && !everOpened) setEverOpened(true) }, [open, everOpened])
+  useEffect(() => {
+    if (open && !everOpened) setEverOpened(true)
+  }, [open, everOpened])
   return everOpened ? <Suspense fallback={null}>{children}</Suspense> : null
 }
 
@@ -34,7 +39,9 @@ function isEditable(t: EventTarget | null): boolean {
 }
 
 function EmptyProfileCanvas({
-  onOpenImport, onOpenKuroLink, onCreateProfile
+  onOpenImport,
+  onOpenKuroLink,
+  onCreateProfile
 }: {
   onOpenImport: () => void
   onOpenKuroLink: () => void
@@ -58,8 +65,11 @@ function EmptyProfileCanvas({
     e.preventDefault()
     if (!uid.trim() || submitting) return
     setSubmitting(true)
-    try { await onCreateProfile({ uid: uid.trim(), label: label.trim(), region }) }
-    finally { setSubmitting(false) }
+    try {
+      await onCreateProfile({ uid: uid.trim(), label: label.trim(), region })
+    } finally {
+      setSubmitting(false)
+    }
   }
 
   const syncKuroNow = async () => {
@@ -69,19 +79,29 @@ function EmptyProfileCanvas({
 
   return (
     <div className="flex h-full min-h-[520px] items-center justify-center pb-12">
-      <motion.div initial={{ opacity: 0, y: 14, scale: 0.985 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={{ duration: 0.42, ease: SOLIS_EASINGS.silk }} className="solis-card w-full max-w-xl px-8 py-10 text-center">
-        <div className="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-2xl border border-[var(--solis-border)] bg-[var(--solis-accent-soft)] shadow-[0_0_28px_-6px_var(--solis-glow)]">
-          <TacetMarkIcon className="tacet-pulse h-7 w-7 text-[var(--solis-accent)]" />
+      <motion.div
+        initial={{ opacity: 0, y: 14, scale: 0.985 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ duration: 0.28, ease: WW_EASINGS.inkBrush }}
+        className="ww-panel ww-panel--hero ww-ticks w-full max-w-xl px-8 py-10 text-center"
+      >
+        <div className="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-2xl border border-[rgba(var(--ww-element-rgb),0.4)] bg-[rgba(var(--ww-element-rgb),0.12)] shadow-[0_0_28px_-6px_rgba(var(--ww-element-rgb),0.55)]">
+          <TacetMarkIcon className="h-7 w-7 text-[var(--ww-element)]" />
         </div>
-        <h1 className="text-xl font-semibold tracking-[0.18em]">{t('brand.title')}</h1>
-        <p className="mt-2 text-xs tracking-wider text-[var(--solis-text-muted)]">{t('app.emptySubtitle')}</p>
+        <div className="flex items-center justify-center gap-2">
+          <h2 className="ww-title text-xl font-semibold text-[var(--ww-paper)]">{t('brand.title')}</h2>
+          <CinnabarSeal>{t('nav.sealTag')}</CinnabarSeal>
+        </div>
+        <p className="mt-2 text-xs tracking-wider text-[var(--ww-paper-dim)]">{t('app.emptySubtitle')}</p>
 
         {(kuroStatus?.hasToken || kuroWidget) && (
-          <div className="mt-5 rounded-xl border border-[var(--solis-border)] bg-[var(--solis-accent-soft)]/50 px-4 py-3 text-left text-xs">
+          <div className="ww-panel ww-panel--flat mt-5 px-4 py-3 text-left text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
-                <div className="font-semibold text-[var(--solis-text)]">
-                  {kuroWidget ? `${kuroWidget.roleName || '漂泊者'} · ${kuroWidget.waveplatesCurrent}/${kuroWidget.waveplatesMax}` : t('nav.kuroLinked')}
+                <div className="font-semibold text-[var(--ww-paper)]">
+                  {kuroWidget
+                    ? `${kuroWidget.roleName || '漂泊者'} · ${kuroWidget.waveplatesCurrent}/${kuroWidget.waveplatesMax}`
+                    : t('nav.kuroLinked')}
                 </div>
                 {kuroLastError && (
                   <div className="mt-0.5 flex items-center gap-1 text-[11px] text-rose-300">
@@ -89,7 +109,12 @@ function EmptyProfileCanvas({
                   </div>
                 )}
               </div>
-              <button type="button" disabled={kuroSyncing} onClick={() => void syncKuroNow()} className="solis-btn flex shrink-0 items-center gap-1.5 bg-[var(--solis-accent)] px-3 py-1.5 text-[11px] font-bold text-black disabled:opacity-50">
+              <button
+                type="button"
+                disabled={kuroSyncing}
+                onClick={() => void syncKuroNow()}
+                className="ww-btn ww-btn--primary flex shrink-0 items-center gap-1.5 px-3 py-1.5 text-[11px] font-bold disabled:opacity-50"
+              >
                 {kuroSyncing ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
                 {kuroSyncing ? t('app.syncing') : t('app.syncKuroNow')}
               </button>
@@ -97,34 +122,104 @@ function EmptyProfileCanvas({
           </div>
         )}
 
-        <div className="mx-auto my-6 h-px w-24 bg-gradient-to-r from-transparent via-[var(--solis-border)] to-transparent" />
+        <div className="ww-brush-divider mx-auto my-6 max-w-xs" />
+
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           {[
-            { id: 'import', label: t('app.importLocalLog'), icon: <Download className="h-4 w-4" />, cls: 'border-[var(--solis-border)] bg-[var(--solis-accent-soft)] text-[var(--solis-accent)]', onClick: onOpenImport },
-            { id: 'kuro', label: t('app.linkKuro'), icon: <Link2 className="h-4 w-4" />, cls: 'border-[var(--solis-border-subtle)] bg-white/[0.04] text-[var(--solis-secondary)] group-hover:border-[var(--solis-border)]', onClick: onOpenKuroLink },
-            { id: 'uid', label: t('app.createUid'), icon: <UserPlus className="h-4 w-4" />, cls: 'border-[var(--solis-border-subtle)] bg-white/[0.04] text-[var(--solis-text)] group-hover:border-[var(--solis-border)] group-hover:text-[var(--solis-accent)]', onClick: () => setCreating((v) => !v) }
+            {
+              id: 'import',
+              label: t('app.importLocalLog'),
+              icon: <Download className="h-4 w-4" />,
+              cls: 'border-[rgba(var(--ww-element-rgb),0.45)] bg-[rgba(var(--ww-element-rgb),0.14)] text-[var(--ww-element)]',
+              onClick: onOpenImport
+            },
+            {
+              id: 'kuro',
+              label: t('app.linkKuro'),
+              icon: <Link2 className="h-4 w-4" />,
+              cls: 'border-[rgba(200,70,58,0.45)] bg-[var(--ww-cinnabar-soft)] text-[#fca5a5]',
+              onClick: onOpenKuroLink
+            },
+            {
+              id: 'uid',
+              label: t('app.createUid'),
+              icon: <UserPlus className="h-4 w-4" />,
+              cls: 'border-white/15 bg-white/[0.04] text-[var(--ww-paper)] group-hover:border-[rgba(var(--ww-element-rgb),0.45)] group-hover:text-[var(--ww-element)]',
+              onClick: () => setCreating((v) => !v)
+            }
           ].map((a) => (
-            <button key={a.id} type="button" onClick={a.onClick} className={`solis-card solis-card-interactive group flex flex-col items-center gap-2.5 p-4 text-center ${a.id === 'uid' && creating ? 'border-[var(--solis-border)]' : ''}`}>
-              <span className={`flex h-9 w-9 items-center justify-center rounded-xl border transition group-hover:scale-105 ${a.cls}`}>{a.icon}</span>
-              <span className="text-xs font-semibold">{a.label}</span>
-            </button>
+            <motion.button
+              key={a.id}
+              type="button"
+              whileTap={{ scale: 0.98 }}
+              onClick={a.onClick}
+              className={`ww-panel ww-panel--flat group flex flex-col items-center gap-2.5 p-4 text-center transition hover:border-[rgba(var(--ww-element-rgb),0.5)] ${
+                a.id === 'uid' && creating ? 'border-[rgba(var(--ww-element-rgb),0.55)]' : ''
+              }`}
+            >
+              <span className={`flex h-9 w-9 items-center justify-center rounded-lg border transition group-hover:scale-105 ${a.cls}`}>
+                {a.icon}
+              </span>
+              <span className="text-xs font-semibold text-[var(--ww-paper)]">{a.label}</span>
+            </motion.button>
           ))}
         </div>
+
         <AnimatePresence initial={false}>
           {creating && (
-            <motion.form initial={{ opacity: 0, height: 0, marginTop: 0 }} animate={{ opacity: 1, height: 'auto', marginTop: 18 }} exit={{ opacity: 0, height: 0, marginTop: 0 }} transition={SOLIS_SPRINGS.smooth} onSubmit={(e) => void submit(e)} className="overflow-hidden text-left">
-              <div className="space-y-2.5 rounded-xl border border-[var(--solis-border-subtle)] bg-black/25 p-4 backdrop-blur-md">
+            <motion.form
+              initial={{ opacity: 0, height: 0, marginTop: 0 }}
+              animate={{ opacity: 1, height: 'auto', marginTop: 18 }}
+              exit={{ opacity: 0, height: 0, marginTop: 0 }}
+              transition={WW_SPRINGS.smooth}
+              onSubmit={(e) => void submit(e)}
+              className="overflow-hidden text-left"
+            >
+              <div className="ww-panel ww-panel--flat space-y-2.5 p-4">
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  <input autoFocus value={uid} onChange={(e) => setUid(e.target.value)} placeholder="输入你的游戏 UID" className="font-mono-num w-full rounded-lg border border-[var(--solis-border-subtle)] bg-black/35 px-3 py-2 text-xs outline-none focus:border-[var(--solis-accent)]" />
-                  <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="档案备注（可选）" className="w-full rounded-lg border border-[var(--solis-border-subtle)] bg-black/35 px-3 py-2 text-xs outline-none focus:border-[var(--solis-accent)]" />
+                  <input
+                    autoFocus
+                    value={uid}
+                    onChange={(e) => setUid(e.target.value)}
+                    placeholder={t('nav.uidPlaceholder')}
+                    className="ww-num w-full rounded-md border border-white/10 bg-[var(--ww-ink-0)]/80 px-3 py-2 text-xs text-[var(--ww-paper)] outline-none focus:border-[var(--ww-element)]"
+                  />
+                  <input
+                    value={label}
+                    onChange={(e) => setLabel(e.target.value)}
+                    placeholder={t('nav.labelPlaceholder')}
+                    className="w-full rounded-md border border-white/10 bg-[var(--ww-ink-0)]/80 px-3 py-2 text-xs text-[var(--ww-paper)] outline-none focus:border-[var(--ww-element)]"
+                  />
                 </div>
                 <div className="flex items-center justify-between pt-1">
                   <div className="flex gap-1.5 text-[11px]">
-                    {([['cn', '国服'], ['global', '国际服']] as const).map(([r, t]) => (
-                      <button key={r} type="button" onClick={() => setRegion(r)} className={`rounded-md px-2.5 py-1 transition ${region === r ? 'bg-[var(--solis-accent)] font-semibold text-black' : 'bg-white/5 text-[var(--solis-text-muted)] hover:text-[var(--solis-text)]'}`}>{t}</button>
+                    {(
+                      [
+                        ['cn', t('nav.regionCn')],
+                        ['global', t('nav.regionGlobal')]
+                      ] as const
+                    ).map(([r, labelText]) => (
+                      <button
+                        key={r}
+                        type="button"
+                        onClick={() => setRegion(r)}
+                        className={`rounded px-2.5 py-1 transition ${
+                          region === r
+                            ? 'bg-[var(--ww-element)] font-semibold text-[var(--ww-ink-0)]'
+                            : 'bg-white/[0.05] text-[var(--ww-paper-dim)] hover:text-[var(--ww-paper)]'
+                        }`}
+                      >
+                        {labelText}
+                      </button>
                     ))}
                   </div>
-                  <button type="submit" disabled={!uid.trim() || submitting} className="solis-btn bg-[var(--solis-accent)] px-4 py-1.5 text-xs font-semibold text-black disabled:opacity-40">进入工坊</button>
+                  <button
+                    type="submit"
+                    disabled={!uid.trim() || submitting}
+                    className="ww-btn ww-btn--primary px-4 py-1.5 text-xs font-semibold disabled:opacity-40"
+                  >
+                    {t('app.enterWorkshop')}
+                  </button>
                 </div>
               </div>
             </motion.form>
@@ -165,13 +260,21 @@ export function App() {
   const [dragActive, setDragActive] = useState(false)
   const anyModal = importModalOpen || appearanceDrawerOpen || shareModalOpen || gameLinkModalOpen || artGalleryModalOpen
 
-  useEffect(() => { void initApp() }, [initApp])
-  useEffect(() => { document.documentElement.lang = locale }, [locale])
+  useEffect(() => {
+    void initApp()
+  }, [initApp])
+  useEffect(() => {
+    document.documentElement.lang = locale
+  }, [locale])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setImportModalOpen(false); setAppearanceDrawerOpen(false); setShareModalOpen(false); setGameLinkModalOpen(false); setArtGalleryModal(false)
+        setImportModalOpen(false)
+        setAppearanceDrawerOpen(false)
+        setShareModalOpen(false)
+        setGameLinkModalOpen(false)
+        setArtGalleryModal(false)
         return
       }
       if (anyModal || e.ctrlKey || e.metaKey || e.altKey || isEditable(e.target)) return
@@ -183,7 +286,8 @@ export function App() {
   }, [anyModal, setActiveTab, setImportModalOpen, setAppearanceDrawerOpen, setShareModalOpen, setGameLinkModalOpen, setArtGalleryModal])
 
   const onDrop = async (e: React.DragEvent) => {
-    e.preventDefault(); setDragActive(false)
+    e.preventDefault()
+    setDragActive(false)
     const file = e.dataTransfer.files?.[0]
     if (!file || !/\.(json|csv)$/i.test(file.name)) return
     try {
@@ -194,72 +298,185 @@ export function App() {
   }
 
   return (
-    <div onDragOver={(e) => { e.preventDefault(); setDragActive(true) }} onDragLeave={(e) => { if (e.currentTarget === e.target) setDragActive(false) }} onDrop={onDrop} className="solis-ambient-mesh relative flex h-screen w-screen flex-col overflow-hidden text-[var(--solis-text)]">
-      {appearance.wallpaperDataUrl && <div className="pointer-events-none fixed inset-0 z-0 bg-cover bg-center opacity-55" style={{ backgroundImage: `url(${appearance.wallpaperDataUrl})` }} />}
-      <ResonanceShaderCanvas quality={appearance.motionQuality} enabled={appearance.useWebGLShader ?? true} themeId={appearance.themeId} customAccent={appearance.customAccent} />
-      <TopNavBar />
+    <div
+      onDragOver={(e) => {
+        e.preventDefault()
+        setDragActive(true)
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setDragActive(false)
+      }}
+      onDrop={onDrop}
+      className="solis-ambient-mesh relative flex h-screen w-screen flex-row overflow-hidden bg-[var(--ww-ink-0)] text-[var(--ww-paper)]"
+    >
+      {/* Layer 0: Custom wallpaper (if set) + WebGL Ink-Wash & Frequency Shader */}
+      {appearance.wallpaperDataUrl && (
+        <div
+          className="pointer-events-none fixed inset-0 z-0 bg-cover bg-center opacity-45"
+          style={{ backgroundImage: `url(${appearance.wallpaperDataUrl})` }}
+        />
+      )}
+      <ResonanceShaderCanvas
+        quality={appearance.motionQuality}
+        enabled={appearance.useWebGLShader ?? true}
+        themeId={appearance.themeId}
+        customAccent={appearance.customAccent}
+      />
 
-      <AnimatePresence>
-        {detectedClipboardUrl && (
-          <motion.div initial={{ opacity: 0, y: -16 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -16 }} className="relative z-30 flex items-center justify-between border-b border-[var(--solis-border)] bg-[var(--solis-accent-soft)] px-5 py-2 text-xs backdrop-blur-md">
-            <span className="flex items-center gap-2 font-semibold">
-              <ClipboardCheck className="h-4 w-4 text-[var(--solis-accent)]" />
-              检测到剪贴板中的《鸣潮》唤取链接 · UID {detectedClipboardUrl.uid} ({detectedClipboardUrl.region === 'global' ? '国际服' : '国服'})
-            </span>
-            <div className="flex items-center gap-2">
-              <button onClick={() => { void fetchGachaByUrl(detectedClipboardUrl.rawUrl); clearDetectedClipboardUrl() }} className="rounded bg-[var(--solis-accent)] px-3 py-1 font-bold text-black">立即同步</button>
-              <button onClick={clearDetectedClipboardUrl} className="rounded p-1 hover:bg-white/10"><X className="h-3.5 w-3.5" /></button>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {/* Layer 1: Focus Resonator Official Splash Backdrop */}
+      <SplashBackdrop />
 
-      <main className="relative z-10 min-h-0 flex-1 overflow-y-auto px-6 pt-6">
-        {!initialized ? (
-          <div className="flex h-full items-center justify-center text-sm tracking-widest text-[var(--solis-accent)]">{t('app.booting')}</div>
-        ) : (
-          <AnimatePresence mode="wait">
-            <motion.div key={activeTab} variants={getViewVariants(appearance.motionQuality)} initial="initial" animate="animate" exit="exit" transition={getViewTransition(appearance.motionQuality)} className="mx-auto h-full max-w-[1440px]">
-              {!activeProfile && (activeTab === 'convene' || activeTab === 'log' || activeTab === 'echo') ? (
-                <EmptyProfileCanvas onOpenImport={() => setImportModalOpen(true)} onOpenKuroLink={() => setGameLinkModalOpen(true)} onCreateProfile={createProfile} />
-              ) : (
-                <Suspense fallback={<div className="flex h-64 items-center justify-center text-xs tracking-widest text-[var(--solis-text-dim)]">{t('app.loading')}</div>}>
-                  {activeTab === 'convene' && <ConveneView />}
-                  {activeTab === 'log' && <LogView />}
-                  {activeTab === 'archive' && <ArchiveView />}
-                  {activeTab === 'version' && <VersionView />}
-                  {activeTab === 'echo' && <EchoView />}
-                </Suspense>
-              )}
+      {/* Layer 2: Left Vertical Terminal Sidebar */}
+      <SideNav />
+
+      {/* Layer 2: Main Content Column */}
+      <div className="relative z-10 flex min-w-0 flex-1 flex-col overflow-hidden">
+        <TitleStrip />
+
+        <AnimatePresence>
+          {detectedClipboardUrl && (
+            <motion.div
+              initial={{ opacity: 0, y: -12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -12 }}
+              transition={{ duration: 0.2, ease: WW_EASINGS.inkBrush }}
+              className="relative z-20 flex items-center justify-between border-b border-[rgba(var(--ww-element-rgb),0.3)] bg-[rgba(var(--ww-element-rgb),0.12)] px-6 py-2 text-xs"
+            >
+              <span className="flex items-center gap-2 font-medium text-[var(--ww-paper)]">
+                <ClipboardCheck className="h-4 w-4 text-[var(--ww-element)]" />
+                {t('app.clipboardFound')} ·{' '}
+                <span className="ww-num font-semibold text-[var(--ww-element)]">UID {detectedClipboardUrl.uid}</span> (
+                {detectedClipboardUrl.region === 'global' ? t('nav.regionGlobal') : t('nav.regionCn')})
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void fetchGachaByUrl(detectedClipboardUrl.rawUrl)
+                    clearDetectedClipboardUrl()
+                  }}
+                  className="ww-btn ww-btn--primary px-3 py-1 text-xs font-bold"
+                >
+                  {t('app.syncNow')}
+                </button>
+                <button
+                  type="button"
+                  onClick={clearDetectedClipboardUrl}
+                  aria-label={t('title.close')}
+                  className="rounded p-1 text-[var(--ww-paper-dim)] transition hover:bg-white/10 hover:text-[var(--ww-paper)]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </motion.div>
-          </AnimatePresence>
-        )}
-      </main>
+          )}
+        </AnimatePresence>
 
+        <main className="relative min-h-0 flex-1 overflow-y-auto px-6 pb-8 pt-5">
+          {!initialized ? (
+            <div className="flex h-full items-center justify-center">
+              <FrequencyLoader label={t('app.booting')} size="lg" />
+            </div>
+          ) : (
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={activeTab}
+                variants={getInkWipeVariants(appearance.motionQuality)}
+                initial="initial"
+                animate="animate"
+                exit="exit"
+                className="mx-auto h-full max-w-[1480px]"
+              >
+                {!activeProfile && (activeTab === 'convene' || activeTab === 'log' || activeTab === 'echo') ? (
+                  <EmptyProfileCanvas
+                    onOpenImport={() => setImportModalOpen(true)}
+                    onOpenKuroLink={() => setGameLinkModalOpen(true)}
+                    onCreateProfile={createProfile}
+                  />
+                ) : (
+                  <Suspense
+                    fallback={
+                      <div className="flex h-64 items-center justify-center">
+                        <FrequencyLoader label={t('app.loading')} size="md" />
+                      </div>
+                    }
+                  >
+                    {activeTab === 'convene' && <ConveneView />}
+                    {activeTab === 'log' && <LogView />}
+                    {activeTab === 'archive' && <ArchiveView />}
+                    {activeTab === 'version' && <VersionView />}
+                    {activeTab === 'echo' && <EchoView />}
+                  </Suspense>
+                )}
+              </motion.div>
+            </AnimatePresence>
+          )}
+        </main>
+      </div>
+
+      {/* Drag & Drop File Overlay */}
       <AnimatePresence>
         {dragActive && (
-          <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm">
-            <div className="solis-card border-2 border-dashed border-[var(--solis-accent)] bg-[var(--solis-bg-elevated)] px-10 py-8 text-center">
-              <Upload className="mx-auto h-10 w-10 text-[var(--solis-accent)]" />
-              <div className="mt-3 text-lg font-bold">释放文件以无感导入</div>
-              <div className="mt-1 text-xs text-[var(--solis-text-muted)]">支持原生 JSON · WWGF · UIGF v4 · CSV 格式</div>
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-[var(--ww-ink-0)]/80 backdrop-blur-sm"
+          >
+            <div className="ww-panel ww-panel--hero ww-ticks border-2 border-dashed border-[var(--ww-element)] px-12 py-9 text-center">
+              <Upload className="mx-auto h-10 w-10 text-[var(--ww-element)]" />
+              <div className="ww-title mt-3 text-lg font-bold text-[var(--ww-paper)]">{t('app.dropTitle')}</div>
+              <div className="mt-1 text-xs text-[var(--ww-paper-dim)]">{t('app.dropSub')}</div>
             </div>
           </motion.div>
         )}
       </AnimatePresence>
 
-      <LazyOnOpen open={importModalOpen}><ImportHubModal /></LazyOnOpen>
-      <LazyOnOpen open={appearanceDrawerOpen}><AppearanceDrawer /></LazyOnOpen>
-      <LazyOnOpen open={shareModalOpen}><SharePosterModal /></LazyOnOpen>
-      <LazyOnOpen open={gameLinkModalOpen}><GameLinkModal /></LazyOnOpen>
-      <LazyOnOpen open={artGalleryModalOpen}><ArtGalleryModal /></LazyOnOpen>
+      {/* Lazy Overlays */}
+      <LazyOnOpen open={importModalOpen}>
+        <ImportHubModal />
+      </LazyOnOpen>
+      <LazyOnOpen open={appearanceDrawerOpen}>
+        <AppearanceDrawer />
+      </LazyOnOpen>
+      <LazyOnOpen open={shareModalOpen}>
+        <SharePosterModal />
+      </LazyOnOpen>
+      <LazyOnOpen open={gameLinkModalOpen}>
+        <GameLinkModal />
+      </LazyOnOpen>
+      <LazyOnOpen open={artGalleryModalOpen}>
+        <ArtGalleryModal />
+      </LazyOnOpen>
 
-      <div className="pointer-events-none fixed bottom-5 right-5 z-50 flex flex-col gap-2">
+      {/* Toast Stack */}
+      <div className="pointer-events-none fixed bottom-5 right-5 z-[120] flex flex-col gap-2">
         <AnimatePresence>
-          {toasts.map((t) => (
-            <motion.div key={t.id} initial={{ opacity: 0, x: 24, scale: 0.96 }} animate={{ opacity: 1, x: 0, scale: 1 }} exit={{ opacity: 0, x: 24, scale: 0.96 }} className={`pointer-events-auto flex items-center gap-3 rounded-xl border px-4 py-2.5 text-xs font-medium shadow-xl backdrop-blur-md ${t.type === 'success' ? 'border-emerald-500/40 bg-emerald-950/90 text-emerald-200' : t.type === 'error' ? 'border-rose-500/40 bg-rose-950/90 text-rose-200' : t.type === 'warning' ? 'border-orange-500/40 bg-orange-950/90 text-orange-200' : 'border-[var(--solis-border)] bg-[var(--solis-bg-elevated)]/95 text-[var(--solis-text)]'}`}>
-              <span>{t.text}</span>
-              <button onClick={() => dismissToast(t.id)} className="opacity-70 hover:opacity-100"><X className="h-3.5 w-3.5" /></button>
+          {toasts.map((toast) => (
+            <motion.div
+              key={toast.id}
+              initial={{ opacity: 0, x: 24, scale: 0.96 }}
+              animate={{ opacity: 1, x: 0, scale: 1 }}
+              exit={{ opacity: 0, x: 24, scale: 0.96 }}
+              transition={WW_SPRINGS.snappy}
+              className={`pointer-events-auto flex items-center gap-3 rounded-lg border px-4 py-2.5 text-xs font-medium shadow-2xl backdrop-blur-md ${
+                toast.type === 'success'
+                  ? 'border-emerald-500/40 bg-[#071a16]/95 text-emerald-200'
+                  : toast.type === 'error'
+                    ? 'border-[rgba(200,70,58,0.55)] bg-[#1f0b0a]/95 text-rose-200'
+                    : toast.type === 'warning'
+                      ? 'border-amber-500/45 bg-[#1f1508]/95 text-amber-200'
+                      : 'border-[rgba(var(--ww-element-rgb),0.4)] bg-[rgba(12,16,22,0.95)] text-[var(--ww-paper)]'
+              }`}
+            >
+              <span>{toast.text}</span>
+              <button
+                type="button"
+                onClick={() => dismissToast(toast.id)}
+                className="opacity-70 transition hover:opacity-100"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
             </motion.div>
           ))}
         </AnimatePresence>

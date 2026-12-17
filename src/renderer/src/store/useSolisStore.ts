@@ -1,5 +1,14 @@
 import { create } from 'zustand'
-import { DEFAULT_VERSION_WINDOWS, applyCatalogOverride, getCatalogMeta, getCatalogRevision } from '@shared/data/wuwaCatalog'
+import { applyElementTheme } from '@renderer/components/wuwa/elementTheme'
+import {
+  DEFAULT_VERSION_WINDOWS,
+  applyCatalogOverride,
+  getCatalogMeta,
+  getCatalogRevision,
+  getResonatorById,
+  getResonatorByName
+} from '@shared/data/wuwaCatalog'
+import { sortRecordsChronologically } from '@shared/engines/gachaAnalytics'
 import type {
   AppearanceSettings, BackupSyncResult, EchoItem, EchoWeightConfig, GameEnvironmentSnapshot, GameInstallInfo,
   GitHubReleaseInfo, HotRulesBundle, ImportProgressEvent, ImportResult, KuroBbsStatus, KuroSmsResult,
@@ -46,6 +55,7 @@ interface SolisState {
   resonatorArtMap: ResonatorArtMap
   skinEnabledMap: Record<string, boolean>
   selectedResonatorId: string
+  focusResonatorId: string | null
   toasts: ToastNotice[]
   updateInfo: GitHubReleaseInfo | null
   updateProgress: UpdateDownloadProgress | null
@@ -59,6 +69,7 @@ interface SolisState {
   initApp: () => Promise<void>
   setActiveTab: (tab: ViewTab) => void
   setSelectedResonatorId: (id: string) => void
+  setFocusResonatorId: (id: string | null) => void
   setImportModalOpen: (open: boolean) => void
   setAppearanceDrawerOpen: (open: boolean) => void
   setShareModalOpen: (open: boolean) => void
@@ -138,6 +149,38 @@ function applyAppearanceToDom(s: AppearanceSettings): void {
   root.style.setProperty('--solis-glass-opacity', String(s.glassOpacity))
 }
 
+const DEFAULT_FOCUS_RESONATOR_ID = 'aemeath'
+
+function resolveDefaultFocusResonatorId(profile: UidProfile | null): string {
+  if (profile) {
+    if (profile.records.length > 0) {
+      const sorted = sortRecordsChronologically(profile.records)
+      for (let i = sorted.length - 1; i >= 0; i--) {
+        const rec = sorted[i]
+        if (rec.qualityLevel !== 5) continue
+        const meta = getResonatorByName(rec.name)
+        if (meta && (rec.resourceType === '角色' || meta.rarity === 5)) return meta.id
+      }
+    }
+    if (profile.syncedResonators && profile.syncedResonators.length > 0) {
+      for (const sr of profile.syncedResonators) {
+        const meta = getResonatorById(sr.id) ?? getResonatorByName(sr.name)
+        if (meta) return meta.id
+      }
+      return profile.syncedResonators[0].id
+    }
+    const buildId = Object.keys(profile.builds).find((k) => getResonatorById(k))
+    if (buildId) return buildId
+  }
+  return DEFAULT_FOCUS_RESONATOR_ID
+}
+
+function syncFocusElementTheme(id: string | null): string | null {
+  const meta = id ? (getResonatorById(id) ?? getResonatorByName(id)) : undefined
+  applyElementTheme(meta?.element ?? null)
+  return meta?.id ?? id
+}
+
 const defaultBuild = (resonatorId: string): ResonatorBuild => ({
   resonatorId, level: 90, resonanceChain: 0, weaponName: '千古洑流',
   weaponLevel: 90, weaponRank: 1, equippedEchoIds: [null, null, null, null, null]
@@ -166,7 +209,8 @@ export const useSolisStore = create<SolisState>((set, get) => {
       fallbackProfiles ? Promise.resolve({ profiles: fallbackProfiles }) : api.listProfiles(),
       profile ? api.listSnapshots(profile.uid) : Promise.resolve([])
     ])
-    set({ activeProfile: profile, profiles: profilesRes.profiles, snapshots, kuroWidget: profile?.kuroWidget ?? null })
+    const focusResonatorId = syncFocusElementTheme(resolveDefaultFocusResonatorId(profile))
+    set({ activeProfile: profile, profiles: profilesRes.profiles, snapshots, kuroWidget: profile?.kuroWidget ?? null, focusResonatorId })
   }
 
   return {
@@ -176,7 +220,7 @@ export const useSolisStore = create<SolisState>((set, get) => {
     gameInstalls: [], gameEnvironment: null, clipboardWatching: false, detectedClipboardUrl: null,
     importProgress: null, importModalOpen: false, appearanceDrawerOpen: false, shareModalOpen: false,
     gameLinkModalOpen: false, artGalleryModalOpen: false, artGalleryResonatorId: 'cartethyia',
-    resonatorArtMap: {}, selectedResonatorId: 'cartethyia', toasts: [],
+    resonatorArtMap: {}, selectedResonatorId: 'cartethyia', focusResonatorId: DEFAULT_FOCUS_RESONATOR_ID, toasts: [],
     skinEnabledMap: { changli: true, carlotta: true, jinhsi: true, zani: true, sanhua: true },
     updateInfo: null, updateProgress: null, checkingUpdate: false,
     catalogVersion: getCatalogMeta().catalogVersion, catalogRevision: getCatalogRevision(), catalogSyncing: false,
@@ -194,7 +238,8 @@ export const useSolisStore = create<SolisState>((set, get) => {
       const api = window.solisApi
       if (!api) {
         applyAppearanceToDom(FALLBACK_APPEARANCE)
-        set({ initialized: true, kuroStatus: { hasToken: false, endpoint: 'https://api.kurobbs.com', note: '浏览器预览模式' } })
+        const focusResonatorId = syncFocusElementTheme(DEFAULT_FOCUS_RESONATOR_ID)
+        set({ initialized: true, focusResonatorId, kuroStatus: { hasToken: false, endpoint: 'https://api.kurobbs.com', note: '浏览器预览模式' } })
         return
       }
       const [{ activeUid, profiles }, appearance, hotRules, kuroStatus, resonatorArtMap, catalogOverride, webdavStatus] = await Promise.all([
@@ -212,9 +257,11 @@ export const useSolisStore = create<SolisState>((set, get) => {
         get().pushToast('info', `检测到剪贴板唤取链接（UID ${data.uid}），可一键导入！`)
       })
       api.onUpdateProgress((updateProgress) => set({ updateProgress }))
+      const focusResonatorId = syncFocusElementTheme(resolveDefaultFocusResonatorId(activeProfile))
       set({
         initialized: true, activeProfile, profiles, snapshots, appearance, hotRules,
         kuroStatus, kuroWidget: activeProfile?.kuroWidget ?? null, resonatorArtMap,
+        focusResonatorId,
         catalogVersion: getCatalogMeta().catalogVersion, catalogRevision: getCatalogRevision(),
         webdavStatus
       })
@@ -223,6 +270,10 @@ export const useSolisStore = create<SolisState>((set, get) => {
 
     setActiveTab: (activeTab) => set({ activeTab }),
     setSelectedResonatorId: (selectedResonatorId) => set({ selectedResonatorId }),
+    setFocusResonatorId: (id) => {
+      const resolved = syncFocusElementTheme(id)
+      set({ focusResonatorId: resolved })
+    },
     setImportModalOpen: (importModalOpen) => set({ importModalOpen }),
     setAppearanceDrawerOpen: (appearanceDrawerOpen) => set({ appearanceDrawerOpen }),
     setShareModalOpen: (shareModalOpen) => set({ shareModalOpen }),
@@ -245,7 +296,8 @@ export const useSolisStore = create<SolisState>((set, get) => {
       if (!window.solisApi) return
       const fresh = await window.solisApi.createProfile({ ...params, uid: cleanUid })
       const { profiles } = await window.solisApi.listProfiles()
-      set({ activeProfile: fresh, profiles, snapshots: [], kuroWidget: fresh?.kuroWidget ?? null })
+      const focusResonatorId = syncFocusElementTheme(resolveDefaultFocusResonatorId(fresh))
+      set({ activeProfile: fresh, profiles, snapshots: [], kuroWidget: fresh?.kuroWidget ?? null, focusResonatorId })
       get().pushToast('success', `已切换至档案 UID ${cleanUid}`)
     },
 
@@ -269,7 +321,12 @@ export const useSolisStore = create<SolisState>((set, get) => {
       const { activeUid, profiles } = await api.listProfiles()
       const activeProfile = await api.getProfile(activeUid)
       const snapshots = activeProfile ? await api.listSnapshots(activeProfile.uid) : []
-      set({ activeProfile, profiles, snapshots, kuroWidget: activeProfile?.kuroWidget ?? get().kuroWidget })
+      const curFocus = get().focusResonatorId
+      const shouldResolveFocus = !curFocus || curFocus === DEFAULT_FOCUS_RESONATOR_ID
+      const nextFocus = shouldResolveFocus
+        ? syncFocusElementTheme(resolveDefaultFocusResonatorId(activeProfile))
+        : curFocus
+      set({ activeProfile, profiles, snapshots, kuroWidget: activeProfile?.kuroWidget ?? get().kuroWidget, focusResonatorId: nextFocus })
     },
 
     saveActiveProfile: async (next, options) => {
